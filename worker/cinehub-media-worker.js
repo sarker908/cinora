@@ -281,6 +281,25 @@ export default {
         if (specialCategoryCache.data && specialCategoryCache.expiresAt > Date.now()) {
           return json({ ok: true, ...specialCategoryCache.data, cached: true });
         }
+        // Worker isolates do not share global memory. Build the catalog here when this
+        // request lands in an isolate that has not handled /api/doodstream/catalog.
+        if (!catalogCache.files || catalogCache.expiresAt <= Date.now() || catalogCache.files.length < 80) {
+          const sourceFiles = await doodstreamLibrary(env);
+          const selected = sourceFiles.slice(0, 80);
+          const enriched = new Array(selected.length);
+          let catalogCursor = 0;
+          const catalogWorkers = Array.from({ length: 4 }, async () => {
+            while (catalogCursor < selected.length) {
+              const index = catalogCursor++;
+              try { enriched[index] = await matchTmdbFile(selected[index], env); }
+              catch (error) {
+                enriched[index] = { ...selected[index], ...parseMediaFilename(selected[index]), tmdb: null, match_error: error.message };
+              }
+            }
+          });
+          await Promise.all(catalogWorkers);
+          catalogCache = { files: enriched, expiresAt: Date.now() + 10 * 60 * 1000 };
+        }
         const files = (catalogCache.files || []).filter(file => file.file_code && file.tmdb?.id && file.media_type === "movie");
         const normalized = value => normalizeTitle(value).replace(/\b(the|a|an)\b/g, "").trim();
         let imdbItems = [], oscarIds = [];
@@ -322,8 +341,15 @@ export default {
               const companies = (detail.production_companies || []).map(item => String(item.name || "").toLowerCase());
               const keywordList = detail.keywords?.keywords || [];
               const keywords = keywordList.map(item => String(item.name || "").toLowerCase());
-              const isDc = companies.some(name => name.includes("dc comics") || name.includes("dc entertainment") || name === "dc films");
-              const isMarvel = companies.some(name => name.includes("marvel"));
+              const isDc = companies.some(name =>
+                name.includes("dc comics") || name.includes("dc entertainment") ||
+                name.includes("dc films") || name.includes("dc studios")
+              ) || keywords.some(name =>
+                /dc comics|batman|superman|wonder woman|justice league|green lantern|aquaman|shazam|suicide squad|the flash|constantine|watchmen/.test(name)
+              );
+              const isMarvel = companies.some(name => name.includes("marvel")) || keywords.some(name =>
+                /marvel|avengers|spider.?man|iron man|captain america|thor|guardians of the galaxy|black panther|deadpool|x.?men|fantastic four/.test(name)
+              );
               const isSuperhero = isDc || isMarvel || keywords.some(name => /super.?hero|super.?power|comic book|masked hero/.test(name));
               if (isDc) dc.push(file);
               if (isMarvel) marvel.push(file);
