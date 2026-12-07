@@ -302,6 +302,9 @@ async function openDetails(fileCode) {
         </div>
       </div>` : "";
     const genreMarkup = genres ? `<div class="details-genres">${(details.genres || []).map(genre => `<span>${escapeHtml(genre.name)}</span>`).join("")}</div>` : "";
+    const studioList = details.production_companies?.length ? details.production_companies : (file.tmdb?.production_companies || []);
+    const studioNames = [...new Set(studioList.map(company => company.name).filter(Boolean))];
+    const studioMarkup = studioNames.length ? `<div class="details-block"><h3>Production studios</h3><div class="details-genres">${studioNames.map(name => `<span>${escapeHtml(name)}</span>`).join("")}</div></div>` : "";
     let episodesMarkup = "";
     if (isTv) {
       const episodes = doodFiles.filter(item => item.media_type === "tv" && String(item.tmdb?.id) === String(file.tmdb.id));
@@ -323,7 +326,7 @@ async function openDetails(fileCode) {
         <h3>Available versions</h3>
         <div class="version-list">${[file,...related].map(item => `<button class="version-button" type="button" data-version-code="${escapeHtml(item.file_code)}">${escapeHtml(item.title)}</button>`).join("")}</div>
       </div>` : "";
-    detailsLower.innerHTML = `${genreMarkup}${castMarkup}${episodesMarkup}${versionsMarkup}`;
+    detailsLower.innerHTML = `${genreMarkup}${studioMarkup}${castMarkup}${episodesMarkup}${versionsMarkup}`;
   } catch (error) {
     detailsMeta.textContent = file.tmdb?.release_date ? file.tmdb.release_date.slice(0,4) : (file.media_type === "tv" ? "TV Series" : "Movie");
     detailsLower.innerHTML = '<p class="details-note">Additional TMDB details are temporarily unavailable. You can still play this title.</p>';
