@@ -101,20 +101,25 @@ async function matchTmdbFile(file, env) {
   const sourceTitle = normalizeTitle(parsed.query);
   const sourceTokens = sourceTitle.split(" ").filter(Boolean);
 
-  const ranked = candidates.map(candidate => {
+  const rankCandidates = items => items.map(candidate => {
     const candidateTitle = parsed.media_type === "movie" ? candidate.title : candidate.name;
     const originalTitle = parsed.media_type === "movie" ? candidate.original_title : candidate.original_name;
     const candidateDate = parsed.media_type === "movie" ? candidate.release_date : candidate.first_air_date;
     const candidateYear = candidateDate ? Number(candidateDate.slice(0, 4)) : null;
-    const titleScore = Math.max(
-      titleSimilarity(parsed.query, candidateTitle || ""),
-      titleSimilarity(parsed.query, originalTitle || "")
-    );
+    const titleScore = Math.max(titleSimilarity(parsed.query, candidateTitle || ""), titleSimilarity(parsed.query, originalTitle || ""));
     const exactTitle = [candidateTitle, originalTitle].some(title => normalizeTitle(title) === sourceTitle);
-    const yearMatches = !parsed.year || candidateYear === parsed.year;
-    return { candidate, candidateTitle, candidateDate, candidateYear, titleScore, exactTitle, yearMatches };
-  }).filter(item => item.yearMatches && item.titleScore >= (sourceTokens.length === 1 ? 1 : 0.88))
-    .sort((a, b) => Number(b.exactTitle) - Number(a.exactTitle) || b.titleScore - a.titleScore);
+    return { candidate, candidateTitle, candidateDate, candidateYear, titleScore, exactTitle, yearMatches: !parsed.year || candidateYear === parsed.year };
+  });
+  let ranked = rankCandidates(candidates).filter(item => item.yearMatches && item.titleScore >= (sourceTokens.length === 1 ? 0.94 : 0.78))
+    .sort((a,b) => Number(b.exactTitle)-Number(a.exactTitle) || b.titleScore-a.titleScore);
+  // A filename year is a ranking hint, not a reason to hide a valid title.
+  if (!ranked.length && parsed.year) {
+    const retry = new URLSearchParams({ query: parsed.query, include_adult: "false", language: "en-US" });
+    const fallback = await tmdbRequest("/search/" + parsed.media_type + "?" + retry.toString(), env);
+    ranked = rankCandidates(Array.isArray(fallback.results) ? fallback.results : [])
+      .filter(item => item.titleScore >= (sourceTokens.length === 1 ? 0.94 : 0.78))
+      .sort((a,b) => Number(b.exactTitle)-Number(a.exactTitle) || b.titleScore-a.titleScore);
+  }
 
   let result = null;
   const best = ranked[0];
@@ -382,8 +387,13 @@ export default {
         // lands in another Worker isolate, scan and enrich the entire library here.
         if (!catalogCache.files || catalogCache.expiresAt <= Date.now()) {
           const library = await doodstreamLibrary(env);
-          const enriched = await enrichDoodStreamLibrary(library.files, env);
-          catalogCache = { files: enriched, scan: library.scan, expiresAt: Date.now() + 2 * 60 * 1000 };
+          const files = [];
+          await Promise.all(library.files.map(async file => {
+            const saved = await env.CINORA_METADATA?.get("tmdb:" + file.file_code);
+            let record = null; try { record = saved ? JSON.parse(saved) : null; } catch {}
+            if (record?.tmdb?.id) files.push({ ...file, ...record.parsed, tmdb: record.tmdb });
+          }));
+          catalogCache = { files, scan: library.scan, expiresAt: Date.now() + 60 * 1000 };
         }
         const files = (catalogCache.files || []).filter(file => file.file_code && file.tmdb?.id && file.media_type === "movie");
         const normalized = value => normalizeTitle(value).replace(/\b(the|a|an)\b/g, "").trim();
@@ -482,20 +492,29 @@ export default {
 
       if (path === "/api/doodstream/catalog") {
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
-        // Always rescan DoodStream on a catalog request so newly uploaded files
-        // appear immediately. Enrich every file, not only a fixed-size first batch.
+        if (!env.CINORA_METADATA) return json({ ok: false, error: "Persistent metadata storage is not connected." }, 503);
         const library = await doodstreamLibrary(env);
-        const enriched = await enrichDoodStreamLibrary(library.files, env);
-        catalogCache = { files: enriched, scan: library.scan, expiresAt: Date.now() + 2 * 60 * 1000 };
-        // The special shelves must be rebuilt from this newly refreshed catalog.
-        specialCategoryCache = { expiresAt: 0, data: null };
-        return json({
-          ok: true,
-          provider: "DoodStream + TMDB",
-          totalFiles: catalogCache.files.length,
-          scan: catalogCache.scan || null,
-          files: catalogCache.files
+        const metadata = new Map();
+        await Promise.all(library.files.map(async file => {
+          const saved = await env.CINORA_METADATA.get("tmdb:" + file.file_code);
+          if (saved) { try { metadata.set(file.file_code, JSON.parse(saved)); } catch {} }
+        }));
+        const missing = library.files.filter(file => !metadata.has(file.file_code)).slice(0, 24);
+        const enrichedBatch = await enrichDoodStreamLibrary(missing, env);
+        await Promise.all(enrichedBatch.map(async file => {
+          const record = { tmdb: file.tmdb || null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
+          await env.CINORA_METADATA.put("tmdb:" + file.file_code, JSON.stringify(record), { expirationTtl: 60 * 60 * 24 * 365 });
+          metadata.set(file.file_code, record);
+        }));
+        const files = library.files.map(file => {
+          const saved = metadata.get(file.file_code);
+          const parsed = saved?.parsed || parseMediaFilename(file);
+          return { ...file, ...parsed, tmdb: saved?.tmdb || null };
         });
+        const progress = { total: library.files.length, processed: metadata.size, remaining: Math.max(0, library.files.length - metadata.size), batchProcessed: enrichedBatch.length };
+        catalogCache = { files, scan: library.scan, metadataProgress: progress, expiresAt: Date.now() + 60 * 1000 };
+        specialCategoryCache = { expiresAt: 0, data: null };
+        return json({ ok: true, provider: "DoodStream + TMDB", totalFiles: files.length, scan: library.scan, metadataProgress: progress, files });
       }
 
       if (path === "/api/doodstream/account") {
