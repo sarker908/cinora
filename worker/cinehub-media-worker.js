@@ -245,6 +245,28 @@ async function doodstreamLibrary(env) {
   return files;
 }
 
+async function enrichDoodStreamLibrary(sourceFiles, env) {
+  const enriched = new Array(sourceFiles.length);
+  let cursor = 0;
+  const workers = Array.from({ length: 4 }, async () => {
+    while (cursor < sourceFiles.length) {
+      const index = cursor++;
+      try {
+        enriched[index] = await matchTmdbFile(sourceFiles[index], env);
+      } catch (error) {
+        enriched[index] = {
+          ...sourceFiles[index],
+          ...parseMediaFilename(sourceFiles[index]),
+          tmdb: null,
+          match_error: error instanceof Error ? error.message : String(error)
+        };
+      }
+    }
+  });
+  await Promise.all(workers);
+  return enriched;
+}
+
 async function resolveMedia(id, env) {
   const cached = mediaCache.get(id);
   if (cached && cached.expiresAt > Date.now()) return cached;
@@ -308,24 +330,12 @@ export default {
         if (specialCategoryCache.data && specialCategoryCache.expiresAt > Date.now()) {
           return json({ ok: true, ...specialCategoryCache.data, cached: true });
         }
-        // Worker isolates do not share global memory. Build the catalog here when this
-        // request lands in an isolate that has not handled /api/doodstream/catalog.
-        if (!catalogCache.files || catalogCache.expiresAt <= Date.now() || catalogCache.files.length < 80) {
+        // Use the freshly scanned full catalog when available. If this request
+        // lands in another Worker isolate, scan and enrich the entire library here.
+        if (!catalogCache.files || catalogCache.expiresAt <= Date.now()) {
           const sourceFiles = await doodstreamLibrary(env);
-          const selected = sourceFiles.slice(0, 80);
-          const enriched = new Array(selected.length);
-          let catalogCursor = 0;
-          const catalogWorkers = Array.from({ length: 4 }, async () => {
-            while (catalogCursor < selected.length) {
-              const index = catalogCursor++;
-              try { enriched[index] = await matchTmdbFile(selected[index], env); }
-              catch (error) {
-                enriched[index] = { ...selected[index], ...parseMediaFilename(selected[index]), tmdb: null, match_error: error.message };
-              }
-            }
-          });
-          await Promise.all(catalogWorkers);
-          catalogCache = { files: enriched, expiresAt: Date.now() + 10 * 60 * 1000 };
+          const enriched = await enrichDoodStreamLibrary(sourceFiles, env);
+          catalogCache = { files: enriched, expiresAt: Date.now() + 2 * 60 * 1000 };
         }
         const files = (catalogCache.files || []).filter(file => file.file_code && file.tmdb?.id && file.media_type === "movie");
         const normalized = value => normalizeTitle(value).replace(/\b(the|a|an)\b/g, "").trim();
@@ -394,7 +404,7 @@ export default {
           superheroMovies: superhero.sort(byRank),
           sourceErrors
         };
-        specialCategoryCache = { data, expiresAt: Date.now() + 6 * 60 * 60 * 1000 };
+        specialCategoryCache = { data, expiresAt: Date.now() + 60 * 1000 };
         return json({ ok: true, ...data, cached: false });
       }
 
@@ -424,27 +434,13 @@ export default {
 
       if (path === "/api/doodstream/catalog") {
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
-        if (!catalogCache.files || catalogCache.expiresAt <= Date.now()) {
-          const sourceFiles = await doodstreamLibrary(env);
-          // Enrich a first batch for rich posters and genre shelves, but keep every
-          // discovered DoodStream file visible in the main library.
-          const enrichedCount = Math.min(80, sourceFiles.length);
-          const enriched = sourceFiles.map((file, index) => index < enrichedCount
-            ? null
-            : { ...file, ...parseMediaFilename(file), tmdb: null });
-          let cursor = 0;
-          const workers = Array.from({ length: 4 }, async () => {
-            while (cursor < enrichedCount) {
-              const index = cursor++;
-              try { enriched[index] = await matchTmdbFile(sourceFiles[index], env); }
-              catch (error) {
-                enriched[index] = { ...sourceFiles[index], ...parseMediaFilename(sourceFiles[index]), tmdb: null, match_error: error.message };
-              }
-            }
-          });
-          await Promise.all(workers);
-          catalogCache = { files: enriched, expiresAt: Date.now() + 10 * 60 * 1000 };
-        }
+        // Always rescan DoodStream on a catalog request so newly uploaded files
+        // appear immediately. Enrich every file, not only a fixed-size first batch.
+        const sourceFiles = await doodstreamLibrary(env);
+        const enriched = await enrichDoodStreamLibrary(sourceFiles, env);
+        catalogCache = { files: enriched, expiresAt: Date.now() + 2 * 60 * 1000 };
+        // The special shelves must be rebuilt from this newly refreshed catalog.
+        specialCategoryCache = { expiresAt: 0, data: null };
         return json({
           ok: true,
           provider: "DoodStream + TMDB",
