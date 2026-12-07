@@ -23,7 +23,8 @@ function parseMediaFilename(file) {
   const folder = String(file.folder_path || "");
   const episode = raw.match(/\bS(\d{1,2})\s*E(\d{1,3})\b|\b(\d{1,2})x(\d{1,3})\b/i);
   const isTv = Boolean(episode) || /\b(tv|series|season)\b/i.test(folder);
-  const yearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  const folderParts = folder.split(/\s*\/\s*/).filter(Boolean);
+  const yearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/) || folder.match(/\b(19\d{2}|20\d{2})\b/);
   const year = yearMatch ? Number(yearMatch[1]) : null;
   let title = raw
     .replace(/\[[^\]]*\]|\([^)]*(?:1080p|720p|2160p|web.?dl|bluray|x264|x265|hevc)[^)]*\)/gi, " ")
@@ -33,12 +34,10 @@ function parseMediaFilename(file) {
     .replace(/[-_.]+/g, " ").replace(/\[[^\]]*\]/g, " ")
     .replace(/\b(rarbg|yts|yify|evo|ettv|eac|pahe|tgx|amzn|nf|dsnp|hmax)\b/gi, " ")
     .replace(/\s+/g, " ").trim();
-  if (isTv && folder) {
-    const parts = folder.split(/\s*\/\s*/);
-    const seriesFolder = parts.find(part => !/\b(season|s\d{1,2})\b/i.test(part));
-    if (seriesFolder && normalizeTitle(seriesFolder).length > normalizeTitle(title).length) {
-      title = seriesFolder.replace(/\s*\(?(19\d{2}|20\d{2})\)?\s*$/, "").trim();
-    }
+  if (isTv && folderParts.length) {
+    const ignored = /^(tv|tv series|series|shows|show|movies|movie|english|hindi|bangla|bengali|season\s*\d+|s\d{1,2})$/i;
+    const seriesFolder = [...folderParts].reverse().find(part => !ignored.test(part.trim()));
+    if (seriesFolder) title = seriesFolder.replace(/\s*\(?(19\d{2}|20\d{2})\)?\s*$/, "").trim();
   }
   return {
     query: title || raw,
