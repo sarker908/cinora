@@ -399,18 +399,21 @@ export default {
 
       if (path === "/api/doodstream/catalog") {
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
-        const limit = Math.min(80, Math.max(1, Number(url.searchParams.get("limit") || 48)));
         if (!catalogCache.files || catalogCache.expiresAt <= Date.now()) {
           const sourceFiles = await doodstreamLibrary(env);
-          const selected = sourceFiles.slice(0, limit);
-          const enriched = new Array(selected.length);
+          // Enrich a first batch for rich posters and genre shelves, but keep every
+          // discovered DoodStream file visible in the main library.
+          const enrichedCount = Math.min(80, sourceFiles.length);
+          const enriched = sourceFiles.map((file, index) => index < enrichedCount
+            ? null
+            : { ...file, ...parseMediaFilename(file), tmdb: null });
           let cursor = 0;
           const workers = Array.from({ length: 4 }, async () => {
-            while (cursor < selected.length) {
+            while (cursor < enrichedCount) {
               const index = cursor++;
-              try { enriched[index] = await matchTmdbFile(selected[index], env); }
+              try { enriched[index] = await matchTmdbFile(sourceFiles[index], env); }
               catch (error) {
-                enriched[index] = { ...selected[index], ...parseMediaFilename(selected[index]), tmdb: null, match_error: error.message };
+                enriched[index] = { ...sourceFiles[index], ...parseMediaFilename(sourceFiles[index]), tmdb: null, match_error: error.message };
               }
             }
           });
