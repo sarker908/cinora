@@ -217,43 +217,58 @@ async function doodstreamLibrary(env) {
   const visited = new Set();
   const seenFiles = new Set();
   const files = [];
+  const scan = { foldersScanned: 0, pagesRequested: 0, apiFileRecords: 0, duplicateRecords: 0, folderNames: [] };
   const pause = () => new Promise(resolve => setTimeout(resolve, 125));
+
   while (queue.length) {
     const folder = queue.shift();
     if (visited.has(folder.id)) continue;
     visited.add(folder.id);
     if (visited.size > 1000) throw new Error("DoodStream folder tree is larger than the current scan limit");
+    scan.foldersScanned++;
 
-    // folder/list discovers subfolders. file/list retrieves every paginated
-    // file page for this folder, including folders with more than 200 files.
+    // folder/list is the source for child-folder discovery and may also include files.
     const folderResult = await doodstream("folder/list", { fld_id: folder.id }, env);
-    const firstPage = await doodstream("file/list", { fld_id: folder.id, page: 1, per_page: 200 }, env);
-    const reportedPages = Math.max(1, Math.min(Number(firstPage?.total_pages) || 1, 1000));
-    const pages = [firstPage];
-    let page = 2;
-    let previousCount = Array.isArray(firstPage?.files) ? firstPage.files.length : 0;
+    const folderFiles = Array.isArray(folderResult?.files) ? folderResult.files : [];
+    const subfolders = Array.isArray(folderResult?.folders) ? folderResult.folders : [];
 
-    // Some DoodStream responses under-report total_pages. Continue while a
-    // full page is returned, even when total_pages says there is only one.
-    while ((page <= reportedPages || previousCount >= 200) && page <= 1000) {
-      await pause();
-      const nextPage = await doodstream("file/list", { fld_id: folder.id, page, per_page: 200 }, env);
-      const nextFiles = Array.isArray(nextPage?.files) ? nextPage.files : [];
-      pages.push(nextPage);
-      previousCount = nextFiles.length;
-      page++;
-      if (nextFiles.length === 0) break;
+    // file/list is the authoritative paginated file source. Do not trust total_pages
+    // alone: some responses can report a stale or incomplete page count. Read pages
+    // until the API returns an empty page, with a hard safety ceiling.
+    const pagedFiles = [];
+    const pageCodes = new Set();
+    for (let page = 1; page <= 1000; page++) {
+      if (page > 1) await pause();
+      const result = await doodstream("file/list", {
+        fld_id: folder.id,
+        page,
+        per_page: 200
+      }, env);
+      scan.pagesRequested++;
+      const pageFiles = Array.isArray(result?.files) ? result.files : [];
+      if (!pageFiles.length) break;
+
+      let newCodes = 0;
+      for (const file of pageFiles) {
+        const code = file.file_code || file.filecode || "";
+        if (validFileId(code) && !pageCodes.has(code)) {
+          pageCodes.add(code);
+          newCodes++;
+        }
+      }
+      pagedFiles.push(...pageFiles);
+      if (newCodes === 0) break;
+      // A short page is not assumed to be the last page. The next request confirms it.
     }
 
-    // Include folder/list's own file records as a fallback, then merge the
-    // paginated file/list results by file_code.
-    const allFolderFiles = [
-      ...(Array.isArray(folderResult?.files) ? folderResult.files : []),
-      ...pages.flatMap(result => Array.isArray(result?.files) ? result.files : [])
-    ];
-    for (const file of allFolderFiles) {
+    for (const file of [...folderFiles, ...pagedFiles]) {
+      scan.apiFileRecords++;
       const fileCode = file.file_code || file.filecode || "";
-      if (!validFileId(fileCode) || seenFiles.has(fileCode)) continue;
+      if (!validFileId(fileCode)) continue;
+      if (seenFiles.has(fileCode)) {
+        scan.duplicateRecords++;
+        continue;
+      }
       seenFiles.add(fileCode);
       files.push({
         title: file.title || "Untitled video",
@@ -269,10 +284,10 @@ async function doodstreamLibrary(env) {
       });
     }
 
-    const subfolders = Array.isArray(folderResult?.folders) ? folderResult.folders : [];
     for (const child of subfolders) {
       if (!child.fld_id) continue;
       const childName = child.name || "Folder";
+      scan.folderNames.push(folder.path ? folder.path + " / " + childName : childName);
       queue.push({
         id: String(child.fld_id),
         path: folder.path ? folder.path + " / " + childName : childName
@@ -280,7 +295,8 @@ async function doodstreamLibrary(env) {
     }
     if (queue.length) await pause();
   }
-  return files;
+  scan.uniqueFiles = files.length;
+  return { files, scan };
 }
 
 async function enrichDoodStreamLibrary(sourceFiles, env) {
@@ -371,9 +387,9 @@ export default {
         // Use the freshly scanned full catalog when available. If this request
         // lands in another Worker isolate, scan and enrich the entire library here.
         if (!catalogCache.files || catalogCache.expiresAt <= Date.now()) {
-          const sourceFiles = await doodstreamLibrary(env);
-          const enriched = await enrichDoodStreamLibrary(sourceFiles, env);
-          catalogCache = { files: enriched, expiresAt: Date.now() + 2 * 60 * 1000 };
+          const library = await doodstreamLibrary(env);
+          const enriched = await enrichDoodStreamLibrary(library.files, env);
+          catalogCache = { files: enriched, scan: library.scan, expiresAt: Date.now() + 2 * 60 * 1000 };
         }
         const files = (catalogCache.files || []).filter(file => file.file_code && file.tmdb?.id && file.media_type === "movie");
         const normalized = value => normalizeTitle(value).replace(/\b(the|a|an)\b/g, "").trim();
@@ -474,15 +490,16 @@ export default {
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
         // Always rescan DoodStream on a catalog request so newly uploaded files
         // appear immediately. Enrich every file, not only a fixed-size first batch.
-        const sourceFiles = await doodstreamLibrary(env);
-        const enriched = await enrichDoodStreamLibrary(sourceFiles, env);
-        catalogCache = { files: enriched, expiresAt: Date.now() + 2 * 60 * 1000 };
+        const library = await doodstreamLibrary(env);
+        const enriched = await enrichDoodStreamLibrary(library.files, env);
+        catalogCache = { files: enriched, scan: library.scan, expiresAt: Date.now() + 2 * 60 * 1000 };
         // The special shelves must be rebuilt from this newly refreshed catalog.
         specialCategoryCache = { expiresAt: 0, data: null };
         return json({
           ok: true,
           provider: "DoodStream + TMDB",
           totalFiles: catalogCache.files.length,
+          scan: catalogCache.scan || null,
           files: catalogCache.files
         });
       }
@@ -493,12 +510,13 @@ export default {
       }
 
       if (path === "/api/doodstream/library") {
-        const files = await doodstreamLibrary(env);
+        const library = await doodstreamLibrary(env);
         return json({
           ok: true,
           provider: "DoodStream",
-          totalFiles: files.length,
-          files
+          totalFiles: library.files.length,
+          scan: library.scan,
+          files: library.files
         });
       }
 
