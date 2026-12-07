@@ -91,33 +91,46 @@ async function matchTmdbFile(file, env) {
   const cacheKey = parsed.media_type + "|" + normalizeTitle(parsed.query) + "|" + (parsed.year || "");
   const cached = tmdbSearchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return { ...file, ...parsed, tmdb: cached.match };
+
   const query = new URLSearchParams({ query: parsed.query, include_adult: "false", language: "en-US" });
   if (parsed.year) query.set(parsed.media_type === "movie" ? "year" : "first_air_date_year", String(parsed.year));
   const search = await tmdbRequest("/search/" + parsed.media_type + "?" + query.toString(), env);
   const candidates = Array.isArray(search.results) ? search.results : [];
-  const match = candidates.map(candidate => {
+  const sourceTitle = normalizeTitle(parsed.query);
+  const sourceTokens = sourceTitle.split(" ").filter(Boolean);
+
+  const ranked = candidates.map(candidate => {
     const candidateTitle = parsed.media_type === "movie" ? candidate.title : candidate.name;
+    const originalTitle = parsed.media_type === "movie" ? candidate.original_title : candidate.original_name;
     const candidateDate = parsed.media_type === "movie" ? candidate.release_date : candidate.first_air_date;
     const candidateYear = candidateDate ? Number(candidateDate.slice(0, 4)) : null;
-    const similarity = titleSimilarity(parsed.query, candidateTitle);
-    const yearScore = parsed.year && candidateYear ? (parsed.year === candidateYear ? 1 : Math.abs(parsed.year - candidateYear) === 1 ? 0.65 : 0) : 0.75;
-    const score = similarity * 0.82 + yearScore * 0.18;
-    return { candidate, score, candidateTitle, candidateDate };
-  }).sort((a, b) => b.score - a.score)[0];
+    const titleScore = Math.max(
+      titleSimilarity(parsed.query, candidateTitle || ""),
+      titleSimilarity(parsed.query, originalTitle || "")
+    );
+    const exactTitle = [candidateTitle, originalTitle].some(title => normalizeTitle(title) === sourceTitle);
+    const yearMatches = !parsed.year || candidateYear === parsed.year;
+    return { candidate, candidateTitle, candidateDate, candidateYear, titleScore, exactTitle, yearMatches };
+  }).filter(item => item.yearMatches && item.titleScore >= (sourceTokens.length === 1 ? 1 : 0.88))
+    .sort((a, b) => Number(b.exactTitle) - Number(a.exactTitle) || b.titleScore - a.titleScore);
+
   let result = null;
-  if (match && match.score >= 0.76) {
-    const item = match.candidate;
+  const best = ranked[0];
+  const second = ranked[1];
+  const unambiguous = !second || best.exactTitle || best.titleScore - second.titleScore >= 0.06;
+  if (best && unambiguous) {
+    const item = best.candidate;
     result = {
       id: item.id,
       media_type: parsed.media_type,
-      title: match.candidateTitle || parsed.query,
+      title: best.candidateTitle || parsed.query,
       overview: item.overview || "",
       poster_path: item.poster_path || "",
       backdrop_path: item.backdrop_path || "",
-      release_date: match.candidateDate || "",
+      release_date: best.candidateDate || "",
       vote_average: Number(item.vote_average) || 0,
       genre_ids: Array.isArray(item.genre_ids) ? item.genre_ids : [],
-      confidence: Number(match.score.toFixed(3))
+      confidence: Number(best.titleScore.toFixed(3))
     };
   }
   tmdbSearchCache.set(cacheKey, { match: result, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
