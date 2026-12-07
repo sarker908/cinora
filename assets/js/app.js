@@ -12,6 +12,7 @@ const detailsBackdrop = document.querySelector("#detailsBackdrop");
 const detailsTitle = document.querySelector("#detailsTitle");
 const detailsMeta = document.querySelector("#detailsMeta");
 const detailsOverview = document.querySelector("#detailsOverview");
+const detailsDownload = document.querySelector("#detailsDownload");
 const detailsLower = document.querySelector("#detailsLower");
 let activeDetailFile = null;
 let doodFiles = [];
@@ -133,6 +134,18 @@ async function openDetails(fileCode) {
   detailsMeta.textContent = "Loading details…";
   detailsOverview.textContent = file.tmdb?.overview || "No synopsis is available for this title yet.";
   detailsLower.innerHTML = '<p class="details-loading">Loading cast and title information…</p>';
+  if (detailsDownload) {
+    detailsDownload.hidden = true;
+    detailsDownload.removeAttribute("href");
+    fetch(`${API_BASE}/api/doodstream/file?file_code=${encodeURIComponent(file.file_code)}`)
+      .then(response => response.json())
+      .then(payload => {
+        if (activeDetailFile?.file_code === fileCode && payload.ok && payload.file?.download_url) {
+          detailsDownload.href = payload.file.download_url;
+          detailsDownload.hidden = false;
+        }
+      }).catch(() => {});
+  }
   detailsBackdrop.style.backgroundImage = file.tmdb?.backdrop_path
     ? `url("${TMDB_IMAGE}original${file.tmdb.backdrop_path}")`
     : (file.tmdb?.poster_path ? `url("${TMDB_IMAGE}w1280${file.tmdb.poster_path}")` : "none");
