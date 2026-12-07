@@ -536,7 +536,7 @@ export default {
           return { ...file, ...parsed, tmdb: saved?.tmdb || null };
         });
         const matchedCount = [...metadata.values()].filter(record => record?.tmdb?.id).length;
-        const progress = { total: library.files.length, processed: matchedCount, remaining: Math.max(0, library.files.length - matchedCount), batchProcessed: enrichedBatch.length };
+        const progress = { total: library.files.length, processed: metadata.size, matched: matchedCount, unmatched: Math.max(0, metadata.size - matchedCount), remaining: Math.max(0, library.files.length - metadata.size), batchProcessed: enrichedBatch.length };
         catalogCache = { files, scan: library.scan, metadataProgress: progress, expiresAt: Date.now() + 60 * 1000 };
         specialCategoryCache = { expiresAt: 0, data: null };
         return json({ ok: true, provider: "DoodStream + TMDB", totalFiles: files.length, scan: library.scan, metadataProgress: progress, files });
