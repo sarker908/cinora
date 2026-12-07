@@ -508,13 +508,16 @@ export default {
             for (const [code, record] of Object.entries(records)) metadata.set(code, record);
           } catch {}
         });
-        const missing = library.files.filter(file => !metadata.has(file.file_code)).slice(0, 24);
+        const missing = library.files.filter(file => {
+          const saved = metadata.get(file.file_code);
+          return !saved || (saved.error && Number(saved.retryAt) <= Date.now());
+        }).slice(0, 24);
         const enrichedBatch = await enrichDoodStreamLibrary(missing, env);
         const changedChunks = new Set();
         for (const file of enrichedBatch) {
           const index = library.files.findIndex(item => item.file_code === file.file_code);
           const chunkIndex = Math.floor(index / chunkSize);
-          const record = { tmdb: file.tmdb || null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
+          const record = { tmdb: file.tmdb || null, error: file.match_error || null, retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
           metadata.set(file.file_code, record);
           changedChunks.add(chunkIndex);
         }
@@ -532,7 +535,8 @@ export default {
           const parsed = saved?.parsed || parseMediaFilename(file);
           return { ...file, ...parsed, tmdb: saved?.tmdb || null };
         });
-        const progress = { total: library.files.length, processed: metadata.size, remaining: Math.max(0, library.files.length - metadata.size), batchProcessed: enrichedBatch.length };
+        const matchedCount = [...metadata.values()].filter(record => record?.tmdb?.id).length;
+        const progress = { total: library.files.length, processed: matchedCount, remaining: Math.max(0, library.files.length - matchedCount), batchProcessed: enrichedBatch.length };
         catalogCache = { files, scan: library.scan, metadataProgress: progress, expiresAt: Date.now() + 60 * 1000 };
         specialCategoryCache = { expiresAt: 0, data: null };
         return json({ ok: true, provider: "DoodStream + TMDB", totalFiles: files.length, scan: library.scan, metadataProgress: progress, files });
