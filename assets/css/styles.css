@@ -87,3 +87,17 @@ body.details-open{overflow:hidden}
  .cast-person{flex-basis:95px}
  .cast-person img,.cast-placeholder{width:95px;height:125px}
 }
+
+
+/* Genre and special collection shelves */
+.genre-shelf{margin:0 0 34px}
+.shelf-heading{display:flex;align-items:baseline;gap:12px;margin:0 0 13px}
+.shelf-heading h3{font:700 18px var(--display);margin:0;letter-spacing:-.35px}
+.shelf-heading span{font-size:9px;color:#858585}
+.shelf-track{display:flex;gap:12px;overflow-x:auto;overflow-y:hidden;padding:5px 3px 19px;scroll-snap-type:x mandatory;scrollbar-width:thin;scrollbar-color:#444 transparent}
+.shelf-track::-webkit-scrollbar{height:5px}.shelf-track::-webkit-scrollbar-thumb{background:#444;border-radius:8px}
+.shelf-track .movie-card{flex:0 0 clamp(145px,14vw,190px);scroll-snap-align:start}
+.shelf-track .movie-card:hover{transform:scale(1.045);z-index:2}
+.shelf-empty{padding:12px 0;color:#888;font-size:11px}
+.special-section{padding-top:22px}
+@media(max-width:620px){.shelf-heading h3{font-size:16px}.shelf-track{gap:10px}.shelf-track .movie-card{flex-basis:137px}}
