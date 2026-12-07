@@ -269,7 +269,12 @@ async function loadDoodStreamMovies() {
     startHeroSlideshow();
   } catch (error) {
     console.error("Cinora DoodStream catalog error:", error);
-    if (movieGrid && !doodFiles.length) movieGrid.innerHTML = '<p class="empty-state">Your DoodStream library could not be loaded. Please refresh and try again.</p>';
+    if (movieGrid && !doodFiles.length) {
+      const message = error instanceof Error ? error.message : String(error);
+      movieGrid.innerHTML = '<p class="empty-state catalog-error"></p>';
+      const errorNode = movieGrid.querySelector(".catalog-error");
+      if (errorNode) errorNode.textContent = "Your library could not be loaded: " + message;
+    }
   } finally { catalogLoading = false; }
 }
 
