@@ -448,11 +448,11 @@ export default {
           return [...ids];
         };
         const [dcCompanyIds, marvelCompanyIds] = await Promise.all([
-          resolveCompanyIds(["DC Comics", "DC Entertainment", "DC Films", "DC Studios"], name =>
-            name === "dc comics" || name === "dc entertainment" || name === "dc films" || name === "dc studios"
+          resolveCompanyIds(["DC Studios"], name =>
+            name === "dc studios"
           ),
-          resolveCompanyIds(["Marvel Studios", "Marvel Entertainment", "Marvel Enterprises"], name =>
-            name === "marvel studios" || name === "marvel entertainment" || name === "marvel enterprises"
+          resolveCompanyIds(["Marvel Studios", "Marvel Entertainment"], name =>
+            name === "marvel studios" || name === "marvel entertainment"
           )
         ]);
         const discoverCompanyIds = async companyIds => {
