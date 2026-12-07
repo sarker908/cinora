@@ -8,6 +8,123 @@ const cors = {
 
 const mediaCache = new Map();
 
+const tmdbSearchCache = new Map();
+let catalogCache = { expiresAt: 0, files: null };
+
+function normalizeTitle(value) {
+  return String(value || "").toLowerCase()
+    .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ")
+    .trim().replace(/\s+/g, " ");
+}
+
+function parseMediaFilename(file) {
+  const raw = String(file.title || "").replace(/\.[a-z0-9]{2,5}$/i, "");
+  const folder = String(file.folder_path || "");
+  const episode = raw.match(/\bS(\d{1,2})\s*E(\d{1,3})\b|\b(\d{1,2})x(\d{1,3})\b/i);
+  const isTv = Boolean(episode) || /\b(tv|series|season)\b/i.test(folder);
+  const yearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  const year = yearMatch ? Number(yearMatch[1]) : null;
+  let title = raw
+    .replace(/\[[^\]]*\]|\([^)]*(?:1080p|720p|2160p|web.?dl|bluray|x264|x265|hevc)[^)]*\)/gi, " ")
+    .replace(/\bS\d{1,2}\s*E\d{1,3}\b|\b\d{1,2}x\d{1,3}\b/i, " ")
+    .replace(/\b(19\d{2}|20\d{2})\b/g, " ")
+    .replace(/\b(2160p|1080p|720p|480p|4k|uhd|hdr10?|bluray|blu ray|brrip|bdrip|webrip|web dl|webdl|hdtv|dvdrip|x264|x265|h264|h265|hevc|aac|dts|ac3|proper|repack|limited|extended|remux)\b/gi, " ")
+    .replace(/[-_.]+/g, " ").replace(/\[[^\]]*\]/g, " ")
+    .replace(/\b(rarbg|yts|yify|evo|ettv|eac|pahe|tgx|amzn|nf|dsnp|hmax)\b/gi, " ")
+    .replace(/\s+/g, " ").trim();
+  if (isTv && folder) {
+    const parts = folder.split(/\s*\/\s*/);
+    const seriesFolder = parts.find(part => !/\b(season|s\d{1,2})\b/i.test(part));
+    if (seriesFolder && normalizeTitle(seriesFolder).length > normalizeTitle(title).length) {
+      title = seriesFolder.replace(/\s*\(?(19\d{2}|20\d{2})\)?\s*$/, "").trim();
+    }
+  }
+  return {
+    query: title || raw,
+    year,
+    media_type: isTv ? "tv" : "movie",
+    season_number: episode ? Number(episode[1] || episode[3]) : null,
+    episode_number: episode ? Number(episode[2] || episode[4]) : null
+  };
+}
+
+function titleSimilarity(a, b) {
+  const left = normalizeTitle(a);
+  const right = normalizeTitle(b);
+  if (!left || !right) return 0;
+  if (left === right) return 1;
+  const aTokens = new Set(left.split(" "));
+  const bTokens = new Set(right.split(" "));
+  const intersection = [...aTokens].filter(token => bTokens.has(token)).length;
+  const overlap = intersection / Math.max(aTokens.size, bTokens.size);
+  const rows = Array.from({length: left.length + 1}, (_, i) => i);
+  let previous = rows;
+  for (let i = 1; i <= right.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= left.length; j++) {
+      current[j] = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + (right[i - 1] === left[j - 1] ? 0 : 1));
+    }
+    previous = current;
+  }
+  const edit = 1 - previous[left.length] / Math.max(left.length, right.length);
+  return Math.max(overlap * 0.92, edit);
+}
+
+async function tmdbRequest(path, env) {
+  if (!env.TMDB_API_READ_ACCESS_TOKEN) throw new Error("TMDB API Read Access Token is not configured");
+  const response = await fetch("https://api.themoviedb.org/3" + path, {
+    headers: { Authorization: "Bearer " + env.TMDB_API_READ_ACCESS_TOKEN, Accept: "application/json" }
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.status_message || "TMDB request failed");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+async function matchTmdbFile(file, env) {
+  const parsed = parseMediaFilename(file);
+  const cacheKey = parsed.media_type + "|" + normalizeTitle(parsed.query) + "|" + (parsed.year || "");
+  const cached = tmdbSearchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return { ...file, ...parsed, tmdb: cached.match };
+  const query = new URLSearchParams({ query: parsed.query, include_adult: "false", language: "en-US" });
+  if (parsed.year) query.set(parsed.media_type === "movie" ? "year" : "first_air_date_year", String(parsed.year));
+  const search = await tmdbRequest("/search/" + parsed.media_type + "?" + query.toString(), env);
+  const candidates = Array.isArray(search.results) ? search.results : [];
+  const match = candidates.map(candidate => {
+    const candidateTitle = parsed.media_type === "movie" ? candidate.title : candidate.name;
+    const candidateDate = parsed.media_type === "movie" ? candidate.release_date : candidate.first_air_date;
+    const candidateYear = candidateDate ? Number(candidateDate.slice(0, 4)) : null;
+    const similarity = titleSimilarity(parsed.query, candidateTitle);
+    const yearScore = parsed.year && candidateYear ? (parsed.year === candidateYear ? 1 : Math.abs(parsed.year - candidateYear) === 1 ? 0.65 : 0) : 0.75;
+    const score = similarity * 0.82 + yearScore * 0.18;
+    return { candidate, score, candidateTitle, candidateDate };
+  }).sort((a, b) => b.score - a.score)[0];
+  let result = null;
+  if (match && match.score >= 0.76) {
+    const item = match.candidate;
+    result = {
+      id: item.id,
+      media_type: parsed.media_type,
+      title: match.candidateTitle || parsed.query,
+      overview: item.overview || "",
+      poster_path: item.poster_path || "",
+      backdrop_path: item.backdrop_path || "",
+      release_date: match.candidateDate || "",
+      vote_average: Number(item.vote_average) || 0,
+      genre_ids: Array.isArray(item.genre_ids) ? item.genre_ids : [],
+      confidence: Number(match.score.toFixed(3))
+    };
+  }
+  tmdbSearchCache.set(cacheKey, { match: result, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
+  if (tmdbSearchCache.size > 1500) tmdbSearchCache.delete(tmdbSearchCache.keys().next().value);
+  return { ...file, ...parsed, tmdb: result };
+}
+
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -154,6 +271,41 @@ export default {
           service: "CineHub media API",
           doodstreamConfigured: Boolean(env.DOODSTREAM_API_KEY),
           streamtapeConfigured: streamtapeConfigured(env)
+        });
+      }
+
+
+      if (path === "/api/tmdb/status") {
+        if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, configured: false }, 503);
+        await tmdbRequest("/configuration", env);
+        return json({ ok: true, provider: "TMDB", configured: true, authenticated: true });
+      }
+
+      if (path === "/api/doodstream/catalog") {
+        if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
+        const limit = Math.min(80, Math.max(1, Number(url.searchParams.get("limit") || 48)));
+        if (!catalogCache.files || catalogCache.expiresAt <= Date.now()) {
+          const sourceFiles = await doodstreamLibrary(env);
+          const selected = sourceFiles.slice(0, limit);
+          const enriched = new Array(selected.length);
+          let cursor = 0;
+          const workers = Array.from({ length: 4 }, async () => {
+            while (cursor < selected.length) {
+              const index = cursor++;
+              try { enriched[index] = await matchTmdbFile(selected[index], env); }
+              catch (error) {
+                enriched[index] = { ...selected[index], ...parseMediaFilename(selected[index]), tmdb: null, match_error: error.message };
+              }
+            }
+          });
+          await Promise.all(workers);
+          catalogCache = { files: enriched, expiresAt: Date.now() + 10 * 60 * 1000 };
+        }
+        return json({
+          ok: true,
+          provider: "DoodStream + TMDB",
+          totalFiles: catalogCache.files.length,
+          files: catalogCache.files
         });
       }
 
