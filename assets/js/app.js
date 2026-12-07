@@ -1,50 +1,148 @@
-const demoTitles = [
-  {title:"Dune: Part Two",year:"2024",type:"movie",rating:"8.5",poster:"/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg"},
-  {title:"Oppenheimer",year:"2023",type:"movie",rating:"8.1",poster:"/ptpr0kGAckfQkJeJIt8st5dglvd.jpg"},
-  {title:"The Batman",year:"2022",type:"movie",rating:"7.7",poster:"/74xTEgt7R36Fpooo50r9T25onhq.jpg"},
-  {title:"Interstellar",year:"2014",type:"movie",rating:"8.7",poster:"/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg"},
-  {title:"Spider-Man: Across the Spider-Verse",year:"2023",type:"movie",rating:"8.6",poster:"/8Vt6mWEReuy4Of61Lnj5Xj701m8.jpg"},
-  {title:"The Last of Us",year:"2023",type:"series",rating:"8.6",poster:"/uKvVjHNqB5VmOrienteQG6n3fWi.jpg"},
-  {title:"Breaking Bad",year:"2008",type:"series",rating:"9.5",poster:"/ztkUQFLlC19CCMYHW9o1zWhJRNq.jpg"},
-  {title:"Severance",year:"2022",type:"series",rating:"8.7",poster:"/lFf6LLrQjYldcZItzOkGmMMt7b4.jpg"},
-  {title:"Poor Things",year:"2023",type:"movie",rating:"7.8",poster:"/kCGlIMHnOm8JPXq3r6pZD5p3Hk.jpg"},
-  {title:"The Bear",year:"2022",type:"series",rating:"8.5",poster:"/sHFlbKS3WLqMnp9t2ghADIJFnuQ.jpg"}
-];
-const imageBase = "https://image.tmdb.org/t/p/w500";
-const grid = document.querySelector("#movieGrid");
+const API_BASE = "https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
+const movieGrid = document.querySelector("#movieGrid");
 const searchPanel = document.querySelector("#searchPanel");
 const searchInput = document.querySelector("#searchInput");
 const searchResults = document.querySelector("#searchResults");
+const playerModal = document.querySelector("#playerModal");
+const playerFrame = document.querySelector("#playerFrame");
+const playerTitle = document.querySelector("#playerTitle");
+const playerDownload = document.querySelector("#playerDownload");
+let doodFiles = [];
 let activeFilter = "all";
+let searchTerm = "";
 
-function renderTitles(items) {
-  if (!grid) return;
-  if (!items.length) {
-    grid.innerHTML = '<p class="empty-state">No titles match that selection yet.</p>';
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, character => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[character]);
+}
+
+function formatDuration(value) {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+
+function filteredFiles() {
+  return doodFiles.filter(file => {
+    const matchesFilter = activeFilter !== "series";
+    const matchesSearch = !searchTerm || file.title.toLowerCase().includes(searchTerm);
+    return matchesFilter && matchesSearch;
+  });
+}
+
+function renderTitles() {
+  if (!movieGrid) return;
+  const files = filteredFiles();
+  if (!files.length) {
+    movieGrid.innerHTML = doodFiles.length
+      ? '<p class="empty-state">No movies match your search.</p>'
+      : '<p class="empty-state">No DoodStream movies were found in your account yet.</p>';
     return;
   }
-  grid.innerHTML = items.map(item => `
-    <article class="movie-card" tabindex="0" role="button" aria-label="View ${item.title}">
-      <div class="poster-wrap">
-        <img src="${imageBase + item.poster}" alt="${item.title} poster" loading="lazy" onerror="this.style.opacity='.15'">
-        <span class="card-type">${item.type === "series" ? "SERIES" : "MOVIE"}</span>
-        <div class="poster-overlay"><span class="quick-view">View title ↗</span></div>
-      </div>
-      <div class="card-info"><h3 class="card-title">${item.title}</h3><div class="card-sub"><span>${item.year} · ${item.type === "series" ? "Series" : "Film"}</span><span class="card-rating">★ ${item.rating}</span></div></div>
-    </article>`).join("");
+
+  movieGrid.innerHTML = files.map(file => {
+    const poster = file.single_img && /^https:\/\//i.test(file.single_img) ? file.single_img : "";
+    const duration = formatDuration(file.length);
+    return `
+      <article class="movie-card dood-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="Play ${escapeHtml(file.title)}">
+        <div class="poster-wrap">
+          ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(file.title)} thumbnail" loading="lazy" onerror="this.style.display='none'">` : '<div class="dood-poster-fallback">CINORA</div>'}
+          <span class="card-type">MOVIE</span>
+          <div class="poster-overlay"><span class="quick-view">▶ Watch now</span></div>
+        </div>
+        <div class="card-info">
+          <h3 class="card-title" title="${escapeHtml(file.title)}">${escapeHtml(file.title)}</h3>
+          <div class="card-sub"><span>${duration || "DoodStream"}</span><span class="card-rating">▶ Play</span></div>
+        </div>
+      </article>`;
+  }).join("");
 }
-function applyFilter() {
-  const filtered = activeFilter === "all" ? demoTitles : demoTitles.filter(item => item.type === activeFilter);
-  renderTitles(filtered);
+
+async function loadDoodStreamMovies() {
+  if (!movieGrid) return;
+  movieGrid.innerHTML = '<p class="empty-state">Connecting to your DoodStream library…</p>';
+  try {
+    const response = await fetch(`${API_BASE}/api/doodstream/files?page=1&per_page=200`);
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load DoodStream files.");
+    doodFiles = (payload.files || []).filter(file => file.canplay === 1);
+    renderTitles();
+  } catch (error) {
+    console.error("Cinora DoodStream catalog error:", error);
+    movieGrid.innerHTML = '<p class="empty-state">Your DoodStream library could not be loaded. Please refresh and try again.</p>';
+  }
 }
+
+async function openPlayer(fileCode) {
+  if (!playerModal || !playerFrame) return;
+  playerModal.hidden = false;
+  playerModal.setAttribute("aria-hidden", "false");
+  document.body.classList.add("player-open");
+  playerTitle.textContent = "Loading movie…";
+  playerFrame.src = "about:blank";
+  playerDownload.hidden = true;
+
+  try {
+    const response = await fetch(`${API_BASE}/api/doodstream/file?file_code=${encodeURIComponent(fileCode)}`);
+    const payload = await response.json();
+    if (!response.ok || !payload.ok || !payload.file) throw new Error(payload.error || "Unable to load this movie.");
+    const file = payload.file;
+    if (!file.embed_url || file.canplay !== 1) throw new Error("This video is not currently playable.");
+    playerTitle.textContent = file.title || "Now playing";
+    playerFrame.src = file.embed_url;
+    if (file.download_url) {
+      playerDownload.href = file.download_url;
+      playerDownload.hidden = false;
+    }
+  } catch (error) {
+    playerTitle.textContent = error.message || "Playback unavailable";
+  }
+}
+
+function closePlayer() {
+  if (!playerModal) return;
+  playerFrame.src = "about:blank";
+  playerModal.hidden = true;
+  playerModal.setAttribute("aria-hidden", "true");
+  document.body.classList.remove("player-open");
+}
+
+movieGrid?.addEventListener("click", event => {
+  const card = event.target.closest("[data-file-code]");
+  if (card) openPlayer(card.dataset.fileCode);
+});
+movieGrid?.addEventListener("keydown", event => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const card = event.target.closest("[data-file-code]");
+  if (card) {
+    event.preventDefault();
+    openPlayer(card.dataset.fileCode);
+  }
+});
+
+document.querySelector("#closePlayer")?.addEventListener("click", closePlayer);
+playerModal?.addEventListener("click", event => {
+  if (event.target === playerModal) closePlayer();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    closePlayer();
+    document.querySelector(".main-nav")?.classList.remove("open");
+  }
+});
+
 document.querySelectorAll("[data-filter]").forEach(button => {
   button.addEventListener("click", () => {
     document.querySelectorAll("[data-filter]").forEach(item => item.classList.remove("selected"));
     button.classList.add("selected");
     activeFilter = button.dataset.filter;
-    applyFilter();
+    renderTitles();
   });
 });
+
 function openSearch() {
   searchPanel.hidden = false;
   searchInput.focus();
@@ -53,22 +151,33 @@ document.querySelector("#searchToggle")?.addEventListener("click", openSearch);
 document.querySelector("#closeSearch")?.addEventListener("click", () => {
   searchPanel.hidden = true;
   searchInput.value = "";
-  searchResults.innerHTML = '<span class="search-hint">Start typing to explore the collection.</span>';
+  searchTerm = "";
+  searchResults.innerHTML = '<span class="search-hint">Start typing to explore your library.</span>';
+  renderTitles();
 });
 searchInput?.addEventListener("input", () => {
-  const query = searchInput.value.trim().toLowerCase();
-  if (!query) {
-    searchResults.innerHTML = '<span class="search-hint">Start typing to explore the collection.</span>';
-    return;
-  }
-  const matches = demoTitles.filter(item => item.title.toLowerCase().includes(query)).slice(0, 6);
-  searchResults.innerHTML = matches.length
-    ? matches.map(item => `<span class="search-result">${item.title} <small>· ${item.year}</small></span>`).join("")
-    : '<span class="search-hint">No matching demo titles. Live search will be connected to TMDB in the next stage.</span>';
+  searchTerm = searchInput.value.trim().toLowerCase();
+  const matches = doodFiles.filter(file => file.title.toLowerCase().includes(searchTerm)).slice(0, 8);
+  searchResults.innerHTML = !searchTerm
+    ? '<span class="search-hint">Start typing to explore your library.</span>'
+    : matches.length
+      ? matches.map(file => `<button class="search-result" type="button" data-search-code="${escapeHtml(file.file_code)}">${escapeHtml(file.title)}</button>`).join("")
+      : '<span class="search-hint">No matching movies found.</span>';
+  renderTitles();
+});
+searchResults?.addEventListener("click", event => {
+  const result = event.target.closest("[data-search-code]");
+  if (!result) return;
+  searchPanel.hidden = true;
+  openPlayer(result.dataset.searchCode);
 });
 document.querySelector("#menuToggle")?.addEventListener("click", () => {
   document.querySelector(".main-nav")?.classList.toggle("open");
 });
-document.querySelectorAll(".main-nav a").forEach(link => link.addEventListener("click", () => document.querySelector(".main-nav")?.classList.remove("open")));
-document.querySelector("#year").textContent = new Date().getFullYear();
-applyFilter();
+document.querySelectorAll(".main-nav a").forEach(link => link.addEventListener("click", () => {
+  document.querySelector(".main-nav")?.classList.remove("open");
+}));
+const year = document.querySelector("#year");
+if (year) year.textContent = new Date().getFullYear();
+
+loadDoodStreamMovies();
