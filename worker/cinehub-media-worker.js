@@ -9,6 +9,7 @@ const cors = {
 const mediaCache = new Map();
 
 const tmdbSearchCache = new Map();
+const tmdbDetailCache = new Map();
 let catalogCache = { expiresAt: 0, files: null };
 
 function normalizeTitle(value) {
@@ -273,6 +274,24 @@ export default {
         });
       }
 
+
+      if (path === "/api/tmdb/details") {
+        const mediaType = url.searchParams.get("media_type") || "";
+        const tmdbId = url.searchParams.get("id") || "";
+        if (!["movie", "tv"].includes(mediaType) || !/^\\d{1,12}$/.test(tmdbId)) {
+          return json({ ok: false, error: "A valid media_type and TMDB id are required" }, 400);
+        }
+        const cacheKey = mediaType + ":" + tmdbId;
+        const cached = tmdbDetailCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          return json({ ok: true, media_type: mediaType, details: cached.details });
+        }
+        const append = mediaType === "movie" ? "credits,recommendations" : "credits,aggregate_credits,recommendations";
+        const details = await tmdbRequest("/" + mediaType + "/" + tmdbId + "?append_to_response=" + append + "&language=en-US", env);
+        tmdbDetailCache.set(cacheKey, { details, expiresAt: Date.now() + 60 * 60 * 1000 });
+        if (tmdbDetailCache.size > 300) tmdbDetailCache.delete(tmdbDetailCache.keys().next().value);
+        return json({ ok: true, media_type: mediaType, details });
+      }
 
       if (path === "/api/tmdb/status") {
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, configured: false }, 503);
