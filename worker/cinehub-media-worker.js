@@ -31,7 +31,7 @@ function parseMediaFilename(file) {
     .replace(/\[[^\]]*\]|\([^)]*(?:1080p|720p|2160p|web.?dl|bluray|x264|x265|hevc)[^)]*\)/gi, " ")
     .replace(/\bS\d{1,2}\s*E\d{1,3}\b|\b\d{1,2}x\d{1,3}\b/i, " ")
     .replace(/\b(19\d{2}|20\d{2})\b/g, " ")
-    .replace(/\b(2160p|1080p|720p|480p|4k|uhd|hdr10?|bluray|blu ray|brrip|bdrip|webrip|web dl|webdl|hdtv|dvdrip|x264|x265|h264|h265|hevc|aac|dts|ac3|proper|repack|limited|extended|remux)\b/.*$/i, " ")
+    .replace(/\b(2160p|1080p|720p|480p|4k|uhd|hdr10?|bluray|blu ray|brrip|bdrip|webrip|web dl|webdl|hdtv|dvdrip|x264|x265|h264|h265|hevc|aac|dts|ac3|proper|repack|limited|extended|remux)\b.*$/i, " ")
     .replace(/[-_.]+/g, " ").replace(/\[[^\]]*\]/g, " ")
     .replace(/\b(rarbg|yts|yify|evo|ettv|eac|pahe|tgx|amzn|nf|dsnp|hmax)\b/gi, " ")
     .replace(/\s+/g, " ").trim();
