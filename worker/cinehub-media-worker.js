@@ -207,31 +207,47 @@ async function doodstream(path, params, env) {
 async function doodstreamLibrary(env) {
   const queue = [{ id: "0", path: "" }];
   const visited = new Set();
+  const seenFiles = new Set();
   const files = [];
+  const pause = () => new Promise(resolve => setTimeout(resolve, 125));
   while (queue.length) {
     const folder = queue.shift();
     if (visited.has(folder.id)) continue;
     visited.add(folder.id);
     if (visited.size > 1000) throw new Error("DoodStream folder tree is larger than the current scan limit");
-    const result = await doodstream("folder/list", { fld_id: folder.id }, env);
-    const folderFiles = Array.isArray(result?.files) ? result.files : [];
-    for (const file of folderFiles) {
-      const fileCode = file.file_code || "";
-      if (!validFileId(fileCode)) continue;
-      files.push({
-        title: file.title || "Untitled video",
-        file_code: fileCode,
-        canplay: Number(file.canplay) || 0,
-        length: file.length || "",
-        uploaded: file.uploaded || "",
-        views: file.views || "0",
-        public: file.public || "",
-        fld_id: file.fld_id || folder.id,
-        folder_path: folder.path,
-        single_img: file.single_img || ""
-      });
+
+    // folder/list discovers subfolders. file/list retrieves every paginated
+    // file page for this folder, including folders with more than 200 files.
+    const folderResult = await doodstream("folder/list", { fld_id: folder.id }, env);
+    const firstPage = await doodstream("file/list", { fld_id: folder.id, page: 1, per_page: 200 }, env);
+    const totalPages = Math.max(1, Math.min(Number(firstPage?.total_pages) || 1, 1000));
+    const pages = [firstPage];
+    for (let page = 2; page <= totalPages; page++) {
+      await pause();
+      pages.push(await doodstream("file/list", { fld_id: folder.id, page, per_page: 200 }, env));
     }
-    const subfolders = Array.isArray(result?.folders) ? result.folders : [];
+    for (const result of pages) {
+      const folderFiles = Array.isArray(result?.files) ? result.files : [];
+      for (const file of folderFiles) {
+        const fileCode = file.file_code || file.filecode || "";
+        if (!validFileId(fileCode) || seenFiles.has(fileCode)) continue;
+        seenFiles.add(fileCode);
+        files.push({
+          title: file.title || "Untitled video",
+          file_code: fileCode,
+          canplay: Number(file.canplay) || 0,
+          length: file.length || "",
+          uploaded: file.uploaded || "",
+          views: file.views || "0",
+          public: file.public || "",
+          fld_id: file.fld_id || folder.id,
+          folder_path: folder.path,
+          single_img: file.single_img || ""
+        });
+      }
+    }
+
+    const subfolders = Array.isArray(folderResult?.folders) ? folderResult.folders : [];
     for (const child of subfolders) {
       if (!child.fld_id) continue;
       const childName = child.name || "Folder";
@@ -240,7 +256,7 @@ async function doodstreamLibrary(env) {
         path: folder.path ? folder.path + " / " + childName : childName
       });
     }
-    if (queue.length) await new Promise(resolve => setTimeout(resolve, 125));
+    if (queue.length) await pause();
   }
   return files;
 }
