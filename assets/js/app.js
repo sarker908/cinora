@@ -40,6 +40,38 @@ function releaseDateFor(file) {
   return file.tmdb?.release_date || file.tmdb?.first_air_date || "";
 }
 
+function mediaIdentity(file) {
+  const type = file.media_type === "tv" ? "tv" : "movie";
+  if (file.tmdb?.id) return `${type}:tmdb:${file.tmdb.id}`;
+  const rawTitle = file.query || file.title || "";
+  const normalized = String(rawTitle)
+    .toLowerCase()
+    .replace(/\\.[a-z0-9]{2,5}$/i, "")
+    .replace(/\\b(480p|720p|1080p|2160p|4k|8k|bluray|blu.?ray|web.?dl|webrip|hdtv|hdrip|dvdrip|x264|x265|h264|h265|hevc|aac|dts|proper|repack|extended|unrated|directors.?cut)\\b/gi, " ")
+    .replace(/\\b(e-?box|yify|yts|rarbg|mkv|mp4)\\b/gi, " ")
+    .replace(/[._()[\\]{}-]+/g, " ")
+    .replace(/\\s+/g, " ")
+    .trim();
+  const year = file.year || "";
+  if (!normalized) return `${type}:file:${file.file_code}`;
+  return `${type}:title:${normalized}:${year}`;
+}
+
+function uniqueCatalogFiles(files) {
+  const unique = new Map();
+  for (const file of files) {
+    const key = mediaIdentity(file);
+    const current = unique.get(key);
+    if (!current) {
+      unique.set(key, file);
+      continue;
+    }
+    const score = item => (item.tmdb?.id ? 4 : 0) + (item.tmdb?.poster_path ? 2 : 0) + (item.single_img ? 1 : 0);
+    if (score(file) > score(current)) unique.set(key, file);
+  }
+  return [...unique.values()];
+}
+
 function sortNewestFirst(files) {
   return [...files].sort((a, b) => {
     const dateA = releaseDateFor(a) || (a.year ? String(a.year) : "");
@@ -62,9 +94,9 @@ function filteredFiles() {
 
 function renderTitles() {
   const count = document.querySelector("#libraryCount");
-  if (count) count.textContent = `${doodFiles.length} titles`;
+  if (count) count.textContent = `${uniqueCatalogFiles(doodFiles).length} titles`;
   if (!movieGrid) return;
-  const files = filteredFiles();
+  const files = sortNewestFirst(uniqueCatalogFiles(filteredFiles()));
   if (!files.length) {
     movieGrid.innerHTML = doodFiles.length
       ? '<p class="empty-state">No movies match your search.</p>'
@@ -96,7 +128,7 @@ function renderTitles() {
 
 
 function renderShelf(title, files, note = "No matching titles are available in your DoodStream library yet.") {
-  const cards = files.map(file => {
+  const cards = uniqueCatalogFiles(files).map(file => {
     const poster = file.tmdb?.poster_path ? `${TMDB_IMAGE}w500${file.tmdb.poster_path}` : (file.single_img && /^https:\/\//i.test(file.single_img) ? file.single_img : "");
     const name = file.tmdb?.title || file.title;
     const year = releaseDateFor(file).slice(0,4) || (file.year ? String(file.year) : "");
@@ -115,7 +147,7 @@ function renderGenreShelves() {
   const target = document.querySelector("#genreShelves");
   if (target) {
     const genres = new Map();
-    for (const file of doodFiles) {
+    for (const file of uniqueCatalogFiles(doodFiles)) {
       const names = TMDB_GENRES[file.media_type] || {};
       for (const id of file.tmdb?.genre_ids || []) {
         const name = names[id];
@@ -130,7 +162,7 @@ function renderGenreShelves() {
   const yearsTarget = document.querySelector("#yearShelves");
   if (yearsTarget) {
     const years = new Map();
-    for (const file of doodFiles) {
+    for (const file of uniqueCatalogFiles(doodFiles)) {
       const year = releaseDateFor(file).slice(0,4) || (file.year ? String(file.year) : "");
       if (!/^\\d{4}$/.test(year)) continue;
       if (!years.has(year)) years.set(year, []);
@@ -225,8 +257,8 @@ async function loadDoodStreamMovies() {
     metadataRemaining = Number(payload.metadataProgress?.remaining) || 0;
     const count = document.querySelector("#libraryCount");
     if (count) count.textContent = metadataRemaining
-      ? `${doodFiles.length} titles · checked ${payload.metadataProgress.processed} / ${payload.metadataProgress.total} · matched ${payload.metadataProgress.matched}`
-      : `${doodFiles.length} titles · ${payload.metadataProgress?.matched ?? doodFiles.filter(file => file.tmdb?.id).length} matched`;
+      ? `${uniqueCatalogFiles(doodFiles).length} titles · checked ${payload.metadataProgress.processed} / ${payload.metadataProgress.total} files · matched ${payload.metadataProgress.matched}`
+      : `${uniqueCatalogFiles(doodFiles).length} titles · ${payload.metadataProgress?.matched ?? doodFiles.filter(file => file.tmdb?.id).length} files matched`;
     renderTitles();
     renderGenreShelves();
     if (!specialCategories || metadataRemaining === 0) loadSpecialCategories();
@@ -341,7 +373,7 @@ async function openDetails(fileCode) {
             </button>`).join("")}</div>
         </div>` : '<p class="details-note">No episodes from this series have been matched yet.</p>';
     }
-    const related = doodFiles.filter(item => item.tmdb?.id === file.tmdb.id && item.file_code !== file.file_code);
+    const related = doodFiles.filter(item => mediaIdentity(item) === mediaIdentity(file) && item.file_code !== file.file_code);
     const versionsMarkup = !isTv && related.length ? `
       <div class="details-block">
         <h3>Available versions</h3>
