@@ -429,33 +429,65 @@ export default {
           if (file) imdbRank.set(file.file_code, Number(item.rank) || 999);
         }
         const oscarSet = new Set(oscarIds);
-        const dc = [], marvel = [], superhero = [];
-        let cursor = 0;
-        const workers = Array.from({ length: 4 }, async () => {
-          while (cursor < files.length) {
-            const file = files[cursor++];
+        // Resolve studio IDs from TMDB itself, then use TMDB Discover.
+        // No title/keyword guessing is used for the DC and Marvel shelves.
+        const resolveCompanyIds = async (queries, accept) => {
+          const ids = new Set();
+          for (const queryText of queries) {
             try {
-              const companies = (file.tmdb.production_companies || []).map(item => String(item.name || "").toLowerCase());
-              const keywords = (file.tmdb.keywords || []).map(item => String(item || "").toLowerCase());
-              const isDc = companies.some(name =>
-                name.includes("dc comics") || name.includes("dc entertainment") ||
-                name.includes("dc films") || name.includes("dc studios")
-              ) || keywords.some(name =>
-                /dc comics|batman|superman|wonder woman|justice league|green lantern|aquaman|shazam|suicide squad|the flash|constantine|watchmen/.test(name)
-              );
-              const isMarvel = companies.some(name => name.includes("marvel")) || keywords.some(name =>
-                /marvel|avengers|spider.?man|iron man|captain america|thor|guardians of the galaxy|black panther|deadpool|x.?men|fantastic four/.test(name)
-              );
-              const isSuperhero = isDc || isMarvel || keywords.some(name => /super.?hero|super.?power|comic book|masked hero/.test(name));
-              if (isDc) dc.push(file);
-              if (isMarvel) marvel.push(file);
-              if (isSuperhero) superhero.push(file);
+              const params = new URLSearchParams({ query: queryText, page: "1" });
+              const payload = await tmdbRequest("/search/company?" + params.toString(), env);
+              for (const company of (payload.results || [])) {
+                const name = normalizeTitle(company.name || "");
+                if (company.id && accept(name)) ids.add(Number(company.id));
+              }
             } catch (error) {
-              sourceErrors.push(file.tmdb.title + ": metadata unavailable");
+              sourceErrors.push("TMDB company search (" + queryText + "): " + error.message);
             }
           }
-        });
-        await Promise.all(workers);
+          return [...ids];
+        };
+        const [dcCompanyIds, marvelCompanyIds] = await Promise.all([
+          resolveCompanyIds(["DC Comics", "DC Entertainment", "DC Films", "DC Studios"], name =>
+            name === "dc comics" || name === "dc entertainment" || name === "dc films" || name === "dc studios"
+          ),
+          resolveCompanyIds(["Marvel Studios", "Marvel Entertainment", "Marvel Enterprises"], name =>
+            name === "marvel studios" || name === "marvel entertainment" || name === "marvel enterprises"
+          )
+        ]);
+        const discoverCompanyIds = async companyIds => {
+          const ids = new Set();
+          if (!companyIds.length) return ids;
+          const params = new URLSearchParams({
+            with_companies: companyIds.join("|"),
+            include_adult: "false",
+            language: "en-US",
+            sort_by: "popularity.desc"
+          });
+          let page = 1;
+          let totalPages = 1;
+          while (page <= totalPages && page <= 500) {
+            const pageParams = new URLSearchParams(params);
+            pageParams.set("page", String(page));
+            const payload = await tmdbRequest("/discover/movie?" + pageParams.toString(), env);
+            totalPages = Math.min(Number(payload.total_pages) || 1, 500);
+            for (const item of (payload.results || [])) if (item.id) ids.add(String(item.id));
+            page++;
+          }
+          return ids;
+        };
+        let dcIds = new Set(), marvelIds = new Set();
+        try {
+          [dcIds, marvelIds] = await Promise.all([
+            discoverCompanyIds(dcCompanyIds),
+            discoverCompanyIds(marvelCompanyIds)
+          ]);
+        } catch (error) {
+          sourceErrors.push("TMDB Discover company movies: " + error.message);
+        }
+        const dc = files.filter(file => dcIds.has(String(file.tmdb.id)));
+        const marvel = files.filter(file => marvelIds.has(String(file.tmdb.id)));
+        const superhero = [...new Map([...dc, ...marvel].map(file => [file.file_code, file])).values()];
         const byRank = (a,b) => Number(a.tmdb?.vote_average || 0) < Number(b.tmdb?.vote_average || 0) ? 1 : -1;
         const data = {
           imdbTop250: files.filter(file => imdbRank.has(file.file_code)).sort((a,b) => imdbRank.get(a.file_code)-imdbRank.get(b.file_code)),
