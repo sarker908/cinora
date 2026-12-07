@@ -21,6 +21,7 @@ const TMDB_GENRES = { movie: { 28:"Action",12:"Adventure",16:"Animation",35:"Com
 let activeFilter = "all";
 let searchTerm = "";
 let specialCategories = null;
+let specialCategoriesLoading = false;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, character => ({
@@ -175,7 +176,8 @@ function renderGenreShelves() {
 
 async function loadSpecialCategories() {
   const target = document.querySelector("#specialShelves");
-  if (!target) return;
+  if (!target || specialCategoriesLoading || specialCategories) return;
+  specialCategoriesLoading = true;
   try {
     const response = await fetch(`${API_BASE}/api/tmdb/special-categories`);
     const payload = await response.json();
@@ -195,6 +197,8 @@ async function loadSpecialCategories() {
   } catch (error) {
     console.error("Cinora special categories error:", error);
     target.innerHTML = '<p class="shelf-empty">Special categories could not be loaded. Your movie library is still available above.</p>';
+  } finally {
+    specialCategoriesLoading = false;
   }
 }
 
