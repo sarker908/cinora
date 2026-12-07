@@ -10,6 +10,7 @@ const mediaCache = new Map();
 
 const tmdbSearchCache = new Map();
 const tmdbDetailCache = new Map();
+let specialCategoryCache = { expiresAt: 0, data: null };
 let catalogCache = { expiresAt: 0, files: null };
 
 function normalizeTitle(value) {
@@ -274,6 +275,77 @@ export default {
         });
       }
 
+
+      if (path === "/api/tmdb/special-categories") {
+        if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
+        if (specialCategoryCache.data && specialCategoryCache.expiresAt > Date.now()) {
+          return json({ ok: true, ...specialCategoryCache.data, cached: true });
+        }
+        const files = (catalogCache.files || []).filter(file => file.file_code && file.tmdb?.id && file.media_type === "movie");
+        const normalized = value => normalizeTitle(value).replace(/\b(the|a|an)\b/g, "").trim();
+        let imdbItems = [], oscarIds = [];
+        const sourceErrors = [];
+        try {
+          const response = await fetch("https://imdb-top250.mmdju.workers.dev/top250");
+          if (!response.ok) throw new Error("IMDb chart source returned " + response.status);
+          const payload = await response.json();
+          imdbItems = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.results) ? payload.results : [];
+        } catch (error) { sourceErrors.push("IMDb Top 250: " + error.message); }
+        try {
+          const response = await fetch("https://raw.githubusercontent.com/holmesredding/movieawardsdata/main/oscar-nominations.json");
+          if (!response.ok) throw new Error("Oscar data source returned " + response.status);
+          const awards = await response.json();
+          const ids = new Set();
+          for (const award of awards) {
+            if (!award?.won || !Array.isArray(award.movies)) continue;
+            for (const movie of award.movies) if (movie?.tmdb_id) ids.add(String(movie.tmdb_id));
+          }
+          oscarIds = [...ids];
+        } catch (error) { sourceErrors.push("Oscar winners: " + error.message); }
+        const imdbRank = new Map();
+        for (const item of imdbItems) {
+          const title = normalized(item.title || "");
+          const year = Number(item.year) || null;
+          if (!title) continue;
+          const file = files.find(candidate => normalized(candidate.tmdb?.title || candidate.title) === title &&
+            (!year || !candidate.tmdb?.release_date || Number(candidate.tmdb.release_date.slice(0,4)) === year));
+          if (file) imdbRank.set(file.file_code, Number(item.rank) || 999);
+        }
+        const oscarSet = new Set(oscarIds);
+        const dc = [], marvel = [], superhero = [];
+        let cursor = 0;
+        const workers = Array.from({ length: 4 }, async () => {
+          while (cursor < files.length) {
+            const file = files[cursor++];
+            try {
+              const detail = await tmdbRequest("/movie/" + file.tmdb.id + "?append_to_response=keywords", env);
+              const companies = (detail.production_companies || []).map(item => String(item.name || "").toLowerCase());
+              const keywordList = detail.keywords?.keywords || [];
+              const keywords = keywordList.map(item => String(item.name || "").toLowerCase());
+              const isDc = companies.some(name => name.includes("dc comics") || name.includes("dc entertainment") || name === "dc films");
+              const isMarvel = companies.some(name => name.includes("marvel"));
+              const isSuperhero = isDc || isMarvel || keywords.some(name => /super.?hero|super.?power|comic book|masked hero/.test(name));
+              if (isDc) dc.push(file);
+              if (isMarvel) marvel.push(file);
+              if (isSuperhero) superhero.push(file);
+            } catch (error) {
+              sourceErrors.push(file.tmdb.title + ": metadata unavailable");
+            }
+          }
+        });
+        await Promise.all(workers);
+        const byRank = (a,b) => Number(a.tmdb?.vote_average || 0) < Number(b.tmdb?.vote_average || 0) ? 1 : -1;
+        const data = {
+          imdbTop250: files.filter(file => imdbRank.has(file.file_code)).sort((a,b) => imdbRank.get(a.file_code)-imdbRank.get(b.file_code)),
+          oscarWinners: files.filter(file => oscarSet.has(String(file.tmdb.id))).sort(byRank),
+          dcMovies: dc.sort(byRank),
+          marvelMovies: marvel.sort(byRank),
+          superheroMovies: superhero.sort(byRank),
+          sourceErrors
+        };
+        specialCategoryCache = { data, expiresAt: Date.now() + 6 * 60 * 60 * 1000 };
+        return json({ ok: true, ...data, cached: false });
+      }
 
       if (path === "/api/tmdb/details") {
         const mediaType = url.searchParams.get("media_type") || "";
