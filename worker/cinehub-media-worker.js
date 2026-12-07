@@ -302,14 +302,14 @@ async function doodstreamLibrary(env) {
   return { files, scan };
 }
 
-async function loadCatalogMetadata(env) {
+async function loadCatalogMetadata(env, knownLibrary = null) {
   const cached = await env.CINORA_METADATA.get("catalog:metadata");
   if (cached) {
     try { return new Map(Object.entries(JSON.parse(cached))); } catch {}
   }
   // One-time migration from the previous 50-file chunk format.
   const chunkSize = 50;
-  const library = await doodstreamLibrary(env);
+  const library = knownLibrary || await doodstreamLibrary(env);
   const chunkCount = Math.ceil(library.files.length / chunkSize);
   const chunks = await Promise.all(Array.from({ length: chunkCount }, (_, index) => env.CINORA_METADATA.get("catalog:" + index)));
   const records = new Map();
@@ -416,7 +416,7 @@ export default {
         // lands in another Worker isolate, scan and enrich the entire library here.
         if (!catalogCache.files || catalogCache.expiresAt <= Date.now()) {
           const library = await doodstreamLibrary(env);
-          const records = await loadCatalogMetadata(env);
+          const records = await loadCatalogMetadata(env, library);
           const files = library.files.map(file => {
             const saved = records.get(file.file_code);
             return saved?.matchVersion === 2 && saved?.tmdb?.id ? { ...file, ...saved.parsed, tmdb: saved.tmdb } : null;
@@ -561,7 +561,7 @@ export default {
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
         if (!env.CINORA_METADATA) return json({ ok: false, error: "Persistent metadata storage is not connected." }, 503);
         const library = await doodstreamLibrary(env);
-        const metadata = await loadCatalogMetadata(env);
+        const metadata = await loadCatalogMetadata(env, library);
         const missing = library.files.filter(file => {
           const saved = metadata.get(file.file_code);
           return !saved || saved.matchVersion !== 2 || (saved.error && Number(saved.retryAt) <= Date.now());
