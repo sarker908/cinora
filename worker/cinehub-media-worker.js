@@ -58,6 +58,48 @@ async function doodstream(path, params, env) {
   return data.result;
 }
 
+
+async function doodstreamLibrary(env) {
+  const queue = [{ id: "0", path: "" }];
+  const visited = new Set();
+  const files = [];
+  while (queue.length) {
+    const folder = queue.shift();
+    if (visited.has(folder.id)) continue;
+    visited.add(folder.id);
+    if (visited.size > 1000) throw new Error("DoodStream folder tree is larger than the current scan limit");
+    const result = await doodstream("folder/list", { fld_id: folder.id }, env);
+    const folderFiles = Array.isArray(result?.files) ? result.files : [];
+    for (const file of folderFiles) {
+      const fileCode = file.file_code || "";
+      if (!validFileId(fileCode)) continue;
+      files.push({
+        title: file.title || "Untitled video",
+        file_code: fileCode,
+        canplay: Number(file.canplay) || 0,
+        length: file.length || "",
+        uploaded: file.uploaded || "",
+        views: file.views || "0",
+        public: file.public || "",
+        fld_id: file.fld_id || folder.id,
+        folder_path: folder.path,
+        single_img: file.single_img || ""
+      });
+    }
+    const subfolders = Array.isArray(result?.folders) ? result.folders : [];
+    for (const child of subfolders) {
+      if (!child.fld_id) continue;
+      const childName = child.name || "Folder";
+      queue.push({
+        id: String(child.fld_id),
+        path: folder.path ? folder.path + " / " + childName : childName
+      });
+    }
+    if (queue.length) await new Promise(resolve => setTimeout(resolve, 125));
+  }
+  return files;
+}
+
 async function resolveMedia(id, env) {
   const cached = mediaCache.get(id);
   if (cached && cached.expiresAt > Date.now()) return cached;
@@ -118,6 +160,16 @@ export default {
       if (path === "/api/doodstream/account") {
         await doodstream("account/info", {}, env);
         return json({ ok: true, provider: "DoodStream", authenticated: true });
+      }
+
+      if (path === "/api/doodstream/library") {
+        const files = await doodstreamLibrary(env);
+        return json({
+          ok: true,
+          provider: "DoodStream",
+          totalFiles: files.length,
+          files: files.filter(file => file.canplay === 1)
+        });
       }
 
       if (path === "/api/doodstream/files") {
