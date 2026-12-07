@@ -7,6 +7,13 @@ const playerModal = document.querySelector("#playerModal");
 const playerFrame = document.querySelector("#playerFrame");
 const playerTitle = document.querySelector("#playerTitle");
 const playerDownload = document.querySelector("#playerDownload");
+const detailsModal = document.querySelector("#detailsModal");
+const detailsBackdrop = document.querySelector("#detailsBackdrop");
+const detailsTitle = document.querySelector("#detailsTitle");
+const detailsMeta = document.querySelector("#detailsMeta");
+const detailsOverview = document.querySelector("#detailsOverview");
+const detailsLower = document.querySelector("#detailsLower");
+let activeDetailFile = null;
 let doodFiles = [];
 const TMDB_IMAGE = "https://image.tmdb.org/t/p/";
 const TMDB_GENRES = { movie: { 28:"Action",12:"Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",14:"Fantasy",36:"History",27:"Horror",10402:"Music",9648:"Mystery",10749:"Romance",878:"Science Fiction",10770:"TV Movie",53:"Thriller",10752:"War",37:"Western" }, tv: { 10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics",37:"Western" } };
@@ -54,11 +61,11 @@ function renderTitles() {
     const genres = (file.tmdb?.genre_ids || []).slice(0, 2).map(id => TMDB_GENRES[file.media_type]?.[id]).filter(Boolean).join(" · ");
     const duration = formatDuration(file.length);
     return `
-      <article class="movie-card dood-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="Play ${escapeHtml(file.title)}">
+      <article class="movie-card dood-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}">
         <div class="poster-wrap">
           ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(file.title)} thumbnail" loading="lazy" onerror="this.style.display='none'">` : '<div class="dood-poster-fallback">CINORA</div>'}
           <span class="card-type">${file.media_type === "tv" ? "SERIES" : "MOVIE"}</span>
-          <div class="poster-overlay"><span class="quick-view">▶ Watch now</span></div>
+          <div class="poster-overlay"><span class="quick-view">＋ More info</span></div>
         </div>
         <div class="card-info">
           <h3 class="card-title" title="${escapeHtml(title)}">${escapeHtml(title)}</h3>
@@ -94,8 +101,112 @@ async function loadDoodStreamMovies() {
   }
 }
 
+
+function displayDate(value) {
+  if (!value) return "";
+  const date = new Date(value + "T00:00:00");
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-US", { year:"numeric", month:"short", day:"numeric" });
+}
+
+function formatRuntime(minutes) {
+  const value = Number(minutes);
+  if (!value) return "";
+  return value >= 60 ? `${Math.floor(value / 60)}h ${value % 60}m` : `${value}m`;
+}
+
+function closeDetails() {
+  if (!detailsModal) return;
+  detailsModal.hidden = true;
+  detailsModal.setAttribute("aria-hidden", "true");
+  document.body.classList.remove("details-open");
+  activeDetailFile = null;
+}
+
+async function openDetails(fileCode) {
+  const file = doodFiles.find(item => item.file_code === fileCode);
+  if (!file || !detailsModal) return;
+  activeDetailFile = file;
+  detailsModal.hidden = false;
+  detailsModal.setAttribute("aria-hidden", "false");
+  document.body.classList.add("details-open");
+  detailsTitle.textContent = file.tmdb?.title || file.title;
+  detailsMeta.textContent = "Loading details…";
+  detailsOverview.textContent = file.tmdb?.overview || "No synopsis is available for this title yet.";
+  detailsLower.innerHTML = '<p class="details-loading">Loading cast and title information…</p>';
+  detailsBackdrop.style.backgroundImage = file.tmdb?.backdrop_path
+    ? `url("${TMDB_IMAGE}original${file.tmdb.backdrop_path}")`
+    : (file.tmdb?.poster_path ? `url("${TMDB_IMAGE}w1280${file.tmdb.poster_path}")` : "none");
+  const playButton = document.querySelector("#detailsPlay");
+  playButton.textContent = file.media_type === "tv" ? "▶ Play first available episode" : "▶ Play movie";
+  try {
+    if (!file.tmdb?.id || !file.media_type) throw new Error("TMDB match unavailable");
+    const response = await fetch(`${API_BASE}/api/tmdb/details?media_type=${encodeURIComponent(file.media_type)}&id=${encodeURIComponent(file.tmdb.id)}`);
+    const payload = await response.json();
+    if (!response.ok || !payload.ok || !payload.details) throw new Error(payload.error || "Could not load title details.");
+    if (activeDetailFile?.file_code !== fileCode) return;
+    const details = payload.details;
+    const isTv = file.media_type === "tv";
+    const title = details.title || details.name || file.tmdb.title || file.title;
+    const date = details.release_date || details.first_air_date || "";
+    const genres = (details.genres || []).map(item => item.name).join(" · ");
+    const runtime = isTv
+      ? (details.episode_run_time?.[0] ? formatRuntime(details.episode_run_time[0]) + " per episode" : "")
+      : formatRuntime(details.runtime);
+    const meta = [
+      date ? date.slice(0,4) : "",
+      details.status || "",
+      details.vote_average ? `★ ${Number(details.vote_average).toFixed(1)} / 10` : "",
+      runtime,
+      isTv ? `${details.number_of_seasons || 0} seasons` : ""
+    ].filter(Boolean);
+    detailsTitle.textContent = title;
+    detailsMeta.textContent = meta.join("  ·  ");
+    detailsOverview.textContent = details.overview || "No synopsis is available for this title.";
+    if (details.backdrop_path) detailsBackdrop.style.backgroundImage = `url("${TMDB_IMAGE}original${details.backdrop_path}")`;
+    const cast = (details.credits?.cast || details.aggregate_credits?.cast || []).slice(0, 8);
+    const castMarkup = cast.length ? `
+      <div class="details-block">
+        <h3>Cast</h3>
+        <div class="cast-row">${cast.map(person => `
+          <div class="cast-person">
+            ${person.profile_path ? `<img src="${TMDB_IMAGE}w185${escapeHtml(person.profile_path)}" alt="" loading="lazy">` : '<div class="cast-placeholder">C</div>'}
+            <strong>${escapeHtml(person.name)}</strong>
+            <span>${escapeHtml(person.character || person.roles?.[0]?.character || "")}</span>
+          </div>`).join("")}
+        </div>
+      </div>` : "";
+    const genreMarkup = genres ? `<div class="details-genres">${(details.genres || []).map(genre => `<span>${escapeHtml(genre.name)}</span>`).join("")}</div>` : "";
+    let episodesMarkup = "";
+    if (isTv) {
+      const episodes = doodFiles.filter(item => item.media_type === "tv" && String(item.tmdb?.id) === String(file.tmdb.id));
+      const seasons = [...new Set(episodes.map(item => item.season_number).filter(value => value !== null && value !== undefined))].sort((a,b)=>a-b);
+      episodesMarkup = episodes.length ? `
+        <div class="details-block">
+          <h3>Available episodes</h3>
+          <div class="episode-list">${episodes.sort((a,b)=>(a.season_number-b.season_number)||(a.episode_number-b.episode_number)).map(item => `
+            <button class="episode-item" type="button" data-episode-code="${escapeHtml(item.file_code)}">
+              <span class="episode-number">S${String(item.season_number || 1).padStart(2,"0")} · E${String(item.episode_number || 0).padStart(2,"0")}</span>
+              <span class="episode-name">${escapeHtml(item.title)}</span>
+              <span class="episode-play">▶</span>
+            </button>`).join("")}</div>
+        </div>` : '<p class="details-note">No episodes from this series have been matched yet.</p>';
+    }
+    const related = doodFiles.filter(item => item.tmdb?.id === file.tmdb.id && item.file_code !== file.file_code);
+    const versionsMarkup = !isTv && related.length ? `
+      <div class="details-block">
+        <h3>Available versions</h3>
+        <div class="version-list">${[file,...related].map(item => `<button class="version-button" type="button" data-version-code="${escapeHtml(item.file_code)}">${escapeHtml(item.title)}</button>`).join("")}</div>
+      </div>` : "";
+    detailsLower.innerHTML = `${genreMarkup}${castMarkup}${episodesMarkup}${versionsMarkup}`;
+  } catch (error) {
+    detailsMeta.textContent = file.tmdb?.release_date ? file.tmdb.release_date.slice(0,4) : (file.media_type === "tv" ? "TV Series" : "Movie");
+    detailsLower.innerHTML = '<p class="details-note">Additional TMDB details are temporarily unavailable. You can still play this title.</p>';
+  }
+}
+
 async function openPlayer(fileCode) {
   if (!playerModal || !playerFrame) return;
+  closeDetails();
   playerModal.hidden = false;
   playerModal.setAttribute("aria-hidden", "false");
   document.body.classList.add("player-open");
@@ -130,24 +241,40 @@ function closePlayer() {
 
 movieGrid?.addEventListener("click", event => {
   const card = event.target.closest("[data-file-code]");
-  if (card) openPlayer(card.dataset.fileCode);
+  if (card) openDetails(card.dataset.fileCode);
 });
 movieGrid?.addEventListener("keydown", event => {
   if (event.key !== "Enter" && event.key !== " ") return;
   const card = event.target.closest("[data-file-code]");
   if (card) {
     event.preventDefault();
-    openPlayer(card.dataset.fileCode);
+    openDetails(card.dataset.fileCode);
   }
 });
 
 document.querySelector("#closePlayer")?.addEventListener("click", closePlayer);
+document.querySelector("#closeDetails")?.addEventListener("click", closeDetails);
+detailsModal?.addEventListener("click", event => { if (event.target === detailsModal) closeDetails(); });
+document.querySelector("#detailsPlay")?.addEventListener("click", () => {
+  if (!activeDetailFile) return;
+  const target = activeDetailFile.media_type === "tv"
+    ? doodFiles.find(item => item.media_type === "tv" && String(item.tmdb?.id) === String(activeDetailFile.tmdb?.id))
+    : activeDetailFile;
+  if (target) openPlayer(target.file_code);
+});
+detailsLower?.addEventListener("click", event => {
+  const episode = event.target.closest("[data-episode-code]");
+  const version = event.target.closest("[data-version-code]");
+  const code = episode?.dataset.episodeCode || version?.dataset.versionCode;
+  if (code) openPlayer(code);
+});
 playerModal?.addEventListener("click", event => {
   if (event.target === playerModal) closePlayer();
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     closePlayer();
+    closeDetails();
     document.querySelector(".main-nav")?.classList.remove("open");
   }
 });
@@ -187,7 +314,7 @@ searchResults?.addEventListener("click", event => {
   const result = event.target.closest("[data-search-code]");
   if (!result) return;
   searchPanel.hidden = true;
-  openPlayer(result.dataset.searchCode);
+  openDetails(result.dataset.searchCode);
 });
 document.querySelector("#menuToggle")?.addEventListener("click", () => {
   document.querySelector(".main-nav")?.classList.toggle("open");
