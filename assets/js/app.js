@@ -225,8 +225,8 @@ async function loadDoodStreamMovies() {
     metadataRemaining = Number(payload.metadataProgress?.remaining) || 0;
     const count = document.querySelector("#libraryCount");
     if (count) count.textContent = metadataRemaining
-      ? `${doodFiles.length} titles · matching ${payload.metadataProgress.processed} / ${payload.metadataProgress.total}`
-      : `${doodFiles.length} titles`;
+      ? `${doodFiles.length} titles · checked ${payload.metadataProgress.processed} / ${payload.metadataProgress.total} · matched ${payload.metadataProgress.matched}`
+      : `${doodFiles.length} titles · ${payload.metadataProgress?.matched ?? doodFiles.filter(file => file.tmdb?.id).length} matched`;
     renderTitles();
     renderGenreShelves();
     if (!specialCategories || metadataRemaining === 0) loadSpecialCategories();
