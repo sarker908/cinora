@@ -65,20 +65,11 @@ async function loadDoodStreamMovies() {
   if (!movieGrid) return;
   movieGrid.innerHTML = '<p class="empty-state">Connecting to your DoodStream library…</p>';
   try {
-    const firstResponse = await fetch(`${API_BASE}/api/doodstream/files?page=1&per_page=200`);
-    const firstPage = await firstResponse.json();
-    if (!firstResponse.ok || !firstPage.ok) throw new Error(firstPage.error || "Could not load DoodStream files.");
-    doodFiles = (firstPage.files || []).filter(file => file.canplay === 1);
+    const response = await fetch(`${API_BASE}/api/doodstream/library`);
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load your DoodStream library.");
+    doodFiles = (payload.files || []).filter(file => file.canplay === 1);
     renderTitles();
-
-    const totalPages = Math.max(1, Number(firstPage.totalPages) || 1);
-    for (let page = 2; page <= totalPages; page += 1) {
-      const response = await fetch(`${API_BASE}/api/doodstream/files?page=${page}&per_page=200`);
-      const payload = await response.json();
-      if (!response.ok || !payload.ok) throw new Error(payload.error || `Could not load DoodStream page ${page}.`);
-      doodFiles.push(...(payload.files || []).filter(file => file.canplay === 1));
-      renderTitles();
-    }
   } catch (error) {
     console.error("Cinora DoodStream catalog error:", error);
     movieGrid.innerHTML = '<p class="empty-state">Your DoodStream library could not be loaded. Please refresh and try again.</p>';
