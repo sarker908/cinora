@@ -315,7 +315,7 @@ async function loadCatalogLibrary(env) {
     } catch {}
   }
   const library = await doodstreamLibrary(env);
-  await env.CINORA_METADATA.put("catalog:library", JSON.stringify(library), { expirationTtl: 45 });
+  await env.CINORA_METADATA.put("catalog:library", JSON.stringify(library), { expirationTtl: 60 });
   return library;
 }
 
