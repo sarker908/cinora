@@ -46,11 +46,11 @@ function mediaIdentity(file) {
   const rawTitle = file.query || file.title || "";
   const normalized = String(rawTitle)
     .toLowerCase()
-    .replace(/\\.[a-z0-9]{2,5}$/i, "")
-    .replace(/\\b(480p|720p|1080p|2160p|4k|8k|bluray|blu.?ray|web.?dl|webrip|hdtv|hdrip|dvdrip|x264|x265|h264|h265|hevc|aac|dts|proper|repack|extended|unrated|directors.?cut)\\b/gi, " ")
-    .replace(/\\b(e-?box|yify|yts|rarbg|mkv|mp4)\\b/gi, " ")
-    .replace(/[._()[\\]{}-]+/g, " ")
-    .replace(/\\s+/g, " ")
+    .replace(/\.[a-z0-9]{2,5}$/i, "")
+    .replace(/\b(480p|720p|1080p|2160p|4k|8k|bluray|blu.?ray|web.?dl|webrip|hdtv|hdrip|dvdrip|x264|x265|h264|h265|hevc|aac|dts|proper|repack|extended|unrated|directors.?cut)\b/gi, " ")
+    .replace(/\b(e-?box|yify|yts|rarbg|mkv|mp4)\b/gi, " ")
+    .replace(/[._()\[\]{}-]+/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
   const year = file.year || "";
   if (!normalized) return `${type}:file:${file.file_code}`;
