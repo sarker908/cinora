@@ -12,6 +12,7 @@ const tmdbSearchCache = new Map();
 const tmdbDetailCache = new Map();
 let specialCategoryCache = { expiresAt: 0, data: null };
 let catalogCache = { expiresAt: 0, files: null };
+let catalogEnrichmentTask = null;
 
 function normalizeTitle(value) {
   return String(value || "").toLowerCase()
@@ -305,6 +306,19 @@ async function doodstreamLibrary(env) {
   return { files, scan };
 }
 
+async function loadCatalogLibrary(env) {
+  const cached = await env.CINORA_METADATA.get("catalog:library");
+  if (cached) {
+    try {
+      const library = JSON.parse(cached);
+      if (Array.isArray(library.files)) return library;
+    } catch {}
+  }
+  const library = await doodstreamLibrary(env);
+  await env.CINORA_METADATA.put("catalog:library", JSON.stringify(library), { expirationTtl: 45 });
+  return library;
+}
+
 async function loadCatalogMetadata(env, knownLibrary = null) {
   const cached = await env.CINORA_METADATA.get("catalog:metadata");
   if (cached) {
@@ -392,7 +406,7 @@ function streamtapeConfigured(env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (!["GET", "HEAD"].includes(request.method)) return json({ ok: false, error: "Method not allowed" }, 405);
 
@@ -563,18 +577,14 @@ export default {
       if (path === "/api/doodstream/catalog") {
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
         if (!env.CINORA_METADATA) return json({ ok: false, error: "Persistent metadata storage is not connected." }, 503);
-        const library = await doodstreamLibrary(env);
+        // Serve the raw library immediately. TMDB matching runs after the response
+        // in the Worker background, so slow metadata calls never hold the page open.
+        const library = await loadCatalogLibrary(env);
         const metadata = await loadCatalogMetadata(env, library);
         const missing = library.files.filter(file => {
           const saved = metadata.get(file.file_code);
           return !saved || saved.matchVersion !== 4 || (saved.error && Number(saved.retryAt) <= Date.now());
         }).slice(0, 24);
-        const enrichedBatch = await enrichDoodStreamLibrary(missing, env);
-        for (const file of enrichedBatch) {
-          const record = { matchVersion: 4, tmdb: file.tmdb || null, error: file.match_error || null, retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
-          metadata.set(file.file_code, record);
-        }
-        if (enrichedBatch.length) await saveCatalogMetadata(env, metadata);
         const files = library.files.map(file => {
           const saved = metadata.get(file.file_code);
           const parsed = saved?.parsed || parseMediaFilename(file);
@@ -583,9 +593,38 @@ export default {
         const currentVersionRecords = [...metadata.values()].filter(record => record?.matchVersion === 4);
         const matchedCount = currentVersionRecords.filter(record => record?.tmdb?.id).length;
         const processedCount = currentVersionRecords.length;
-        const progress = { total: library.files.length, processed: processedCount, matched: matchedCount, unmatched: Math.max(0, processedCount - matchedCount), remaining: Math.max(0, library.files.length - processedCount), batchProcessed: enrichedBatch.length };
+        const progress = { total: library.files.length, processed: processedCount, matched: matchedCount, unmatched: Math.max(0, processedCount - matchedCount), remaining: Math.max(0, library.files.length - processedCount), batchProcessed: 0 };
         catalogCache = { files, scan: library.scan, metadataProgress: progress, expiresAt: Date.now() + 60 * 1000 };
         specialCategoryCache = { expiresAt: 0, data: null };
+
+        if (missing.length && !catalogEnrichmentTask) {
+          catalogEnrichmentTask = (async () => {
+            const enrichedBatch = await enrichDoodStreamLibrary(missing, env);
+            for (const file of enrichedBatch) {
+              const record = { matchVersion: 4, tmdb: file.tmdb || null, error: file.match_error || null, retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
+              metadata.set(file.file_code, record);
+            }
+            await saveCatalogMetadata(env, metadata);
+            const updatedFiles = library.files.map(file => {
+              const saved = metadata.get(file.file_code);
+              return { ...file, ...(saved?.parsed || parseMediaFilename(file)), tmdb: saved?.tmdb || null };
+            });
+            const updatedRecords = [...metadata.values()].filter(record => record?.matchVersion === 4);
+            const updatedProgress = {
+              total: library.files.length,
+              processed: updatedRecords.length,
+              matched: updatedRecords.filter(record => record?.tmdb?.id).length,
+              unmatched: updatedRecords.filter(record => !record?.tmdb?.id).length,
+              remaining: Math.max(0, library.files.length - updatedRecords.length),
+              batchProcessed: enrichedBatch.length
+            };
+            catalogCache = { files: updatedFiles, scan: library.scan, metadataProgress: updatedProgress, expiresAt: Date.now() + 60 * 1000 };
+            specialCategoryCache = { expiresAt: 0, data: null };
+          })().finally(() => { catalogEnrichmentTask = null; });
+          if (ctx?.waitUntil) ctx.waitUntil(catalogEnrichmentTask);
+          else await catalogEnrichmentTask;
+        }
+
         return json({ ok: true, provider: "DoodStream + TMDB", totalFiles: files.length, scan: library.scan, metadataProgress: progress, files });
       }
 
