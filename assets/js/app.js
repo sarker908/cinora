@@ -513,5 +513,5 @@ loadDoodStreamMovies();
 // The Worker reuses cached TMDB matches, so only new/uncached titles need matching.
 window.setInterval(() => {
   if (document.visibilityState !== "visible") return;
-  if (metadataRemaining > 0 || Date.now() - lastCatalogRefresh >= 5 * 60 * 1000) loadDoodStreamMovies();
+  if (metadataRemaining > 0 || Date.now() - lastCatalogRefresh >= 60 * 1000) loadDoodStreamMovies();
 }, 15000);
