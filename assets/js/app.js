@@ -68,7 +68,7 @@ async function loadDoodStreamMovies() {
     const response = await fetch(`${API_BASE}/api/doodstream/library`);
     const payload = await response.json();
     if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load your DoodStream library.");
-    doodFiles = (payload.files || []).filter(file => file.canplay === 1);
+    doodFiles = (payload.files || []).filter(file => file.file_code);
     renderTitles();
   } catch (error) {
     console.error("Cinora DoodStream catalog error:", error);
@@ -90,7 +90,7 @@ async function openPlayer(fileCode) {
     const payload = await response.json();
     if (!response.ok || !payload.ok || !payload.file) throw new Error(payload.error || "Unable to load this movie.");
     const file = payload.file;
-    if (!file.embed_url || file.canplay !== 1) throw new Error("This video is not currently playable.");
+    if (!file.embed_url) throw new Error("DoodStream did not return an embed URL for this video.");
     playerTitle.textContent = file.title || "Now playing";
     playerFrame.src = file.embed_url;
     if (file.download_url) {
