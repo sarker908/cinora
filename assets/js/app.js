@@ -80,7 +80,7 @@ function renderTitles() {
 
 function renderShelf(title, files, note = "No matching titles are available in your DoodStream library yet.") {
   const cards = files.map(file => {
-    const poster = file.tmdb?.poster_path ? `${TMDB_IMAGE}w500${file.tmdb.poster_path}` : (file.single_img && /^https?:\\/\\//i.test(file.single_img) ? file.single_img : "");
+    const poster = file.tmdb?.poster_path ? `${TMDB_IMAGE}w500${file.tmdb.poster_path}` : (file.single_img && /^https:\/\//i.test(file.single_img) ? file.single_img : "");
     const name = file.tmdb?.title || file.title;
     const year = (file.tmdb?.release_date || "").slice(0,4);
     const rating = file.tmdb?.vote_average ? `★ ${Number(file.tmdb.vote_average).toFixed(1)}` : "";
