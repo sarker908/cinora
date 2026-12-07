@@ -168,7 +168,7 @@ export default {
           ok: true,
           provider: "DoodStream",
           totalFiles: files.length,
-          files: files.filter(file => file.canplay === 1)
+          files
         });
       }
 
