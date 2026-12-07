@@ -57,6 +57,9 @@ function titleSimilarity(a, b) {
   const right = normalizeTitle(b);
   if (!left || !right) return 0;
   if (left === right) return 1;
+  // Accept a filename's full leading title when TMDB includes a subtitle.
+  // Example: "Captain America" -> "Captain America: The First Avenger".
+  if (right.startsWith(left + " ") || left.startsWith(right + " ")) return 0.9;
   const aTokens = new Set(left.split(" "));
   const bTokens = new Set(right.split(" "));
   const intersection = [...aTokens].filter(token => bTokens.has(token)).length;
@@ -112,12 +115,13 @@ async function matchTmdbFile(file, env) {
   });
   let ranked = rankCandidates(candidates).filter(item => item.yearMatches && item.titleScore >= (sourceTokens.length === 1 ? 0.94 : 0.78))
     .sort((a,b) => Number(b.exactTitle)-Number(a.exactTitle) || b.titleScore-a.titleScore);
-  // A filename year is a ranking hint, not a reason to hide a valid title.
+  // Retry without the year filter if needed, but never accept a different
+  // release year when the uploaded filename explicitly includes one.
   if (!ranked.length && parsed.year) {
     const retry = new URLSearchParams({ query: parsed.query, include_adult: "false", language: "en-US" });
     const fallback = await tmdbRequest("/search/" + parsed.media_type + "?" + retry.toString(), env);
     ranked = rankCandidates(Array.isArray(fallback.results) ? fallback.results : [])
-      .filter(item => item.titleScore >= (sourceTokens.length === 1 ? 0.94 : 0.78))
+      .filter(item => item.yearMatches && item.titleScore >= (sourceTokens.length === 1 ? 0.94 : 0.78))
       .sort((a,b) => Number(b.exactTitle)-Number(a.exactTitle) || b.titleScore-a.titleScore);
   }
 
@@ -549,14 +553,14 @@ export default {
         });
         const missing = library.files.filter(file => {
           const saved = metadata.get(file.file_code);
-          return !saved || (saved.error && Number(saved.retryAt) <= Date.now());
+          return !saved || saved.matchVersion !== 2 || (saved.error && Number(saved.retryAt) <= Date.now());
         }).slice(0, 24);
         const enrichedBatch = await enrichDoodStreamLibrary(missing, env);
         const changedChunks = new Set();
         for (const file of enrichedBatch) {
           const index = library.files.findIndex(item => item.file_code === file.file_code);
           const chunkIndex = Math.floor(index / chunkSize);
-          const record = { tmdb: file.tmdb || null, error: file.match_error || null, retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
+          const record = { matchVersion: 2, tmdb: file.tmdb || null, error: file.match_error || null, retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
           metadata.set(file.file_code, record);
           changedChunks.add(chunkIndex);
         }
