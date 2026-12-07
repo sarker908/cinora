@@ -452,3 +452,9 @@ const year = document.querySelector("#year");
 if (year) year.textContent = new Date().getFullYear();
 
 loadDoodStreamMovies();
+
+// Check for newly uploaded DoodStream files while the site is open.
+// The Worker reuses cached TMDB matches, so only new/uncached titles need matching.
+window.setInterval(() => {
+  if (document.visibilityState === "visible") loadDoodStreamMovies();
+}, 5 * 60 * 1000);
