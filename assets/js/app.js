@@ -29,7 +29,7 @@ function formatDuration(value) {
 
 function filteredFiles() {
   return doodFiles.filter(file => {
-    const matchesFilter = activeFilter !== "series";
+    const matchesFilter = activeFilter === "all" || (activeFilter === "series" ? file.media_type === "tv" : file.media_type !== "tv");
     const searchable = `${file.title} ${file.tmdb?.title || ""} ${file.tmdb?.overview || ""}`.toLowerCase();
     const matchesSearch = !searchTerm || searchable.includes(searchTerm);
     return matchesFilter && matchesSearch;
