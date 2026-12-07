@@ -26,8 +26,16 @@ function parseMediaFilename(file) {
   const episode = raw.match(/\bS(\d{1,2})\s*E(\d{1,3})\b|\b(\d{1,2})x(\d{1,3})\b/i);
   const isTv = Boolean(episode) || /\b(tv|series|season)\b/i.test(folder);
   const folderParts = folder.split(/\s*\/\s*/).filter(Boolean);
-  const yearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/) || folder.match(/\b(19\d{2}|20\d{2})\b/);
-  const year = yearMatch ? Number(yearMatch[1]) : null;
+  const filenameYearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  const folderYearMatch = folder.split(/\s*\/\s*/).map(part =>
+    part.trim().match(/^(?:(19\d{2}|20\d{2})|.*\((19\d{2}|20\d{2})\))$/)
+  ).find(Boolean);
+  // Do not infer a release year from decade/range folders such as "2011-2026".
+  const year = filenameYearMatch
+    ? Number(filenameYearMatch[1])
+    : folderYearMatch
+      ? Number(folderYearMatch[1] || folderYearMatch[2])
+      : null;
   let title = raw
     .replace(/\[[^\]]*\]|\([^)]*(?:1080p|720p|2160p|web.?dl|bluray|x264|x265|hevc)[^)]*\)/gi, " ")
     .replace(/\bS\d{1,2}\s*E\d{1,3}\b|\b\d{1,2}x\d{1,3}\b/i, " ")
