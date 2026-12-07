@@ -60,6 +60,9 @@ function titleSimilarity(a, b) {
   // Accept a filename's full leading title when TMDB includes a subtitle.
   // Example: "Captain America" -> "Captain America: The First Avenger".
   if (right.startsWith(left + " ")) return 0.9;
+  // Allow a leading franchise label in filenames, e.g. "Batman The Dark Knight" -> "The Dark Knight".
+  // This is directional: it does not let extra trailing words match a shorter TMDB title.
+  if (left.endsWith(" " + right) && right.split(" ").length >= 2) return 0.9;
   const aTokens = new Set(left.split(" "));
   const bTokens = new Set(right.split(" "));
   const intersection = [...aTokens].filter(token => bTokens.has(token)).length;
@@ -419,7 +422,7 @@ export default {
           const records = await loadCatalogMetadata(env, library);
           const files = library.files.map(file => {
             const saved = records.get(file.file_code);
-            return saved?.matchVersion === 3 && saved?.tmdb?.id ? { ...file, ...saved.parsed, tmdb: saved.tmdb } : null;
+            return saved?.matchVersion === 4 && saved?.tmdb?.id ? { ...file, ...saved.parsed, tmdb: saved.tmdb } : null;
           }).filter(Boolean);
           catalogCache = { files, scan: library.scan, expiresAt: Date.now() + 60 * 1000 };
         }
@@ -564,11 +567,11 @@ export default {
         const metadata = await loadCatalogMetadata(env, library);
         const missing = library.files.filter(file => {
           const saved = metadata.get(file.file_code);
-          return !saved || saved.matchVersion !== 3 || (saved.error && Number(saved.retryAt) <= Date.now());
+          return !saved || saved.matchVersion !== 4 || (saved.error && Number(saved.retryAt) <= Date.now());
         }).slice(0, 24);
         const enrichedBatch = await enrichDoodStreamLibrary(missing, env);
         for (const file of enrichedBatch) {
-          const record = { matchVersion: 3, tmdb: file.tmdb || null, error: file.match_error || null, retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
+          const record = { matchVersion: 4, tmdb: file.tmdb || null, error: file.match_error || null, retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
           metadata.set(file.file_code, record);
         }
         if (enrichedBatch.length) await saveCatalogMetadata(env, metadata);
@@ -577,7 +580,7 @@ export default {
           const parsed = saved?.parsed || parseMediaFilename(file);
           return { ...file, ...parsed, tmdb: saved?.tmdb || null };
         });
-        const currentVersionRecords = [...metadata.values()].filter(record => record?.matchVersion === 3);
+        const currentVersionRecords = [...metadata.values()].filter(record => record?.matchVersion === 4);
         const matchedCount = currentVersionRecords.filter(record => record?.tmdb?.id).length;
         const processedCount = currentVersionRecords.length;
         const progress = { total: library.files.length, processed: processedCount, matched: matchedCount, unmatched: Math.max(0, processedCount - matchedCount), remaining: Math.max(0, library.files.length - processedCount), batchProcessed: enrichedBatch.length };
