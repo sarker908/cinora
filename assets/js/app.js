@@ -316,14 +316,14 @@ function closePlayer() {
   document.body.classList.remove("player-open");
 }
 
-movieGrid?.addEventListener("click", event => {
+document.addEventListener("click", event => {
   const card = event.target.closest("[data-file-code]");
   if (card) openDetails(card.dataset.fileCode);
 });
-movieGrid?.addEventListener("keydown", event => {
+document.addEventListener("keydown", event => {
   if (event.key !== "Enter" && event.key !== " ") return;
   const card = event.target.closest("[data-file-code]");
-  if (card) {
+  if (card && card.getAttribute("role") === "button") {
     event.preventDefault();
     openDetails(card.dataset.fileCode);
   }
