@@ -36,13 +36,28 @@ function formatDuration(value) {
   return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
 }
 
+function releaseDateFor(file) {
+  return file.tmdb?.release_date || file.tmdb?.first_air_date || "";
+}
+
+function sortNewestFirst(files) {
+  return [...files].sort((a, b) => {
+    const dateA = releaseDateFor(a);
+    const dateB = releaseDateFor(b);
+    if (!dateA && !dateB) return 0;
+    if (!dateA) return 1;
+    if (!dateB) return -1;
+    return dateB.localeCompare(dateA);
+  });
+}
+
 function filteredFiles() {
-  return doodFiles.filter(file => {
+  return sortNewestFirst(doodFiles.filter(file => {
     const matchesFilter = activeFilter === "all" || (activeFilter === "series" ? file.media_type === "tv" : file.media_type !== "tv");
     const searchable = `${file.title} ${file.tmdb?.title || ""} ${file.tmdb?.overview || ""}`.toLowerCase();
     const matchesSearch = !searchTerm || searchable.includes(searchTerm);
     return matchesFilter && matchesSearch;
-  });
+  }));
 }
 
 function renderTitles() {
@@ -109,7 +124,7 @@ function renderGenreShelves() {
   }
   const ordered = [...genres.entries()].sort((a,b) => b[1].length - a[1].length);
   target.innerHTML = ordered.length
-    ? ordered.map(([name, files]) => renderShelf(name, files)).join("")
+    ? ordered.map(([name, files]) => renderShelf(name, sortNewestFirst(files))).join("")
     : '<p class="shelf-empty">Genre information will appear when TMDB matches are available.</p>';
 }
 
@@ -138,6 +153,49 @@ async function loadSpecialCategories() {
   }
 }
 
+let heroSlides = [];
+let heroSlideIndex = 0;
+let heroTimer = null;
+
+function showHeroSlide(index) {
+  if (!heroSlides.length) return;
+  const file = heroSlides[index];
+  const image = document.querySelector("#heroImage");
+  const title = document.querySelector("#heroTitle");
+  const description = document.querySelector("#heroDescription");
+  const kicker = document.querySelector("#heroKicker");
+  const current = document.querySelector(".hero-index span:first-child");
+  const total = document.querySelector(".hero-index span:last-child");
+  if (!image || !file?.tmdb) return;
+
+  const backdrop = file.tmdb.backdrop_path || file.tmdb.poster_path;
+  const imageSize = file.tmdb.backdrop_path ? "original" : "w1280";
+  image.classList.add("is-changing");
+  window.setTimeout(() => {
+    image.style.backgroundImage = `url("${TMDB_IMAGE}${imageSize}${backdrop}")`;
+    if (title) title.textContent = file.tmdb.title || file.title;
+    if (description) description.textContent = file.tmdb.overview || "Discover this title in the Cinora collection.";
+    if (kicker) kicker.textContent = `CINORA SPOTLIGHT · ${releaseDateFor(file).slice(0,4) || "FEATURED"}`;
+    if (current) current.textContent = String(index + 1).padStart(2, "0");
+    if (total) total.textContent = String(heroSlides.length).padStart(2, "0");
+    image.classList.remove("is-changing");
+  }, 380);
+}
+
+function startHeroSlideshow() {
+  heroSlides = sortNewestFirst(doodFiles.filter(file => file.tmdb && (file.tmdb.backdrop_path || file.tmdb.poster_path))).slice(0, 8);
+  if (!heroSlides.length) return;
+  heroSlideIndex = 0;
+  showHeroSlide(heroSlideIndex);
+  if (heroTimer) window.clearInterval(heroTimer);
+  if (heroSlides.length > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    heroTimer = window.setInterval(() => {
+      heroSlideIndex = (heroSlideIndex + 1) % heroSlides.length;
+      showHeroSlide(heroSlideIndex);
+    }, 7000);
+  }
+}
+
 async function loadDoodStreamMovies() {
   if (!movieGrid) return;
   movieGrid.innerHTML = '<p class="empty-state">Connecting to your Cinora library…</p>';
@@ -149,17 +207,7 @@ async function loadDoodStreamMovies() {
     renderTitles();
     renderGenreShelves();
     loadSpecialCategories();
-    const spotlight = doodFiles.find(file => file.tmdb?.backdrop_path) || doodFiles.find(file => file.tmdb?.poster_path);
-    if (spotlight?.tmdb) {
-      const heroImage = document.querySelector("#heroImage");
-      const heroTitle = document.querySelector("#heroTitle");
-      const heroDescription = document.querySelector("#heroDescription");
-      const heroKicker = document.querySelector("#heroKicker");
-      if (heroImage && spotlight.tmdb.backdrop_path) heroImage.style.backgroundImage = `url("${TMDB_IMAGE}original${spotlight.tmdb.backdrop_path}")`;
-      if (heroTitle) heroTitle.textContent = spotlight.tmdb.title;
-      if (heroDescription) heroDescription.textContent = spotlight.tmdb.overview || "Discover this title in the Cinora collection.";
-      if (heroKicker) heroKicker.textContent = `CINORA SPOTLIGHT · ${(spotlight.tmdb.release_date || "").slice(0,4)}`;
-    }
+    startHeroSlideshow();
   } catch (error) {
     console.error("Cinora DoodStream catalog error:", error);
     movieGrid.innerHTML = '<p class="empty-state">Your DoodStream library could not be loaded. Please refresh and try again.</p>';
@@ -379,7 +427,7 @@ document.querySelector("#closeSearch")?.addEventListener("click", () => {
 });
 searchInput?.addEventListener("input", () => {
   searchTerm = searchInput.value.trim().toLowerCase();
-  const matches = doodFiles.filter(file => `${file.title} ${file.tmdb?.title || ""}`.toLowerCase().includes(searchTerm)).slice(0, 8);
+  const matches = sortNewestFirst(doodFiles.filter(file => `${file.title} ${file.tmdb?.title || ""}`.toLowerCase().includes(searchTerm))).slice(0, 8);
   searchResults.innerHTML = !searchTerm
     ? '<span class="search-hint">Start typing to explore your library.</span>'
     : matches.length
