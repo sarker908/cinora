@@ -133,6 +133,20 @@ async function matchTmdbFile(file, env) {
       confidence: Number(best.titleScore.toFixed(3))
     };
   }
+  if (result) {
+    try {
+      const metadata = await tmdbRequest("/" + parsed.media_type + "/" + result.id + "?append_to_response=keywords", env);
+      result.production_companies = (metadata.production_companies || []).map(company => ({
+        id: company.id,
+        name: company.name,
+        origin_country: company.origin_country || ""
+      }));
+      result.keywords = (metadata.keywords?.keywords || metadata.keywords?.results || []).map(item => item.name).filter(Boolean);
+    } catch {
+      result.production_companies = [];
+      result.keywords = [];
+    }
+  }
   tmdbSearchCache.set(cacheKey, { match: result, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
   if (tmdbSearchCache.size > 1500) tmdbSearchCache.delete(tmdbSearchCache.keys().next().value);
   return { ...file, ...parsed, tmdb: result };
@@ -350,10 +364,8 @@ export default {
           while (cursor < files.length) {
             const file = files[cursor++];
             try {
-              const detail = await tmdbRequest("/movie/" + file.tmdb.id + "?append_to_response=keywords", env);
-              const companies = (detail.production_companies || []).map(item => String(item.name || "").toLowerCase());
-              const keywordList = detail.keywords?.keywords || [];
-              const keywords = keywordList.map(item => String(item.name || "").toLowerCase());
+              const companies = (file.tmdb.production_companies || []).map(item => String(item.name || "").toLowerCase());
+              const keywords = (file.tmdb.keywords || []).map(item => String(item || "").toLowerCase());
               const isDc = companies.some(name =>
                 name.includes("dc comics") || name.includes("dc entertainment") ||
                 name.includes("dc films") || name.includes("dc studios")
