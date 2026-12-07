@@ -278,7 +278,7 @@ export default {
       if (path === "/api/tmdb/details") {
         const mediaType = url.searchParams.get("media_type") || "";
         const tmdbId = url.searchParams.get("id") || "";
-        if (!["movie", "tv"].includes(mediaType) || !/^\\d{1,12}$/.test(tmdbId)) {
+        if (!["movie", "tv"].includes(mediaType) || !/^\d{1,12}$/.test(tmdbId)) {
           return json({ ok: false, error: "A valid media_type and TMDB id are required" }, 400);
         }
         const cacheKey = mediaType + ":" + tmdbId;
