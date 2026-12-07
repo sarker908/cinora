@@ -455,7 +455,7 @@ export default {
             name === "marvel studios" || name === "marvel entertainment"
           )
         ]);
-        const discoverCompanyIds = async companyIds => {
+        const discoverCompanyIds = async (companyIds, keywordId = null) => {
           const ids = new Set();
           if (!companyIds.length) return ids;
           const params = new URLSearchParams({
@@ -464,6 +464,10 @@ export default {
             language: "en-US",
             sort_by: "popularity.desc"
           });
+          // TMDB combines company and keyword filters with AND semantics.
+          // Marvel titles must belong to one of the two selected companies
+          // AND carry TMDB's official MCU keyword (180547).
+          if (keywordId) params.set("with_keywords", String(keywordId));
           let page = 1;
           let totalPages = 1;
           while (page <= totalPages && page <= 500) {
@@ -479,8 +483,11 @@ export default {
         let dcIds = new Set(), marvelIds = new Set();
         try {
           [dcIds, marvelIds] = await Promise.all([
+            // DC shelf: only movies credited to the exact DC Studios company.
             discoverCompanyIds(dcCompanyIds),
-            discoverCompanyIds(marvelCompanyIds)
+            // Marvel shelf: Marvel Studios OR Marvel Entertainment,
+            // and the official Marvel Cinematic Universe (MCU) keyword.
+            discoverCompanyIds(marvelCompanyIds, 180547)
           ]);
         } catch (error) {
           sourceErrors.push("TMDB Discover company movies: " + error.message);
