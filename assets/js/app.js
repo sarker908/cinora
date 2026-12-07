@@ -197,8 +197,7 @@ function startHeroSlideshow() {
 }
 
 async function loadDoodStreamMovies() {
-  if (!movieGrid) return;
-  movieGrid.innerHTML = '<p class="empty-state">Connecting to your Cinora library…</p>';
+  if (movieGrid) movieGrid.innerHTML = '<p class="empty-state">Connecting to your Cinora library…</p>';
   try {
     const response = await fetch(`${API_BASE}/api/doodstream/catalog?limit=48`);
     const payload = await response.json();
@@ -210,7 +209,7 @@ async function loadDoodStreamMovies() {
     startHeroSlideshow();
   } catch (error) {
     console.error("Cinora DoodStream catalog error:", error);
-    movieGrid.innerHTML = '<p class="empty-state">Your DoodStream library could not be loaded. Please refresh and try again.</p>';
+    if (movieGrid) movieGrid.innerHTML = '<p class="empty-state">Your DoodStream library could not be loaded. Please refresh and try again.</p>';
   }
 }
 
