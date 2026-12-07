@@ -90,7 +90,7 @@ async function matchTmdbFile(file, env) {
   const parsed = parseMediaFilename(file);
   const cacheKey = parsed.media_type + "|" + normalizeTitle(parsed.query) + "|" + (parsed.year || "");
   const cached = tmdbSearchCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return { ...file, ...parsed, tmdb: cached.match };
+  if (cached && cached.expiresAt > Date.now() && (cached.match === null || (Array.isArray(cached.match.production_companies) && Array.isArray(cached.match.keywords)))) return { ...file, ...parsed, tmdb: cached.match };
 
   const query = new URLSearchParams({ query: parsed.query, include_adult: "false", language: "en-US" });
   if (parsed.year) query.set(parsed.media_type === "movie" ? "year" : "first_air_date_year", String(parsed.year));
