@@ -61,6 +61,8 @@ function filteredFiles() {
 }
 
 function renderTitles() {
+  const count = document.querySelector("#libraryCount");
+  if (count) count.textContent = `${doodFiles.length} titles`;
   if (!movieGrid) return;
   const files = filteredFiles();
   if (!files.length) {
