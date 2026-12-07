@@ -220,31 +220,45 @@ async function doodstreamLibrary(env) {
     // file page for this folder, including folders with more than 200 files.
     const folderResult = await doodstream("folder/list", { fld_id: folder.id }, env);
     const firstPage = await doodstream("file/list", { fld_id: folder.id, page: 1, per_page: 200 }, env);
-    const totalPages = Math.max(1, Math.min(Number(firstPage?.total_pages) || 1, 1000));
+    const reportedPages = Math.max(1, Math.min(Number(firstPage?.total_pages) || 1, 1000));
     const pages = [firstPage];
-    for (let page = 2; page <= totalPages; page++) {
+    let page = 2;
+    let previousCount = Array.isArray(firstPage?.files) ? firstPage.files.length : 0;
+
+    // Some DoodStream responses under-report total_pages. Continue while a
+    // full page is returned, even when total_pages says there is only one.
+    while ((page <= reportedPages || previousCount >= 200) && page <= 1000) {
       await pause();
-      pages.push(await doodstream("file/list", { fld_id: folder.id, page, per_page: 200 }, env));
+      const nextPage = await doodstream("file/list", { fld_id: folder.id, page, per_page: 200 }, env);
+      const nextFiles = Array.isArray(nextPage?.files) ? nextPage.files : [];
+      pages.push(nextPage);
+      previousCount = nextFiles.length;
+      page++;
+      if (nextFiles.length === 0) break;
     }
-    for (const result of pages) {
-      const folderFiles = Array.isArray(result?.files) ? result.files : [];
-      for (const file of folderFiles) {
-        const fileCode = file.file_code || file.filecode || "";
-        if (!validFileId(fileCode) || seenFiles.has(fileCode)) continue;
-        seenFiles.add(fileCode);
-        files.push({
-          title: file.title || "Untitled video",
-          file_code: fileCode,
-          canplay: Number(file.canplay) || 0,
-          length: file.length || "",
-          uploaded: file.uploaded || "",
-          views: file.views || "0",
-          public: file.public || "",
-          fld_id: file.fld_id || folder.id,
-          folder_path: folder.path,
-          single_img: file.single_img || ""
-        });
-      }
+
+    // Include folder/list's own file records as a fallback, then merge the
+    // paginated file/list results by file_code.
+    const allFolderFiles = [
+      ...(Array.isArray(folderResult?.files) ? folderResult.files : []),
+      ...pages.flatMap(result => Array.isArray(result?.files) ? result.files : [])
+    ];
+    for (const file of allFolderFiles) {
+      const fileCode = file.file_code || file.filecode || "";
+      if (!validFileId(fileCode) || seenFiles.has(fileCode)) continue;
+      seenFiles.add(fileCode);
+      files.push({
+        title: file.title || "Untitled video",
+        file_code: fileCode,
+        canplay: Number(file.canplay) || 0,
+        length: file.length || "",
+        uploaded: file.uploaded || "",
+        views: file.views || "0",
+        public: file.public || "",
+        fld_id: file.fld_id || folder.id,
+        folder_path: folder.path,
+        single_img: file.single_img || ""
+      });
     }
 
     const subfolders = Array.isArray(folderResult?.folders) ? folderResult.folders : [];
