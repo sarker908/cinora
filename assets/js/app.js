@@ -75,7 +75,7 @@ function renderTitles() {
   movieGrid.innerHTML = files.map(file => {
     const poster = file.tmdb?.poster_path ? `${TMDB_IMAGE}w500${file.tmdb.poster_path}` : (file.single_img && /^https:\/\//i.test(file.single_img) ? file.single_img : "");
     const title = file.tmdb?.title || file.title;
-    const year = (file.tmdb?.release_date || "").slice(0, 4);
+    const year = releaseDateFor(file).slice(0, 4) || (file.year ? String(file.year) : "");
     const rating = file.tmdb?.vote_average ? `★ ${file.tmdb.vote_average.toFixed(1)}` : "▶ Play";
     const genres = (file.tmdb?.genre_ids || []).slice(0, 2).map(id => TMDB_GENRES[file.media_type]?.[id]).filter(Boolean).join(" · ");
     const duration = formatDuration(file.length);
@@ -99,7 +99,7 @@ function renderShelf(title, files, note = "No matching titles are available in y
   const cards = files.map(file => {
     const poster = file.tmdb?.poster_path ? `${TMDB_IMAGE}w500${file.tmdb.poster_path}` : (file.single_img && /^https:\/\//i.test(file.single_img) ? file.single_img : "");
     const name = file.tmdb?.title || file.title;
-    const year = (file.tmdb?.release_date || "").slice(0,4);
+    const year = releaseDateFor(file).slice(0,4) || (file.year ? String(file.year) : "");
     const rating = file.tmdb?.vote_average ? `★ ${Number(file.tmdb.vote_average).toFixed(1)}` : "";
     return `<article class="movie-card dood-card shelf-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(name)}">
       <div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(name)} poster" loading="lazy" onerror="this.style.display='none'">` : '<div class="dood-poster-fallback">CINORA</div>'}
@@ -113,21 +113,32 @@ function renderShelf(title, files, note = "No matching titles are available in y
 
 function renderGenreShelves() {
   const target = document.querySelector("#genreShelves");
-  if (!target) return;
-  const genres = new Map();
-  for (const file of doodFiles) {
-    const names = TMDB_GENRES[file.media_type] || {};
-    for (const id of file.tmdb?.genre_ids || []) {
-      const name = names[id];
-      if (!name) continue;
-      if (!genres.has(name)) genres.set(name, []);
-      genres.get(name).push(file);
+  if (target) {
+    const genres = new Map();
+    for (const file of doodFiles) {
+      const names = TMDB_GENRES[file.media_type] || {};
+      for (const id of file.tmdb?.genre_ids || []) {
+        const name = names[id];
+        if (!name) continue;
+        if (!genres.has(name)) genres.set(name, []);
+        genres.get(name).push(file);
+      }
     }
+    const ordered = [...genres.entries()].sort((a,b) => b[1].length - a[1].length);
+    target.innerHTML = ordered.length ? ordered.map(([name, files]) => renderShelf(name, sortNewestFirst(files))).join("") : '<p class="shelf-empty">Genre shelves are being populated as TMDB matching progresses.</p>';
   }
-  const ordered = [...genres.entries()].sort((a,b) => b[1].length - a[1].length);
-  target.innerHTML = ordered.length
-    ? ordered.map(([name, files]) => renderShelf(name, sortNewestFirst(files))).join("")
-    : '<p class="shelf-empty">Genre information will appear when TMDB matches are available.</p>';
+  const yearsTarget = document.querySelector("#yearShelves");
+  if (yearsTarget) {
+    const years = new Map();
+    for (const file of doodFiles) {
+      const year = releaseDateFor(file).slice(0,4) || (file.year ? String(file.year) : "");
+      if (!/^\\d{4}$/.test(year)) continue;
+      if (!years.has(year)) years.set(year, []);
+      years.get(year).push(file);
+    }
+    const sortedYears = [...years.entries()].sort((a,b) => Number(b[0])-Number(a[0]));
+    yearsTarget.innerHTML = sortedYears.length ? sortedYears.map(([year, files]) => renderShelf(year, sortNewestFirst(files))).join("") : '<p class="shelf-empty">Year shelves are being populated as metadata is matched.</p>';
+  }
 }
 
 async function loadSpecialCategories() {
@@ -198,23 +209,33 @@ function startHeroSlideshow() {
   }
 }
 
+let catalogLoading = false;
+let metadataRemaining = 0;
+let lastCatalogRefresh = 0;
 async function loadDoodStreamMovies() {
-  if (movieGrid) movieGrid.innerHTML = '<p class="empty-state">Connecting to your Cinora library…</p>';
+  if (catalogLoading) return;
+  catalogLoading = true;
+  if (movieGrid && !doodFiles.length) movieGrid.innerHTML = '<p class="empty-state">Connecting to your Cinora library…</p>';
   try {
-    const response = await fetch(`${API_BASE}/api/doodstream/catalog?limit=48`);
+    const response = await fetch(`${API_BASE}/api/doodstream/catalog`);
+    lastCatalogRefresh = Date.now();
     const payload = await response.json();
     if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load your DoodStream library.");
     doodFiles = (payload.files || []).filter(file => file.file_code);
+    metadataRemaining = Number(payload.metadataProgress?.remaining) || 0;
+    const count = document.querySelector("#libraryCount");
+    if (count) count.textContent = metadataRemaining
+      ? `${doodFiles.length} titles · matching ${payload.metadataProgress.processed} / ${payload.metadataProgress.total}`
+      : `${doodFiles.length} titles`;
     renderTitles();
     renderGenreShelves();
-    loadSpecialCategories();
+    if (!specialCategories || metadataRemaining === 0) loadSpecialCategories();
     startHeroSlideshow();
   } catch (error) {
     console.error("Cinora DoodStream catalog error:", error);
-    if (movieGrid) movieGrid.innerHTML = '<p class="empty-state">Your DoodStream library could not be loaded. Please refresh and try again.</p>';
-  }
+    if (movieGrid && !doodFiles.length) movieGrid.innerHTML = '<p class="empty-state">Your DoodStream library could not be loaded. Please refresh and try again.</p>';
+  } finally { catalogLoading = false; }
 }
-
 
 function displayDate(value) {
   if (!value) return "";
@@ -459,5 +480,6 @@ loadDoodStreamMovies();
 // Check for newly uploaded DoodStream files while the site is open.
 // The Worker reuses cached TMDB matches, so only new/uncached titles need matching.
 window.setInterval(() => {
-  if (document.visibilityState === "visible") loadDoodStreamMovies();
-}, 5 * 60 * 1000);
+  if (document.visibilityState !== "visible") return;
+  if (metadataRemaining > 0 || Date.now() - lastCatalogRefresh >= 5 * 60 * 1000) loadDoodStreamMovies();
+}, 15000);
