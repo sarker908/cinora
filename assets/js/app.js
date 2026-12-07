@@ -20,6 +20,7 @@ const TMDB_IMAGE = "https://image.tmdb.org/t/p/";
 const TMDB_GENRES = { movie: { 28:"Action",12:"Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",14:"Fantasy",36:"History",27:"Horror",10402:"Music",9648:"Mystery",10749:"Romance",878:"Science Fiction",10770:"TV Movie",53:"Thriller",10752:"War",37:"Western" }, tv: { 10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics",37:"Western" } };
 let activeFilter = "all";
 let searchTerm = "";
+let specialCategories = null;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, character => ({
@@ -76,6 +77,67 @@ function renderTitles() {
   }).join("");
 }
 
+
+function renderShelf(title, files, note = "No matching titles are available in your DoodStream library yet.") {
+  const cards = files.map(file => {
+    const poster = file.tmdb?.poster_path ? `${TMDB_IMAGE}w500${file.tmdb.poster_path}` : (file.single_img && /^https?:\\/\\//i.test(file.single_img) ? file.single_img : "");
+    const name = file.tmdb?.title || file.title;
+    const year = (file.tmdb?.release_date || "").slice(0,4);
+    const rating = file.tmdb?.vote_average ? `★ ${Number(file.tmdb.vote_average).toFixed(1)}` : "";
+    return `<article class="movie-card dood-card shelf-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(name)}">
+      <div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(name)} poster" loading="lazy" onerror="this.style.display='none'">` : '<div class="dood-poster-fallback">CINORA</div>'}
+      <span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div>
+      <div class="card-info"><h3 class="card-title">${escapeHtml(name)}</h3><div class="card-sub"><span>${year}</span><span class="card-rating">${rating}</span></div></div>
+    </article>`;
+  }).join("");
+  return `<div class="genre-shelf"><div class="shelf-heading"><h3>${escapeHtml(title)}</h3><span>${files.length} titles</span></div>
+    ${cards ? `<div class="shelf-track">${cards}</div>` : `<p class="shelf-empty">${escapeHtml(note)}</p>`}</div>`;
+}
+
+function renderGenreShelves() {
+  const target = document.querySelector("#genreShelves");
+  if (!target) return;
+  const genres = new Map();
+  for (const file of doodFiles) {
+    const names = TMDB_GENRES[file.media_type] || {};
+    for (const id of file.tmdb?.genre_ids || []) {
+      const name = names[id];
+      if (!name) continue;
+      if (!genres.has(name)) genres.set(name, []);
+      genres.get(name).push(file);
+    }
+  }
+  const ordered = [...genres.entries()].sort((a,b) => b[1].length - a[1].length);
+  target.innerHTML = ordered.length
+    ? ordered.map(([name, files]) => renderShelf(name, files)).join("")
+    : '<p class="shelf-empty">Genre information will appear when TMDB matches are available.</p>';
+}
+
+async function loadSpecialCategories() {
+  const target = document.querySelector("#specialShelves");
+  if (!target) return;
+  try {
+    const response = await fetch(`${API_BASE}/api/tmdb/special-categories`);
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load special categories.");
+    specialCategories = payload;
+    const shelves = [
+      ["IMDb Top 250 Movies", payload.imdbTop250 || []],
+      ["Oscar Winning Movies", payload.oscarWinners || []],
+      ["DC Movies", payload.dcMovies || []],
+      ["Marvel Movies", payload.marvelMovies || []],
+      ["Superhero Movies", payload.superheroMovies || []]
+    ];
+    target.innerHTML = shelves.map(([name, files]) => renderShelf(name, files,
+      name === "IMDb Top 250 Movies" ? "No IMDb Top 250 titles from this list are currently in your DoodStream library." : undefined
+    )).join("");
+    if (payload.sourceErrors?.length) console.warn("Cinora special category sources:", payload.sourceErrors);
+  } catch (error) {
+    console.error("Cinora special categories error:", error);
+    target.innerHTML = '<p class="shelf-empty">Special categories could not be loaded. Your movie library is still available above.</p>';
+  }
+}
+
 async function loadDoodStreamMovies() {
   if (!movieGrid) return;
   movieGrid.innerHTML = '<p class="empty-state">Connecting to your Cinora library…</p>';
@@ -85,6 +147,8 @@ async function loadDoodStreamMovies() {
     if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load your DoodStream library.");
     doodFiles = (payload.files || []).filter(file => file.file_code);
     renderTitles();
+    renderGenreShelves();
+    loadSpecialCategories();
     const spotlight = doodFiles.find(file => file.tmdb?.backdrop_path) || doodFiles.find(file => file.tmdb?.poster_path);
     if (spotlight?.tmdb) {
       const heroImage = document.querySelector("#heroImage");
