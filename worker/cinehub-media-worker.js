@@ -302,6 +302,31 @@ async function doodstreamLibrary(env) {
   return { files, scan };
 }
 
+async function loadCatalogMetadata(env) {
+  const cached = await env.CINORA_METADATA.get("catalog:metadata");
+  if (cached) {
+    try { return new Map(Object.entries(JSON.parse(cached))); } catch {}
+  }
+  // One-time migration from the previous 50-file chunk format.
+  const chunkSize = 50;
+  const library = await doodstreamLibrary(env);
+  const chunkCount = Math.ceil(library.files.length / chunkSize);
+  const chunks = await Promise.all(Array.from({ length: chunkCount }, (_, index) => env.CINORA_METADATA.get("catalog:" + index)));
+  const records = new Map();
+  for (const value of chunks) {
+    if (!value) continue;
+    try { for (const [fileCode, record] of Object.entries(JSON.parse(value))) records.set(fileCode, record); } catch {}
+  }
+  if (records.size) {
+    await env.CINORA_METADATA.put("catalog:metadata", JSON.stringify(Object.fromEntries(records)), { expirationTtl: 60 * 60 * 24 * 365 });
+  }
+  return records;
+}
+
+async function saveCatalogMetadata(env, records) {
+  await env.CINORA_METADATA.put("catalog:metadata", JSON.stringify(Object.fromEntries(records)), { expirationTtl: 60 * 60 * 24 * 365 });
+}
+
 async function enrichDoodStreamLibrary(sourceFiles, env) {
   const enriched = new Array(sourceFiles.length);
   let cursor = 0;
@@ -391,14 +416,10 @@ export default {
         // lands in another Worker isolate, scan and enrich the entire library here.
         if (!catalogCache.files || catalogCache.expiresAt <= Date.now()) {
           const library = await doodstreamLibrary(env);
-          const chunkSize = 50;
-          const chunkCount = Math.ceil(library.files.length / chunkSize);
-          const chunks = await Promise.all(Array.from({ length: chunkCount }, (_, index) => env.CINORA_METADATA.get("catalog:" + index)));
-          const records = new Map();
-          chunks.forEach(value => { if (value) { try { for (const [code, item] of Object.entries(JSON.parse(value))) records.set(code, item); } catch {} } });
+          const records = await loadCatalogMetadata(env);
           const files = library.files.map(file => {
             const saved = records.get(file.file_code);
-            return saved?.tmdb?.id ? { ...file, ...saved.parsed, tmdb: saved.tmdb } : null;
+            return saved?.matchVersion === 2 && saved?.tmdb?.id ? { ...file, ...saved.parsed, tmdb: saved.tmdb } : null;
           }).filter(Boolean);
           catalogCache = { files, scan: library.scan, expiresAt: Date.now() + 60 * 1000 };
         }
@@ -540,39 +561,17 @@ export default {
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
         if (!env.CINORA_METADATA) return json({ ok: false, error: "Persistent metadata storage is not connected." }, 503);
         const library = await doodstreamLibrary(env);
-        const chunkSize = 50;
-        const chunkCount = Math.ceil(library.files.length / chunkSize);
-        const chunks = await Promise.all(Array.from({ length: chunkCount }, (_, index) => env.CINORA_METADATA.get("catalog:" + index)));
-        const metadata = new Map();
-        chunks.forEach((value, index) => {
-          if (!value) return;
-          try {
-            const records = JSON.parse(value);
-            for (const [code, record] of Object.entries(records)) metadata.set(code, record);
-          } catch {}
-        });
+        const metadata = await loadCatalogMetadata(env);
         const missing = library.files.filter(file => {
           const saved = metadata.get(file.file_code);
           return !saved || saved.matchVersion !== 2 || (saved.error && Number(saved.retryAt) <= Date.now());
         }).slice(0, 24);
         const enrichedBatch = await enrichDoodStreamLibrary(missing, env);
-        const changedChunks = new Set();
         for (const file of enrichedBatch) {
-          const index = library.files.findIndex(item => item.file_code === file.file_code);
-          const chunkIndex = Math.floor(index / chunkSize);
           const record = { matchVersion: 2, tmdb: file.tmdb || null, error: file.match_error || null, retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
           metadata.set(file.file_code, record);
-          changedChunks.add(chunkIndex);
         }
-        await Promise.all([...changedChunks].map(async chunkIndex => {
-          const records = {};
-          const from = chunkIndex * chunkSize;
-          for (const file of library.files.slice(from, from + chunkSize)) {
-            const record = metadata.get(file.file_code);
-            if (record) records[file.file_code] = record;
-          }
-          await env.CINORA_METADATA.put("catalog:" + chunkIndex, JSON.stringify(records), { expirationTtl: 60 * 60 * 24 * 365 });
-        }));
+        if (enrichedBatch.length) await saveCatalogMetadata(env, metadata);
         const files = library.files.map(file => {
           const saved = metadata.get(file.file_code);
           const parsed = saved?.parsed || parseMediaFilename(file);
