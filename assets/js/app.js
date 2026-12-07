@@ -484,7 +484,7 @@ document.querySelector("#closeSearch")?.addEventListener("click", () => {
 });
 searchInput?.addEventListener("input", () => {
   searchTerm = searchInput.value.trim().toLowerCase();
-  const matches = sortNewestFirst(doodFiles.filter(file => `${file.title} ${file.tmdb?.title || ""}`.toLowerCase().includes(searchTerm))).slice(0, 8);
+  const matches = sortNewestFirst(uniqueCatalogFiles(doodFiles).filter(file => `${file.title} ${file.tmdb?.title || ""}`.toLowerCase().includes(searchTerm))).slice(0, 8);
   searchResults.innerHTML = !searchTerm
     ? '<span class="search-hint">Start typing to explore your library.</span>'
     : matches.length
