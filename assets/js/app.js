@@ -42,8 +42,8 @@ function releaseDateFor(file) {
 
 function sortNewestFirst(files) {
   return [...files].sort((a, b) => {
-    const dateA = releaseDateFor(a);
-    const dateB = releaseDateFor(b);
+    const dateA = releaseDateFor(a) || (a.year ? String(a.year) : "");
+    const dateB = releaseDateFor(b) || (b.year ? String(b.year) : "");
     if (!dateA && !dateB) return 0;
     if (!dateA) return 1;
     if (!dateB) return -1;
