@@ -1,0 +1,24 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/schema.json",
+  "name": "cinora-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-07",
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cinora-db",
+      "database_id": "REPLACE_WITH_CINORA_D1_DATABASE_ID"
+    }
+  ]
+}
