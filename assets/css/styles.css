@@ -101,3 +101,13 @@ body.details-open{overflow:hidden}
 .shelf-empty{padding:12px 0;color:#888;font-size:11px}
 .special-section{padding-top:22px}
 @media(max-width:620px){.shelf-heading h3{font-size:16px}.shelf-track{gap:10px}.shelf-track .movie-card{flex-basis:137px}}
+
+
+/* Animated Cinora spotlight */
+.hero-image{opacity:1;transition:opacity .38s ease,background-position 7s ease;will-change:opacity}
+.hero-image.is-changing{opacity:0}
+.hero-image:not(.is-changing){animation:cinora-hero-drift 12s ease-in-out infinite alternate}
+@keyframes cinora-hero-drift{from{background-position:center 38%}to{background-position:center 48%}}
+.hero-index{z-index:2}
+@media(max-width:620px){.hero-image:not(.is-changing){animation-name:cinora-hero-drift-mobile}@keyframes cinora-hero-drift-mobile{from{background-position:58% 42%}to{background-position:62% 52%}}}
+@media(prefers-reduced-motion:reduce){.hero-image{transition:none!important;animation:none!important}}
