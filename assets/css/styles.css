@@ -111,3 +111,6 @@ body.details-open{overflow:hidden}
 .hero-index{z-index:2}
 @media(max-width:620px){.hero-image:not(.is-changing){animation-name:cinora-hero-drift-mobile}@keyframes cinora-hero-drift-mobile{from{background-position:58% 42%}to{background-position:62% 52%}}}
 @media(prefers-reduced-motion:reduce){.hero-image{transition:none!important;animation:none!important}}
+
+/* Release-year and genre shelves */
+.year-section,.browse-genres-section{padding-top:42px}.genre-shelf{margin:0 0 34px}.shelf-heading{display:flex;align-items:center;justify-content:space-between;margin:0 0 13px}.shelf-heading h3{font:700 18px var(--display);margin:0}.shelf-heading span{font-size:10px;color:#999}.shelf-track{display:flex;gap:12px;overflow-x:auto;padding:4px 3px 17px;scroll-snap-type:x mandatory;scrollbar-width:thin;scrollbar-color:#444 transparent}.shelf-track .movie-card{flex:0 0 clamp(130px,13vw,175px);scroll-snap-align:start}.shelf-empty{color:#888;font-size:12px;padding:12px 0}
