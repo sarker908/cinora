@@ -303,3 +303,14 @@ button,a{touch-action:manipulation}
 @media(max-width:620px){.details-actions{grid-template-columns:1fr 1fr}.details-actions #detailsPlay,.details-actions #detailsDownload{min-width:0}.player-screen video{height:100%;min-height:100dvh}}
 
 .details-actions [hidden]{display:none!important}.player-download[hidden]{display:none!important}
+
+/* Source catalogue */
+.library-count{font-size:10px;color:#aaa;white-space:nowrap}
+.catalog-pagination{display:flex;justify-content:center;padding:18px 0 5px}
+.source-list{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.source-button{display:flex;align-items:center;gap:12px;min-width:0;padding:13px 14px;background:#1a1a1a;border:1px solid #383838;border-radius:3px;color:#fff}
+.source-button span{font-size:11px;font-weight:800;color:#f1b5b5;white-space:nowrap}
+.source-button small{font-size:9px;color:#aaa;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.source-button b{font-size:13px;color:#ddd}
+.source-button:hover{border-color:#e50914;background:#242424}
+@media(max-width:620px){.source-list{grid-template-columns:1fr}.library-count{font-size:9px}.catalog-pagination{padding-top:8px}}
