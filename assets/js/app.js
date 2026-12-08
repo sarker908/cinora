@@ -117,7 +117,7 @@ function renderTitles() {
     return `
       <article class="movie-card streamtape-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}">
         <div class="poster-wrap">
-          ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(file.title)} thumbnail" loading="lazy" onerror="this.style.display='none'">` : '<div class="dood-poster-fallback">CINORA</div>'}
+          ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(file.title)} thumbnail" loading="lazy" onerror="this.style.display='none'">` : '<div class="streamtape-poster-fallback">CINORA</div>'}
           <span class="card-type">${file.media_type === "tv" ? "SERIES" : "MOVIE"}</span>
           <div class="poster-overlay"><span class="quick-view">＋ More info</span></div>
         </div>
@@ -137,7 +137,7 @@ function renderShelf(title, files, note = "No matching titles are available in y
     const year = releaseDateFor(file).slice(0,4) || (file.year ? String(file.year) : "");
     const rating = file.tmdb?.vote_average ? `★ ${Number(file.tmdb.vote_average).toFixed(1)}` : "";
     return `<article class="movie-card streamtape-card shelf-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(name)}">
-      <div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(name)} poster" loading="lazy" onerror="this.style.display='none'">` : '<div class="dood-poster-fallback">CINORA</div>'}
+      <div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(name)} poster" loading="lazy" onerror="this.style.display='none'">` : '<div class="streamtape-poster-fallback">CINORA</div>'}
       <span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div>
       <div class="card-info"><h3 class="card-title">${escapeHtml(name)}</h3><div class="card-sub"><span>${year}</span><span class="card-rating">${rating}</span></div></div>
     </article>`;
@@ -414,11 +414,12 @@ async function playFile(fileCode) {
     playerVideo.pause();
     playerVideo.removeAttribute("src");
     playerVideo.load();
+    if (playerDownload) playerDownload.hidden = true;
     const payload = await resolveStreamtapeFile(fileCode);
     if (!playerModal.hidden) {
       playerVideo.src = payload.url;
-      if (playerDownload) playerDownload.href = payload.url;
-      await playerVideo.play();
+      if (playerDownload) { playerDownload.href = payload.url; playerDownload.hidden = false; }
+      await playerVideo.play().catch(() => {});
     }
   } catch (error) {
     console.error("Cinora Streamtape playback failed:", error);
@@ -474,6 +475,7 @@ detailsLower?.addEventListener("click", event => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     closeDetails();
+    closePlayer();
     document.querySelector(".main-nav")?.classList.remove("open");
   }
 });
