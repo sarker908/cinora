@@ -396,7 +396,7 @@ export default {
               const pathName = child.pathname;
               const relative = decode(pathName.slice("/Movies/".length).replace(/\/$/, ""));
               if (pathName.endsWith("/")) {
-                statements.push(env.CINORA_DB.prepare("INSERT INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, ?, ?, 'pending') ON CONFLICT(url) DO UPDATE SET status = 'pending', attempts = 0, error = NULL")
+                statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, ?, ?, 'pending')")
                   .bind(child.href, folder.url, relative));
                 continue;
               }
@@ -458,7 +458,7 @@ export default {
               if(child.pathname===new URL(folder.url).pathname||child.pathname.includes("/../")||child.pathname.includes("/./"))continue;
               const relative=decode(child.pathname.slice("/TV-Series/".length).replace(/\/$/,""));
               if(child.pathname.endsWith("/")){
-                statements.push(env.CINORA_DB.prepare("INSERT INTO tv_crawl_queue (url,parent_url,rel_path,status) VALUES (?,?,?,'pending') ON CONFLICT(url) DO UPDATE SET status='pending',attempts=0,error=NULL").bind(child.href,folder.url,relative));
+                statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_crawl_queue (url,parent_url,rel_path,status) VALUES (?,?,?,'pending')").bind(child.href,folder.url,relative));
                 continue;
               }
               const fileName=decode(child.pathname.split("/").pop()||"");
