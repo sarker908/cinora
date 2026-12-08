@@ -201,10 +201,14 @@ function startPlayer(sourceId,title,fileName,type) {
   closeDetails();closePlayer();clearPlayerTracks();
   activePlayerSource={id:String(sourceId),type};
   playerTitle.textContent=title+(fileName?" · "+fileName:"");
-  moviePlayer.src=API_BASE+(type==="tv"?"/api/tv/source/":"/api/catalog/source/")+encodeURIComponent(sourceId);
-  playerModal.hidden=false;document.body.classList.add("player-open");moviePlayer.load();
+  // Register media events before loading the source to avoid missing fast loadedmetadata events.
   moviePlayer.addEventListener("loadedmetadata",setupAudioTrackPicker,{once:true});
-  moviePlayer.addEventListener("loadedmetadata",loadPlayerSubtitles,{once:true});
+  moviePlayer.src=API_BASE+(type==="tv"?"/api/tv/source/":"/api/catalog/source/")+encodeURIComponent(sourceId);
+  playerModal.hidden=false;document.body.classList.add("player-open");
+  // Subtitle discovery is independent of video metadata. Run it immediately so it also
+  // works when the browser delays or cannot parse the media container's metadata.
+  loadPlayerSubtitles();
+  moviePlayer.load();
   const attempt=moviePlayer.play();if(attempt&&attempt.catch)attempt.catch(error=>console.warn("Cinora playback needs a manual play:",error));
 }
 function playSource(sourceId,title,fileName){startPlayer(sourceId,title,fileName,"movie");}
