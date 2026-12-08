@@ -268,8 +268,6 @@ async function enrichStreamtapeLibrary(sourceFiles, env) {
 }
 
 async function resolveMedia(id, env) {
-  const cached = mediaCache.get(id);
-  if (cached && cached.expiresAt > Date.now()) return cached;
   const ticket = await streamtape("/file/dlticket", { file: id }, env);
   if (!ticket.ok) throw new Error(ticket.message);
   const ticketCode = ticket.result?.ticket;
@@ -297,8 +295,6 @@ async function resolveMedia(id, env) {
     size: download.result?.size || null,
     expiresAt: Date.now() + 8 * 60 * 1000
   };
-  mediaCache.set(id, result);
-  if (mediaCache.size > 100) mediaCache.delete(mediaCache.keys().next().value);
   return result;
 }
 
@@ -552,6 +548,16 @@ export default {
         if (!validFileId(id)) return json({ ok: false, error: "Invalid file ID" }, 400);
         const media = await resolveMedia(id, env);
         if (!proxy) return json({ ok: true, url: media.url, name: media.name, size: media.size });
+        if (url.searchParams.get("download") === "1") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              ...cors,
+              "Location": media.url,
+              "Cache-Control": "no-store"
+            }
+          });
+        }
         const headers = new Headers();
         const range = request.headers.get("Range");
         if (range) headers.set("Range", range);
