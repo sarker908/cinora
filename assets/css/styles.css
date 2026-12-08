@@ -347,3 +347,13 @@ body.player-open{overflow:hidden}
  .detail-fact strong{font-size:11px}
  .cast-person{flex-basis:88px}
 }
+
+/* TV episode list */
+.tv-episode-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 15px;border:1px solid rgba(255,255,255,.09);border-radius:10px;background:rgba(255,255,255,.025)}
+.tv-episode-row>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.tv-episode-row strong{font-size:14px;font-weight:600}
+.tv-episode-row small{font-size:11px;color:var(--muted,#999)}
+.tv-episode-row .version-button{flex:0 0 auto}
+.tv-season{margin-top:24px}
+.tv-season .source-list{display:flex;flex-direction:column;gap:8px}
+@media(max-width:600px){.tv-episode-row{padding:10px;gap:8px}.tv-episode-row strong{font-size:12px}}
