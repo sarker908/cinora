@@ -354,8 +354,8 @@ export default {
         const query = (url.searchParams.get("q") || "").trim().slice(0, 100);
         const page = Math.max(1, Math.min(500, Number(url.searchParams.get("page")) || 1));
         const limit = Math.max(1, Math.min(48, Number(url.searchParams.get("limit")) || 24));
-        const where = query ? " WHERE title LIKE ?" : "";
-        const params = query ? ["%" + query + "%"] : [];
+        const where = query ? " WHERE title LIKE ? OR CAST(year AS TEXT) LIKE ?" : "";
+        const params = query ? ["%" + query + "%", "%" + query + "%"] : [];
         const countRow = await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM movies" + where).bind(...params).first();
         const result = await env.CINORA_DB.prepare(
           "SELECT id, title, year, source_count, tmdb_json FROM movies" + where +
