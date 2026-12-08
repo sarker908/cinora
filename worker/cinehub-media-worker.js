@@ -1,7 +1,7 @@
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Range, X-Cinora-Sync-Key",
+  "Access-Control-Allow-Headers": "Content-Type, Range",
   "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, Content-Type, ETag, Last-Modified",
   "Access-Control-Max-Age": "86400"
 };
@@ -351,10 +351,10 @@ export default {
 
 
       if (path === "/api/catalog/sync") {
-        if (request.method !== "POST") return json({ ok: false, error: "Use POST for catalog sync." }, 405);
-        if (!env.CINORA_SYNC_KEY || request.headers.get("X-Cinora-Sync-Key") !== env.CINORA_SYNC_KEY) {
-          return json({ ok: false, error: "Unauthorized." }, 401);
-        }
+        if (!["GET", "POST"].includes(request.method)) return json({ ok: false, error: "Use GET or POST for catalog sync." }, 405);
+        const lastRun = await env.CINORA_DB.prepare("SELECT last_run FROM crawl_state WHERE id = 1").first();
+        if (lastRun?.last_run && Date.now() - Number(lastRun.last_run) < 10000) return json({ ok: false, error: "Crawler is cooling down. Try again in a few seconds.", retry_after_seconds: Math.ceil((10000 - (Date.now() - Number(lastRun.last_run))) / 1000) }, 429);
+        await env.CINORA_DB.prepare("INSERT INTO crawl_state (id, last_run) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_run = excluded.last_run").bind(String(Date.now())).run();
         if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         await env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, '', '', 'pending')")
           .bind("https://fs.plus.net.bd/Movies/").run();
