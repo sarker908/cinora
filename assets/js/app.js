@@ -313,18 +313,10 @@ async function openDetails(fileCode) {
   detailsLower.innerHTML = '<p class="details-loading">Loading cast and title information…</p>';
   if (detailsPlay) detailsPlay.hidden = true;
   if (detailsDownload) {
-    detailsDownload.hidden = true;
-    detailsDownload.removeAttribute("href");
-    fetch(`${API_BASE}/api/stream/${encodeURIComponent(file.file_code)}`)
-      .then(response => response.json())
-      .then(payload => {
-        if (activeDetailFile?.file_code === fileCode && payload.ok && payload.url) {
-          detailsDownload.href = payload.url;
-          detailsDownload.hidden = false;
-          if (detailsPlay) detailsPlay.hidden = false;
-        }
-      }).catch(() => {});
+    detailsDownload.href = `${API_BASE}/api/proxy/${encodeURIComponent(file.file_code)}?download=1`;
+    detailsDownload.hidden = false;
   }
+  if (detailsPlay) detailsPlay.hidden = false;
   detailsBackdrop.style.backgroundImage = file.tmdb?.backdrop_path
     ? `url("${TMDB_IMAGE}original${file.tmdb.backdrop_path}")`
     : (file.tmdb?.poster_path ? `url("${TMDB_IMAGE}w1280${file.tmdb.poster_path}")` : "none");
@@ -415,10 +407,12 @@ async function playFile(fileCode) {
     playerVideo.removeAttribute("src");
     playerVideo.load();
     if (playerDownload) playerDownload.hidden = true;
-    const payload = await resolveStreamtapeFile(fileCode);
     if (!playerModal.hidden) {
-      playerVideo.src = payload.url;
-      if (playerDownload) { playerDownload.href = payload.url; playerDownload.hidden = false; }
+      playerVideo.src = `${API_BASE}/api/proxy/${encodeURIComponent(fileCode)}`;
+      if (playerDownload) {
+        playerDownload.href = `${API_BASE}/api/proxy/${encodeURIComponent(fileCode)}?download=1`;
+        playerDownload.hidden = false;
+      }
       await playerVideo.play().catch(() => {});
     }
   } catch (error) {
@@ -438,14 +432,8 @@ function closePlayer() {
   document.body.classList.remove("player-open");
 }
 
-async function downloadFile(fileCode) {
-  try {
-    const payload = await resolveStreamtapeFile(fileCode);
-    window.location.href = payload.url;
-  } catch (error) {
-    console.error("Cinora download failed:", error);
-    alert(error.message || "Unable to prepare this download. Please try again.");
-  }
+function downloadFile(fileCode) {
+  window.location.href = `${API_BASE}/api/proxy/${encodeURIComponent(fileCode)}?download=1`;
 }
 
 document.addEventListener("click", event => {
