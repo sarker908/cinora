@@ -330,3 +330,20 @@ button,a{touch-action:manipulation}
 body.player-open{overflow:hidden}
 .source-button{font-family:inherit}
 @media(max-width:620px){#playerModal .player-toolbar{top:env(safe-area-inset-top);padding:10px 12px;min-height:58px}#playerModal .player-toolbar h2{max-width:75vw;font-size:12px}#moviePlayer{height:100dvh}}
+
+
+/* Expanded movie information card */
+.details-tagline{margin:0 0 24px;color:#d5b2b2;font-size:14px;font-style:italic;line-height:1.6}
+.details-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;border-top:1px solid #303030}
+.detail-fact{display:flex;flex-direction:column;gap:6px;padding:13px 0;border-bottom:1px solid #303030;min-width:0}
+.detail-fact span{font-size:9px;letter-spacing:1.2px;text-transform:uppercase;color:#858585;font-weight:700}
+.detail-fact strong{font-size:12px;line-height:1.55;color:#e5e5e5;font-weight:500;overflow-wrap:anywhere}
+.details-block .cast-row{margin-top:4px}
+.cast-person img{object-fit:cover;object-position:center top}
+@media(max-width:620px){
+ .details-tagline{font-size:12px;margin-bottom:19px}
+ .details-facts{grid-template-columns:1fr 1fr;gap:0 14px}
+ .detail-fact{padding:11px 0}
+ .detail-fact strong{font-size:11px}
+ .cast-person{flex-basis:88px}
+}
