@@ -396,7 +396,7 @@ export default {
               const pathName = child.pathname;
               const relative = decode(pathName.slice("/Movies/".length).replace(/\/$/, ""));
               if (pathName.endsWith("/")) {
-                statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, ?, ?, 'pending')")
+                statements.push(env.CINORA_DB.prepare("INSERT INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, ?, ?, 'pending') ON CONFLICT(url) DO UPDATE SET status = 'pending', attempts = 0, error = NULL")
                   .bind(child.href, folder.url, relative));
                 continue;
               }
@@ -809,5 +809,31 @@ export default {
       }));
       return json({ ok: false, error: error instanceof Error ? error.message : "Unexpected upstream error" }, 502);
     }
-  }
-};
+  },
+  scheduled(controller, env, ctx) {
+    ctx.waitUntil((async () => {
+      const startedAt = Date.now();
+      const workerUrl = "https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
+      await env.CINORA_DB.prepare("UPDATE crawl_queue SET status = 'pending', attempts = 0, error = NULL WHERE status = 'done'").run();
+      await env.CINORA_DB.prepare("INSERT INTO crawl_queue (url, parent_url, rel_path, status) VALUES ('https://fs.plus.net.bd/Movies/', '', '', 'pending') ON CONFLICT(url) DO UPDATE SET status = 'pending', attempts = 0, error = NULL").run();
+      let batches = 0;
+      while (batches < 60 && Date.now() - startedAt < 12 * 60 * 1000) {
+        const response = await fetch(workerUrl + "/api/catalog/sync?limit=12");
+        const payload = await response.json().catch(() => ({}));
+        if (response.status === 429) {
+          await new Promise(resolve => setTimeout(resolve, Math.max(3, Number(payload.retry_after_seconds) || 10) * 1000));
+          continue;
+        }
+        if (!response.ok || !payload.ok) throw new Error(payload.error || "Scheduled catalog sync failed");
+        batches++;
+        const pending = (payload.queue || []).filter(item => item.status === "pending").reduce((sum, item) => sum + Number(item.count || 0), 0);
+        if (pending === 0) {
+          console.log("Cinora scheduled catalog rescan complete", JSON.stringify({ batches, totals: payload.totals }));
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 11000));
+      }
+      console.log("Cinora scheduled catalog rescan paused after batch limit", batches);
+    })().catch(error => console.error("Cinora scheduled catalog rescan failed:", error)));
+      return json({ ok: false, error: "Not found" }, 404);
+    } catch (error) {
