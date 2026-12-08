@@ -9,12 +9,6 @@ const detailsTitle = document.querySelector("#detailsTitle");
 const detailsMeta = document.querySelector("#detailsMeta");
 const detailsOverview = document.querySelector("#detailsOverview");
 const detailsDownload = document.querySelector("#detailsDownload");
-const detailsPlay = document.querySelector("#detailsPlay");
-const playerModal = document.querySelector("#playerModal");
-const playerFrame = document.querySelector("#playerFrame");
-const playerTitle = document.querySelector("#playerTitle");
-const playerDownload = document.querySelector("#playerDownload");
-const playerClose = document.querySelector("#playerClose");
 const detailsLower = document.querySelector("#detailsLower");
 let activeDetailFile = null;
 let mediaFiles = [];
@@ -311,12 +305,10 @@ async function openDetails(fileCode) {
   detailsMeta.textContent = "Loading details…";
   detailsOverview.textContent = file.tmdb?.overview || "No synopsis is available for this title yet.";
   detailsLower.innerHTML = '<p class="details-loading">Loading cast and title information…</p>';
-  if (detailsPlay) detailsPlay.hidden = true;
   if (detailsDownload) {
     detailsDownload.href = `${API_BASE}/api/proxy/${encodeURIComponent(file.file_code)}?download=1`;
     detailsDownload.hidden = false;
   }
-  if (detailsPlay) detailsPlay.hidden = false;
   detailsBackdrop.style.backgroundImage = file.tmdb?.backdrop_path
     ? `url("${TMDB_IMAGE}original${file.tmdb.backdrop_path}")`
     : (file.tmdb?.poster_path ? `url("${TMDB_IMAGE}w1280${file.tmdb.poster_path}")` : "none");
@@ -369,57 +361,26 @@ async function openDetails(fileCode) {
         <div class="details-block">
           <h3>Available episodes</h3>
           <div class="episode-list">${episodes.sort((a,b)=>(a.season_number-b.season_number)||(a.episode_number-b.episode_number)).map(item => `
-            <button class="episode-item" type="button" data-episode-code="${escapeHtml(item.file_code)}">
+            <a class="episode-item" href="${API_BASE}/api/proxy/${encodeURIComponent(item.file_code)}?download=1" target="_blank" rel="noopener">
               <span class="episode-number">S${String(item.season_number || 1).padStart(2,"0")} · E${String(item.episode_number || 0).padStart(2,"0")}</span>
               <span class="episode-name">${escapeHtml(item.title)}</span>
-              <span class="episode-play">▶ Play</span>
-            </button>`).join("")}</div>
+              <span class="episode-play">↓ Download</span>
+            </a>`).join("")}</div>
         </div>` : '<p class="details-note">No episodes from this series have been matched yet.</p>';
     }
     const related = mediaFiles.filter(item => mediaIdentity(item) === mediaIdentity(file) && item.file_code !== file.file_code);
     const versionsMarkup = !isTv && related.length ? `
       <div class="details-block">
         <h3>Available versions</h3>
-        <div class="version-list">${[file,...related].map(item => `<button class="version-button" type="button" data-version-code="${escapeHtml(item.file_code)}">${escapeHtml(item.title)}</button>`).join("")}</div>
+        <div class="version-list">${[file,...related].map(item => `<a class="version-button" href="${API_BASE}/api/proxy/${encodeURIComponent(item.file_code)}?download=1" target="_blank" rel="noopener">↓ ${escapeHtml(item.title)}</a>`).join("")}</div>
       </div>` : "";
     detailsLower.innerHTML = `${genreMarkup}${studioMarkup}${castMarkup}${episodesMarkup}${versionsMarkup}`;
   } catch (error) {
     detailsMeta.textContent = file.tmdb?.release_date ? file.tmdb.release_date.slice(0,4) : (file.media_type === "tv" ? "TV Series" : "Movie");
-    detailsLower.innerHTML = '<p class="details-note">Additional TMDB details are temporarily unavailable. You can still play or download this title.</p>';
+    detailsLower.innerHTML = '<p class="details-note">Additional TMDB details are temporarily unavailable. You can still download this title.</p>';
   }
 }
 
-async function resolveStreamtapeFile(fileCode) {
-  const response = await fetch(`${API_BASE}/api/stream/${encodeURIComponent(fileCode)}`);
-  const payload = await response.json();
-  if (!response.ok || !payload.ok || !payload.url) throw new Error(payload.error || "Streamtape could not prepare this video.");
-  return payload;
-}
-
-function playFile(fileCode) {
-  const file = mediaFiles.find(item => item.file_code === fileCode);
-  if (!file || !playerModal || !playerFrame) return;
-  playerTitle.textContent = file.tmdb?.title || file.title || "Now playing";
-  playerModal.hidden = false;
-  document.body.classList.add("player-open");
-  playerFrame.src = `${API_BASE}/api/proxy/${encodeURIComponent(fileCode)}`;
-  playerFrame.load();
-  playerFrame.play().catch(() => {});
-  if (playerDownload) {
-    playerDownload.href = `${API_BASE}/api/proxy/${encodeURIComponent(file.file_code)}?download=1`;
-    playerDownload.hidden = false;
-  }
-}
-
-function closePlayer() {
-  if (playerFrame) { playerFrame.pause(); playerFrame.removeAttribute("src"); playerFrame.load(); }
-  if (playerModal) playerModal.hidden = true;
-  document.body.classList.remove("player-open");
-}
-
-function downloadFile(fileCode) {
-  window.open(`${API_BASE}/api/proxy/${encodeURIComponent(file.file_code)}?download=1`, "_blank", "noopener");
-}
 
 document.addEventListener("click", event => {
   const card = event.target.closest("[data-file-code]");
@@ -435,20 +396,12 @@ document.addEventListener("keydown", event => {
 });
 
 document.querySelector("#closeDetails")?.addEventListener("click", closeDetails);
-detailsPlay?.addEventListener("click", () => { if (activeDetailFile) playFile(activeDetailFile.file_code); });
-playerClose?.addEventListener("click", closePlayer);
-playerModal?.addEventListener("click", event => { if (event.target === playerModal) closePlayer(); });
 detailsModal?.addEventListener("click", event => { if (event.target === detailsModal) closeDetails(); });
 detailsLower?.addEventListener("click", event => {
-  const episode = event.target.closest("[data-episode-code]");
-  const version = event.target.closest("[data-version-code]");
-  const code = episode?.dataset.episodeCode || version?.dataset.versionCode;
-  if (code) playFile(code);
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     closeDetails();
-    closePlayer();
     document.querySelector(".main-nav")?.classList.remove("open");
   }
 });
