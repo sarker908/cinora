@@ -85,7 +85,6 @@ async function runSearch(value) {
     searchMovies = [];
     searchResults.innerHTML = '<span class="search-hint">Start typing to explore the collection.</span>';
     loadCatalog(false);
-continueDirectorySync();
     return;
   }
   try {
@@ -225,3 +224,4 @@ async function continueDirectorySync() {
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
 loadCatalog(false);
+continueDirectorySync();
