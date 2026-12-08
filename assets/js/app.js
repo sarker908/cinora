@@ -402,7 +402,9 @@ function playFile(fileCode) {
   playerTitle.textContent = file.tmdb?.title || file.title || "Now playing";
   playerModal.hidden = false;
   document.body.classList.add("player-open");
-  playerFrame.src = "https://streamtape.com/e/" + encodeURIComponent(fileCode);
+  playerFrame.src = `${API_BASE}/api/proxy/${encodeURIComponent(fileCode)}`;
+  playerFrame.load();
+  playerFrame.play().catch(() => {});
   if (playerDownload) {
     playerDownload.href = `https://streamtape.com/v/${encodeURIComponent(file.file_code)}/${encodeURIComponent(file.title || "video")}`;
     playerDownload.hidden = false;
@@ -410,7 +412,7 @@ function playFile(fileCode) {
 }
 
 function closePlayer() {
-  if (playerFrame) playerFrame.removeAttribute("src");
+  if (playerFrame) { playerFrame.pause(); playerFrame.removeAttribute("src"); playerFrame.load(); }
   if (playerModal) playerModal.hidden = true;
   document.body.classList.remove("player-open");
 }
