@@ -25,6 +25,9 @@ let query = "";
 let activeMovieId = null;
 let searchTimer = null;
 let loading = false;
+let activeMode = "movie";
+let activeTvId = null;
+let tvShows = [];
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -37,6 +40,25 @@ function movieCardMarkup(movie) {
   const poster = posterUrl(movie), title = movieName(movie), year = movieYear(movie);
   const rating = movie.tmdb?.vote_average ? '★ ' + Number(movie.tmdb.vote_average).toFixed(1) : (movie.source_count || 0) + ' sources';
   return `<article class="movie-card" data-movie-id="${escapeHtml(movie.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">` : '<div class="streamtape-poster-fallback">CINORA</div>'}<span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></article>`;
+}
+function tvCardMarkup(show) {
+  const poster=show.tmdb?.poster_path ? TMDB_IMAGE+"w500"+show.tmdb.poster_path : "";
+  const title=show.tmdb?.name || show.title || "Untitled series";
+  const year=show.tmdb?.first_air_date?.slice(0,4) || show.year || "";
+  const rating=show.tmdb?.vote_average ? "★ "+Number(show.tmdb.vote_average).toFixed(1) : (show.source_count||0)+" sources";
+  return `<article class="movie-card" data-tv-id="${escapeHtml(show.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster?`<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">`:'<div class="streamtape-poster-fallback">CINORA</div>'}<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></article>`;
+}
+async function loadTVCatalog(value="") {
+  const shelves=document.querySelector("#shelvesContainer"); if(shelves)shelves.hidden=true;
+  movieGrid.hidden=false; movieGrid.innerHTML='<p class="empty-state">Loading TV shows…</p>';
+  try {
+    const response=await fetch(`${API_BASE}/api/tv/catalog?page=1&limit=48${value?"&q="+encodeURIComponent(value):""}`);
+    const payload=await response.json(); if(!response.ok||!payload.ok)throw new Error(payload.error||"Could not load TV shows.");
+    tvShows=payload.files||[]; total=Number(payload.total)||0;
+    movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(''):'<p class="empty-state">No TV shows found yet. The TV library is being scanned.</p>';
+    if(libraryCount)libraryCount.textContent=`${total.toLocaleString()} TV shows`;
+    if(loadMoreButton)loadMoreButton.hidden=true;
+  } catch(error){movieGrid.innerHTML=`<p class="empty-state">Could not load TV shows: ${escapeHtml(error.message||error)}</p>`;}
 }
 function renderMovies() {
   if (!movieGrid) return;
@@ -97,16 +119,16 @@ async function runSearch(value) {
     return;
   }
   try {
-    const response = await fetch(`${API_BASE}/api/catalog?q=${encodeURIComponent(query)}&page=1&limit=10`);
+    const endpoint = activeMode === "tv" ? "/api/tv/catalog" : "/api/catalog";
+    const response = await fetch(`${API_BASE}${endpoint}?q=${encodeURIComponent(query)}&page=1&limit=10`);
     const payload = await response.json();
     if (!response.ok || !payload.ok) throw new Error(payload.error || "Search failed.");
     searchMovies = payload.files || [];
     searchResults.innerHTML = searchMovies.length
-      ? searchMovies.map(movie => `<button class="search-result" type="button" data-search-id="${escapeHtml(movie.id)}">${escapeHtml(movieName(movie))} ${movieYear(movie) ? "("+escapeHtml(movieYear(movie))+")" : ""}</button>`).join("")
-      : '<span class="search-hint">No matching movies found.</span>';
-    movies = searchMovies;
+      ? searchMovies.map(item => `<button class="search-result" type="button" data-search-id="${escapeHtml(item.id)}">${escapeHtml(activeMode === "tv" ? (item.tmdb?.name || item.title) : movieName(item))} ${((activeMode === "tv" ? item.tmdb?.first_air_date?.slice(0,4) || item.year : movieYear(item)) || "") ? "("+escapeHtml(activeMode === "tv" ? (item.tmdb?.first_air_date?.slice(0,4) || item.year) : movieYear(item))+")" : ""}</button>`).join("")
+      : `<span class="search-hint">No matching ${activeMode === "tv" ? "TV shows" : "movies"} found.</span>`;
     total = Number(payload.total) || 0;
-    renderMovies();
+    if(activeMode === "tv") loadTVCatalog(query); else { movies = searchMovies; renderMovies(); }
   } catch (error) {
     searchResults.innerHTML = `<span class="search-hint">${escapeHtml(error.message || error)}</span>`;
   }
@@ -128,11 +150,32 @@ function playSource(sourceId, title, fileName) {
   const attempt = moviePlayer.play();
   if (attempt && attempt.catch) attempt.catch(error => console.warn("Cinora playback needs a manual play:", error));
 }
+function playTvSource(sourceId,title,fileName) {
+  if(!sourceId||!moviePlayer||!playerModal)return;
+  closeDetails(); playerTitle.textContent=title+(fileName?" · "+fileName:"");
+  moviePlayer.src=API_BASE+"/api/tv/source/"+encodeURIComponent(sourceId);
+  playerModal.hidden=false; document.body.classList.add("player-open"); moviePlayer.load();
+  const attempt=moviePlayer.play(); if(attempt&&attempt.catch)attempt.catch(error=>console.warn("Cinora playback needs a manual play:",error));
+}
+async function openTVDetails(id) {
+  activeTvId=id; detailsModal.hidden=false; detailsModal.setAttribute("aria-hidden","false"); document.body.classList.add("details-open");
+  detailsTitle.textContent="Loading TV series…"; detailsMeta.textContent="Loading seasons and episodes…"; detailsOverview.textContent=""; detailsLower.innerHTML='<p class="details-loading">Loading episodes…</p>'; detailsDownload.hidden=true; detailsBackdrop.style.backgroundImage="none";
+  try {
+    const response=await fetch(API_BASE+"/api/tv/"+encodeURIComponent(id)); const payload=await response.json(); if(!response.ok||!payload.ok)throw new Error(payload.error||"Could not load TV series."); if(activeTvId!==id)return;
+    const show=payload.series,tmdb=show.tmdb||{},episodes=payload.episodes||[],seasons=payload.seasons||[];
+    const title=tmdb.name||show.title; detailsTitle.textContent=title; detailsMeta.textContent=[tmdb.first_air_date?.slice(0,4)||show.year,tmdb.vote_average?"★ "+Number(tmdb.vote_average).toFixed(1)+" / 10":"",seasons.length+" seasons",episodes.length+" episodes"].filter(Boolean).join("  ·  ");
+    detailsOverview.textContent=tmdb.overview||"Choose an episode below to play it inside Cinora.";
+    detailsBackdrop.style.backgroundImage=tmdb.backdrop_path?`url("${TMDB_IMAGE}original${tmdb.backdrop_path}")`:tmdb.poster_path?`url("${TMDB_IMAGE}w1280${tmdb.poster_path}")`:"none";
+    const groups=seasons.map(season=>{const items=episodes.filter(ep=>Number(ep.season_number)===Number(season.season_number));return `<div class="details-block tv-season"><h3>${escapeHtml(season.name||("Season "+season.season_number))} <span>(${items.length} episodes)</span></h3><div class="version-list source-list">${items.map(ep=>{const src=episodes.find(x=>x.id===ep.id&&x.source_id);return `<div class="tv-episode-row"><div><strong>${String(ep.episode_number).padStart(2,"0")}. ${escapeHtml(ep.title)}</strong><small>Episode ${ep.episode_number}</small></div>${src?`<button class="version-button source-button" type="button" data-tv-source-id="${escapeHtml(src.source_id)}" data-file-name="${escapeHtml(src.file_name)}" data-tv-title="${escapeHtml(title+" · S"+String(ep.season_number).padStart(2,"0")+"E"+String(ep.episode_number).padStart(2,"0"))}">▶ Play</button>`:'<span class="details-note">No source</span>'}</div>`;}).join("")}</div></div>`;}).join("");
+    detailsLower.innerHTML=groups||'<p class="details-note">No episodes have been indexed yet.</p>';
+  } catch(error){if(activeTvId!==id)return;detailsTitle.textContent="Could not load TV series";detailsMeta.textContent="";detailsOverview.textContent=error.message||"Please try again.";detailsLower.innerHTML="";}
+}
 function closeDetails() {
   detailsModal.hidden = true;
   detailsModal.setAttribute("aria-hidden","true");
   document.body.classList.remove("details-open");
   activeMovieId = null;
+  activeTvId = null;
 }
 
 async function openDetails(id) {
@@ -218,13 +261,13 @@ async function openDetails(id) {
 }
 
 document.addEventListener("click",event=>{
-  const card=event.target.closest("[data-movie-id]");
-  if(card) openDetails(card.dataset.movieId);
+  const tvCard=event.target.closest("[data-tv-id]"); if(tvCard){openTVDetails(tvCard.dataset.tvId);return;}
+  const card=event.target.closest("[data-movie-id]"); if(card) openDetails(card.dataset.movieId);
 });
 document.addEventListener("keydown",event=>{
   if(event.key!=="Enter" && event.key!==" ") return;
-  const card=event.target.closest("[data-movie-id]");
-  if(card){event.preventDefault();openDetails(card.dataset.movieId);}
+  const tvCard=event.target.closest("[data-tv-id]"); if(tvCard){event.preventDefault();openTVDetails(tvCard.dataset.tvId);return;}
+  const card=event.target.closest("[data-movie-id]"); if(card){event.preventDefault();openDetails(card.dataset.movieId);}
 });
 document.querySelector("#closeDetails")?.addEventListener("click",closeDetails);
 detailsDownload?.addEventListener("click",event=>{
@@ -232,8 +275,8 @@ detailsDownload?.addEventListener("click",event=>{
   if (detailsDownload.dataset.sourceId) playSource(detailsDownload.dataset.sourceId, detailsDownload.dataset.movieTitle);
 });
 detailsLower?.addEventListener("click",event=>{
-  const button=event.target.closest("[data-source-id]");
-  if(!button)return;
+  const tvButton=event.target.closest("[data-tv-source-id]"); if(tvButton){playTvSource(tvButton.dataset.tvSourceId,tvButton.dataset.tvTitle,tvButton.dataset.fileName);return;}
+  const button=event.target.closest("[data-source-id]"); if(!button)return;
   playSource(button.dataset.sourceId,button.dataset.movieTitle,button.dataset.fileName);
 });
 document.querySelector("#closePlayer")?.addEventListener("click",closePlayer);
@@ -252,12 +295,17 @@ searchResults?.addEventListener("click",event=>{
   const result=event.target.closest("[data-search-id]");
   if(!result)return;
   searchPanel.hidden=true;
-  openDetails(result.dataset.searchId);
+  if(activeMode==="tv")openTVDetails(result.dataset.searchId);else openDetails(result.dataset.searchId);
 });
 loadMoreButton?.addEventListener("click",()=>{page+=1;loadCatalog(true);});
 document.querySelector("#menuToggle")?.addEventListener("click",()=>document.querySelector(".main-nav")?.classList.toggle("open"));
 document.querySelectorAll(".main-nav a").forEach(link=>link.addEventListener("click",()=>document.querySelector(".main-nav")?.classList.remove("open")));
+document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventListener("click",event=>{event.preventDefault();activeMode=link.dataset.mode;document.querySelectorAll(".main-nav a[data-mode]").forEach(item=>item.classList.toggle("active",item===link));searchInput.placeholder=activeMode==="tv"?"Search TV shows…":"Search movies by title or year…";query="";searchInput.value="";searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';if(activeMode==="tv"){loadTVCatalog();continueTVSync();}else loadShelves();}));
 
+async function continueTVSync() {
+  let batches=0;
+  while(batches<60){try{const response=await fetch(`${API_BASE}/api/tv/sync?limit=12`);const payload=await response.json();if(response.status===429){await new Promise(resolve=>setTimeout(resolve,(Math.max(3,Number(payload.retry_after_seconds)||10)+1)*1000));continue;}if(!response.ok||!payload.ok){console.warn("Cinora TV sync stopped:",payload.error||response.status);break;}batches++;const pending=(payload.queue||[]).filter(x=>x.status==="pending").reduce((n,x)=>n+Number(x.count||0),0);if(!pending){if(activeMode==="tv")await loadTVCatalog();break;}await new Promise(resolve=>setTimeout(resolve,11000));}catch(error){console.warn("Cinora TV sync paused:",error);break;}}
+}
 async function continueDirectorySync() {
   let batches = 0;
   while (batches < 60) {
