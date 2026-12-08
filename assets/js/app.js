@@ -306,13 +306,31 @@ document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventL
 
 async function continueTVSync() {
   let batches=0;
-  while(batches<60){try{const response=await fetch(`${API_BASE}/api/tv/sync?limit=12`);const payload=await response.json();if(response.status===429){await new Promise(resolve=>setTimeout(resolve,(Math.max(3,Number(payload.retry_after_seconds)||10)+1)*1000));continue;}if(!response.ok||!payload.ok){console.warn("Cinora TV sync stopped:",payload.error||response.status);break;}batches++;const pending=(payload.queue||[]).filter(x=>x.status==="pending").reduce((n,x)=>n+Number(x.count||0),0);if(!pending){if(activeMode==="tv")await loadTVCatalog();break;}await new Promise(resolve=>setTimeout(resolve,11000));}catch(error){console.warn("Cinora TV sync paused:",error);break;}}
+  while(batches<60){
+    try{
+      const response=await fetch(API_BASE+"/api/tv/sync?limit=12");
+      const payload=await response.json();
+      if(response.status===429){await new Promise(resolve=>setTimeout(resolve,(Math.max(3,Number(payload.retry_after_seconds)||10)+1)*1000));continue;}
+      if(!response.ok||!payload.ok){console.warn("Cinora TV sync stopped:",payload.error||response.status);break;}
+      batches++;
+      const pending=(payload.queue||[]).filter(x=>x.status==="pending").reduce((n,x)=>n+Number(x.count||0),0);
+      const failed=(payload.queue||[]).filter(x=>x.status==="failed").reduce((n,x)=>n+Number(x.count||0),0);
+      const count=Number(payload.totals?.series)||0;
+      if(libraryCount&&activeMode==="tv")libraryCount.textContent=count.toLocaleString()+" TV shows · "+pending.toLocaleString()+" folders left";
+      if(!pending){
+        if(activeMode==="tv")await loadTVCatalog();
+        console.info("Cinora TV directory sync complete:",payload.totals,"failed folders:",failed);
+        break;
+      }
+      await new Promise(resolve=>setTimeout(resolve,11000));
+    }catch(error){console.warn("Cinora TV sync paused:",error);break;}
+  }
 }
 async function continueDirectorySync() {
   let batches = 0;
   while (batches < 60) {
     try {
-      const response = await fetch(`${API_BASE}/api/catalog/sync?limit=12`);
+      const response = await fetch(API_BASE+"/api/catalog/sync?limit=12");
       const payload = await response.json();
       if (response.status === 429) {
         const wait = Math.max(3, Number(payload.retry_after_seconds) || 10);
@@ -326,12 +344,13 @@ async function continueDirectorySync() {
       batches++;
       const pending = (payload.queue || []).filter(item => item.status === "pending").reduce((sum, item) => sum + Number(item.count || 0), 0);
       const failed = (payload.queue || []).filter(item => item.status === "failed").reduce((sum, item) => sum + Number(item.count || 0), 0);
+      const count = Number(payload.totals?.movies) || 0;
+      if (libraryCount && activeMode !== "tv") libraryCount.textContent = count.toLocaleString() + " movies · " + pending.toLocaleString() + " folders left";
       if (pending === 0) {
-        console.info("Cinora directory sync complete:", payload.totals);
-        await loadCatalog(false);
+        console.info("Cinora directory sync complete:", payload.totals, "failed folders:", failed);
+        if (activeMode === "movie" || activeMode === "home") await loadShelves();
         break;
       }
-      if (failed && pending === 0) break;
       await new Promise(resolve => setTimeout(resolve, 11000));
     } catch (error) {
       console.warn("Cinora directory sync paused:", error);
@@ -344,3 +363,4 @@ const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
 loadShelves();
 continueDirectorySync();
+continueTVSync();
