@@ -555,6 +555,16 @@ export default {
         if (!validFileId(id)) return json({ ok: false, error: "Invalid file ID" }, 400);
         const media = await resolveMedia(id, env);
         if (!proxy) return json({ ok: true, url: media.url, name: media.name, size: media.size });
+        if (url.searchParams.get("download") === "1") {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              ...cors,
+              "Location": media.url,
+              "Cache-Control": "no-store"
+            }
+          });
+        }
         const headers = new Headers();
         const range = request.headers.get("Range");
         if (range) headers.set("Range", range);
