@@ -360,7 +360,7 @@ export default {
           .bind("https://fs.plus.net.bd/Movies/").run();
         const batchLimit = Math.max(1, Math.min(12, Number(url.searchParams.get("limit")) || 8));
         const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' ORDER BY rel_path LIMIT ?").bind(batchLimit).all();
-        let foldersScanned = 0, newSources = 0, existingSources = 0, newMovies = 0, failedFolders = 0;
+        let foldersScanned = 0, newSources = 0, existingSources = 0, failedFolders = 0;
         const videoExt = /\\.(mp4|mkv|avi|mov|m4v|webm|mpg|mpeg|ts)$/i;
         const decode = value => { try { return decodeURIComponent(value.replace(/\\+/g, " ")); } catch { return value; } };
         const qualityOf = name => {
@@ -369,7 +369,7 @@ export default {
         };
         const titleFrom = (fileName, relPath) => {
           const parent = decode((relPath.split("/").filter(Boolean).pop() || ""));
-          const folderMatch = parent.match(/^(.+?)\\s*[([]\\s*(19\\d{2}|20\\d{2})\\s*[)]]$/);
+          const folderMatch = parent.match(/^(.+?)\\s*[\\[(]\\s*(19\\d{2}|20\\d{2})\\s*[\\])]\\s*$/);
           const raw = decode(fileName).replace(/\\.[a-z0-9]{2,5}$/i, "");
           const parsed = parseMediaFilename({ title: raw, folder_path: "" });
           const yearMatch = raw.match(/\\b(19\\d{2}|20\\d{2})\\b/);
