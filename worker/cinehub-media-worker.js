@@ -452,7 +452,7 @@ export default {
             const enrichedSeries=new Set();
             for(const match of anchors){
               const href=match[1].replace(/&amp;/g,"&").trim();
-              if(!href||href.startsWith("#")||href.startsWith("?")||/^(?:https?:)?\/\//i.test(href))continue;
+              if(!href||href.startsWith("#")||href.startsWith("?"))continue;
               let child;try{child=new URL(href,folder.url);}catch{continue;}
               if(child.hostname!=="fs.plus.net.bd"||!child.pathname.startsWith("/TV-Series/"))continue;
               if(child.pathname===new URL(folder.url).pathname||child.pathname.includes("/../")||child.pathname.includes("/./"))continue;
