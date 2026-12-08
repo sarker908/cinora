@@ -175,6 +175,28 @@ function json(data, status = 200) {
   });
 }
 
+async function enrichCatalogMovie(row, env) {
+  if (row.tmdb_json) {
+    try { return { ...row, tmdb: JSON.parse(row.tmdb_json) }; } catch {}
+  }
+  if (!env.TMDB_API_READ_ACCESS_TOKEN) return { ...row, tmdb: null };
+  try {
+    const matched = await matchTmdbFile({
+      title: String(row.title || "") + (row.year ? " " + row.year : ""),
+      folder_path: ""
+    }, env);
+    const tmdb = matched?.tmdb || null;
+    if (tmdb?.id) {
+      await env.CINORA_DB.prepare("UPDATE movies SET tmdb_json = ? WHERE id = ?")
+        .bind(JSON.stringify(tmdb), row.id).run();
+    }
+    return { ...row, tmdb };
+  } catch (error) {
+    console.error("Cinora TMDB match failed:", row.title, error?.message || error);
+    return { ...row, tmdb: null };
+  }
+}
+
 function validFileId(id) {
   return /^[A-Za-z0-9_-]{5,80}$/.test(id || "");
 }
@@ -326,6 +348,60 @@ export default {
         });
       }
 
+
+      if (path === "/api/catalog") {
+        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
+        const query = (url.searchParams.get("q") || "").trim().slice(0, 100);
+        const page = Math.max(1, Math.min(500, Number(url.searchParams.get("page")) || 1));
+        const limit = Math.max(1, Math.min(48, Number(url.searchParams.get("limit")) || 24));
+        const where = query ? " WHERE title LIKE ?" : "";
+        const params = query ? ["%" + query + "%"] : [];
+        const countRow = await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM movies" + where).bind(...params).first();
+        const result = await env.CINORA_DB.prepare(
+          "SELECT id, title, year, source_count, tmdb_json FROM movies" + where +
+          " ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"
+        ).bind(...params, limit, (page - 1) * limit).all();
+        const records = result.results || [];
+        let cursor = 0;
+        const workers = Array.from({ length: 4 }, async () => {
+          while (cursor < records.length) {
+            const index = cursor++;
+            records[index] = await enrichCatalogMovie(records[index], env);
+          }
+        });
+        await Promise.all(workers);
+        return json({
+          ok: true,
+          total: Number(countRow?.total) || 0,
+          page,
+          limit,
+          files: records.map(row => ({
+            id: row.id, title: row.title, year: row.year,
+            source_count: row.source_count, tmdb: row.tmdb || null
+          }))
+        });
+      }
+
+      if (path.startsWith("/api/catalog/")) {
+        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
+        const id = decodeURIComponent(path.slice("/api/catalog/".length));
+        const row = await env.CINORA_DB.prepare(
+          "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE id = ?"
+        ).bind(id).first();
+        if (!row) return json({ ok: false, error: "Title not found." }, 404);
+        const movie = await enrichCatalogMovie(row, env);
+        const sourceResult = await env.CINORA_DB.prepare(
+          "SELECT quality, url, file_name FROM sources WHERE movie_id = ? ORDER BY CASE quality WHEN '2160p' THEN 1 WHEN '1080p' THEN 2 WHEN '720p' THEN 3 WHEN '480p' THEN 4 ELSE 5 END, file_name COLLATE NOCASE"
+        ).bind(id).all();
+        return json({
+          ok: true,
+          movie: {
+            id: movie.id, title: movie.title, year: movie.year,
+            source_count: movie.source_count, tmdb: movie.tmdb || null
+          },
+          sources: sourceResult.results || []
+        });
+      }
 
       if (path === "/api/tmdb/special-categories") {
         if (!streamtapeConfigured(env)) return json({ ok: false, error: "Streamtape credentials are not configured" }, 503);
