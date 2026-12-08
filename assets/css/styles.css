@@ -317,3 +317,16 @@ button,a{touch-action:manipulation}
 
 /* Netflix-style horizontal movie shelves */
 .shelves-container{display:flex;flex-direction:column;gap:30px}.movie-shelf{min-width:0}.movie-shelf .shelf-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 12px}.movie-shelf .shelf-heading h3{margin:0;font-size:19px;font-weight:700;letter-spacing:-.35px}.movie-shelf .shelf-heading span{color:#999;font-size:11px;white-space:nowrap}.movie-shelf .shelf-track{display:flex;gap:15px;overflow-x:auto;overflow-y:hidden;padding:4px 2px 17px;scroll-snap-type:x mandatory;scrollbar-width:thin;scrollbar-color:#444 transparent;-webkit-overflow-scrolling:touch}.movie-shelf .movie-card{flex:0 0 clamp(150px,15vw,190px);scroll-snap-align:start}.movie-shelf .movie-card:hover{transform:translateY(-4px)}.shelves-container[hidden],.movie-grid[hidden]{display:none!important}@media(max-width:620px){.shelves-container{gap:23px}.movie-shelf .shelf-heading{margin-bottom:9px}.movie-shelf .shelf-heading h3{font-size:16px}.movie-shelf .shelf-track{gap:10px;padding-bottom:13px}.movie-shelf .movie-card{flex:0 0 clamp(135px,40vw,160px)}}
+
+/* Native in-site movie player */
+#playerModal{position:fixed;inset:0;z-index:1200;background:#000;display:block}
+#playerModal[hidden]{display:none!important}
+#playerModal .player-dialog{position:relative;width:100%;height:100%;max-width:none;background:#000}
+#playerModal .player-toolbar{position:absolute;z-index:2;top:0;left:0;right:0;min-height:68px;padding:12px 4%;background:linear-gradient(180deg,#000e,#0008,transparent)}
+#playerModal .player-screen{position:absolute;inset:0;width:100%;height:100%;display:grid;place-items:center;background:#000}
+#moviePlayer{display:block;width:100%;height:100%;max-height:100dvh;object-fit:contain;background:#000}
+.player-error{position:absolute;left:20px;right:20px;bottom:20px;text-align:center;color:#fff;background:#171717;padding:12px;border:1px solid #555;font-size:12px}
+.player-error[hidden]{display:none}
+body.player-open{overflow:hidden}
+.source-button{font-family:inherit}
+@media(max-width:620px){#playerModal .player-toolbar{top:env(safe-area-inset-top);padding:10px 12px;min-height:58px}#playerModal .player-toolbar h2{max-width:75vw;font-size:12px}#moviePlayer{height:100dvh}}
