@@ -11,7 +11,7 @@ const detailsOverview = document.querySelector("#detailsOverview");
 const detailsDownload = document.querySelector("#detailsDownload");
 const detailsPlay = document.querySelector("#detailsPlay");
 const playerModal = document.querySelector("#playerModal");
-const playerVideo = document.querySelector("#playerVideo");
+const playerFrame = document.querySelector("#playerFrame");
 const playerTitle = document.querySelector("#playerTitle");
 const playerDownload = document.querySelector("#playerDownload");
 const playerClose = document.querySelector("#playerClose");
@@ -396,38 +396,21 @@ async function resolveStreamtapeFile(fileCode) {
   return payload;
 }
 
-async function playFile(fileCode) {
+function playFile(fileCode) {
   const file = mediaFiles.find(item => item.file_code === fileCode);
-  if (!file || !playerModal || !playerVideo) return;
-  try {
-    playerTitle.textContent = file.tmdb?.title || file.title || "Now playing";
-    playerModal.hidden = false;
-    document.body.classList.add("player-open");
-    playerVideo.pause();
-    playerVideo.removeAttribute("src");
-    playerVideo.load();
-    if (playerDownload) playerDownload.hidden = true;
-    if (!playerModal.hidden) {
-      playerVideo.src = `${API_BASE}/api/proxy/${encodeURIComponent(fileCode)}`;
-      if (playerDownload) {
-        playerDownload.href = `${API_BASE}/api/proxy/${encodeURIComponent(fileCode)}?download=1`;
-        playerDownload.hidden = false;
-      }
-      await playerVideo.play().catch(() => {});
-    }
-  } catch (error) {
-    console.error("Cinora Streamtape playback failed:", error);
-    closePlayer();
-    alert(error.message || "Unable to play this title. Please try again.");
+  if (!file || !playerModal || !playerFrame) return;
+  playerTitle.textContent = file.tmdb?.title || file.title || "Now playing";
+  playerModal.hidden = false;
+  document.body.classList.add("player-open");
+  playerFrame.src = "https://streamtape.com/e/" + encodeURIComponent(fileCode);
+  if (playerDownload) {
+    playerDownload.href = API_BASE + "/api/proxy/" + encodeURIComponent(fileCode) + "?download=1";
+    playerDownload.hidden = false;
   }
 }
 
 function closePlayer() {
-  if (playerVideo) {
-    playerVideo.pause();
-    playerVideo.removeAttribute("src");
-    playerVideo.load();
-  }
+  if (playerFrame) playerFrame.removeAttribute("src");
   if (playerModal) playerModal.hidden = true;
   document.body.classList.remove("player-open");
 }
