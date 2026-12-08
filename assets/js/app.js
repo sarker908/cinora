@@ -180,7 +180,7 @@ document.querySelector("#closeDetails")?.addEventListener("click",closeDetails);
 detailsModal?.addEventListener("click",event=>{if(event.target===detailsModal)closeDetails();});
 document.addEventListener("keydown",event=>{if(event.key==="Escape"){closeDetails();document.querySelector(".main-nav")?.classList.remove("open");}});
 document.querySelector("#searchToggle")?.addEventListener("click",()=>{searchPanel.hidden=false;searchInput.focus();});
-document.querySelector("#closeSearch")?.addEventListener("click",()=>{searchPanel.hidden=true;searchInput.value="";query="";searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';loadCatalog(false);});
+document.querySelector("#closeSearch")?.addEventListener("click",()=>{searchPanel.hidden=true;searchInput.value="";query="";searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';loadShelves();});
 searchInput?.addEventListener("input",()=>{
   window.clearTimeout(searchTimer);
   searchTimer=window.setTimeout(()=>runSearch(searchInput.value),300);
