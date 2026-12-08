@@ -196,169 +196,70 @@ async function streamtape(path, params, env, credentials = true) {
   return { ok: true, result: data.result };
 }
 
-async function doodstream(path, params, env) {
-  if (!env.DOODSTREAM_API_KEY) throw new Error("DoodStream API key is not configured");
-  const url = new URL("https://doodapi.co/api/" + path);
-  url.searchParams.set("key", env.DOODSTREAM_API_KEY);
-  for (const [key, value] of Object.entries(params || {})) {
-    if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, String(value));
-  }
-  const response = await fetch(url, { headers: { Accept: "application/json" } });
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw new Error("DoodStream returned an invalid response");
-  }
-  if (!response.ok || data.status !== 200 || data.msg !== "OK") {
-    const error = new Error(data.msg || "DoodStream API request failed");
-    error.status = data.status || response.status;
-    throw error;
-  }
-  return data.result;
-}
-
-
-async function doodstreamLibrary(env) {
-  const queue = [{ id: "0", path: "" }];
-  const visited = new Set();
-  const seenFiles = new Set();
-  const files = [];
-  const scan = { foldersScanned: 0, pagesRequested: 0, apiFileRecords: 0, duplicateRecords: 0, folderNames: [] };
+async function streamtapeLibrary(env) {
+  const cached = await env.CINORA_METADATA.get("streamtape:library");
+  if (cached) { try { const library = JSON.parse(cached); if (Array.isArray(library.files)) return library; } catch {} }
+  const queue = [{ id: "", path: "" }];
+  const visited = new Set(), seenFiles = new Set(), files = [];
+  const scan = { foldersScanned: 0, apiFileRecords: 0, duplicateRecords: 0, folderNames: [] };
   const pause = () => new Promise(resolve => setTimeout(resolve, 125));
-
   while (queue.length) {
-    const folder = queue.shift();
-    if (visited.has(folder.id)) continue;
-    visited.add(folder.id);
-    if (visited.size > 1000) throw new Error("DoodStream folder tree is larger than the current scan limit");
+    const folder = queue.shift(), key = folder.id || "root";
+    if (visited.has(key)) continue;
+    visited.add(key);
+    if (visited.size > 1000) throw new Error("Streamtape folder tree is larger than the current scan limit");
     scan.foldersScanned++;
-
-    // folder/list is the source for child-folder discovery and may also include files.
-    const folderResult = await doodstream("folder/list", { fld_id: folder.id }, env);
-    const folderFiles = Array.isArray(folderResult?.files) ? folderResult.files : [];
-    const subfolders = Array.isArray(folderResult?.folders) ? folderResult.folders : [];
-
-    // file/list is the authoritative paginated file source. Do not trust total_pages
-    // alone: some responses can report a stale or incomplete page count. Read pages
-    // until the API returns an empty page, with a hard safety ceiling.
-    const pagedFiles = [];
-    const pageCodes = new Set();
-    for (let page = 1; page <= 1000; page++) {
-      if (page > 1) await pause();
-      const result = await doodstream("file/list", {
-        fld_id: folder.id,
-        page,
-        per_page: 200
-      }, env);
-      scan.pagesRequested++;
-      const pageFiles = Array.isArray(result?.files) ? result.files : [];
-      if (!pageFiles.length) break;
-
-      let newCodes = 0;
-      for (const file of pageFiles) {
-        const code = file.file_code || file.filecode || "";
-        if (validFileId(code) && !pageCodes.has(code)) {
-          pageCodes.add(code);
-          newCodes++;
-        }
-      }
-      pagedFiles.push(...pageFiles);
-      if (newCodes === 0) break;
-      // A short page is not assumed to be the last page. The next request confirms it.
-    }
-
-    for (const file of [...folderFiles, ...pagedFiles]) {
+    const response = await streamtape("/file/listfolder", { folder: folder.id }, env);
+    if (!response.ok) throw new Error(response.message);
+    const content = response.result || {};
+    for (const item of (Array.isArray(content.files) ? content.files : [])) {
       scan.apiFileRecords++;
-      const fileCode = file.file_code || file.filecode || "";
-      if (!validFileId(fileCode)) continue;
-      if (seenFiles.has(fileCode)) {
-        scan.duplicateRecords++;
-        continue;
-      }
-      seenFiles.add(fileCode);
+      const id = String(item.linkid || item.file || (item.link || "").split("/v/")[1]?.split("/")[0] || "");
+      if (!validFileId(id)) continue;
+      if (seenFiles.has(id)) { scan.duplicateRecords++; continue; }
+      seenFiles.add(id);
       files.push({
-        title: file.title || "Untitled video",
-        file_code: fileCode,
-        canplay: Number(file.canplay) || 0,
-        length: file.length || "",
-        uploaded: file.uploaded || "",
-        views: file.views || "0",
-        public: file.public || "",
-        fld_id: file.fld_id || folder.id,
-        folder_path: folder.path,
-        single_img: file.single_img || ""
+        title: item.name || "Untitled video", file_code: id,
+        canplay: item.convert === "converted" ? 1 : 0,
+        length: item.length || "", uploaded: item.created_at || "",
+        views: item.downloads || "0", public: "", fld_id: folder.id || "0",
+        folder_path: folder.path, single_img: ""
       });
     }
-
-    for (const child of subfolders) {
-      if (!child.fld_id) continue;
-      const childName = child.name || "Folder";
-      scan.folderNames.push(folder.path ? folder.path + " / " + childName : childName);
-      queue.push({
-        id: String(child.fld_id),
-        path: folder.path ? folder.path + " / " + childName : childName
-      });
+    for (const child of (Array.isArray(content.folders) ? content.folders : [])) {
+      if (!child?.id) continue;
+      const name = child.name || "Folder";
+      const path = folder.path ? folder.path + " / " + name : name;
+      scan.folderNames.push(path);
+      queue.push({ id: String(child.id), path });
     }
     if (queue.length) await pause();
   }
   scan.uniqueFiles = files.length;
-  return { files, scan };
-}
-
-async function loadCatalogLibrary(env) {
-  const cached = await env.CINORA_METADATA.get("catalog:library");
-  if (cached) {
-    try {
-      const library = JSON.parse(cached);
-      if (Array.isArray(library.files)) return library;
-    } catch {}
-  }
-  const library = await doodstreamLibrary(env);
-  await env.CINORA_METADATA.put("catalog:library", JSON.stringify(library), { expirationTtl: 60 });
+  const library = { files, scan };
+  await env.CINORA_METADATA.put("streamtape:library", JSON.stringify(library), { expirationTtl: 60 });
   return library;
 }
 
-async function loadCatalogMetadata(env, knownLibrary = null) {
-  const cached = await env.CINORA_METADATA.get("catalog:metadata");
-  if (cached) {
-    try { return new Map(Object.entries(JSON.parse(cached))); } catch {}
-  }
-  // One-time migration from the previous 50-file chunk format.
-  const chunkSize = 50;
-  const library = knownLibrary || await doodstreamLibrary(env);
-  const chunkCount = Math.ceil(library.files.length / chunkSize);
-  const chunks = await Promise.all(Array.from({ length: chunkCount }, (_, index) => env.CINORA_METADATA.get("catalog:" + index)));
-  const records = new Map();
-  for (const value of chunks) {
-    if (!value) continue;
-    try { for (const [fileCode, record] of Object.entries(JSON.parse(value))) records.set(fileCode, record); } catch {}
-  }
-  if (records.size) {
-    await env.CINORA_METADATA.put("catalog:metadata", JSON.stringify(Object.fromEntries(records)), { expirationTtl: 60 * 60 * 24 * 365 });
-  }
-  return records;
+async function loadStreamtapeMetadata(env) {
+  const cached = await env.CINORA_METADATA.get("streamtape:metadata");
+  if (cached) { try { return new Map(Object.entries(JSON.parse(cached))); } catch {} }
+  return new Map();
 }
 
-async function saveCatalogMetadata(env, records) {
-  await env.CINORA_METADATA.put("catalog:metadata", JSON.stringify(Object.fromEntries(records)), { expirationTtl: 60 * 60 * 24 * 365 });
+async function saveStreamtapeMetadata(env, records) {
+  await env.CINORA_METADATA.put("streamtape:metadata", JSON.stringify(Object.fromEntries(records)), { expirationTtl: 60 * 60 * 24 * 365 });
 }
 
-async function enrichDoodStreamLibrary(sourceFiles, env) {
+async function enrichStreamtapeLibrary(sourceFiles, env) {
   const enriched = new Array(sourceFiles.length);
   let cursor = 0;
   const workers = Array.from({ length: 4 }, async () => {
     while (cursor < sourceFiles.length) {
       const index = cursor++;
-      try {
-        enriched[index] = await matchTmdbFile(sourceFiles[index], env);
-      } catch (error) {
-        enriched[index] = {
-          ...sourceFiles[index],
-          ...parseMediaFilename(sourceFiles[index]),
-          tmdb: null,
-          match_error: error instanceof Error ? error.message : String(error)
-        };
+      try { enriched[index] = await matchTmdbFile(sourceFiles[index], env); }
+      catch (error) {
+        enriched[index] = { ...sourceFiles[index], ...parseMediaFilename(sourceFiles[index]), tmdb: null, match_error: error instanceof Error ? error.message : String(error) };
       }
     }
   });
@@ -417,14 +318,14 @@ export default {
       if (path === "/" || path === "/health") {
         return json({
           ok: true,
-          service: "CineHub media API",
-          doodstreamConfigured: Boolean(env.DOODSTREAM_API_KEY),
+          service: "Cinora Streamtape media API",
           streamtapeConfigured: streamtapeConfigured(env)
         });
       }
 
 
       if (path === "/api/tmdb/special-categories") {
+        if (!streamtapeConfigured(env)) return json({ ok: false, error: "Streamtape credentials are not configured" }, 503);
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
         if (specialCategoryCache.data && specialCategoryCache.expiresAt > Date.now()) {
           return json({ ok: true, ...specialCategoryCache.data, cached: true });
@@ -432,11 +333,11 @@ export default {
         // Use the freshly scanned full catalog when available. If this request
         // lands in another Worker isolate, scan and enrich the entire library here.
         if (!catalogCache.files || catalogCache.expiresAt <= Date.now()) {
-          const library = await doodstreamLibrary(env);
-          const records = await loadCatalogMetadata(env, library);
+          const library = await streamtapeLibrary(env);
+          const records = await loadStreamtapeMetadata(env);
           const files = library.files.map(file => {
             const saved = records.get(file.file_code);
-            return saved?.matchVersion === 4 && saved?.tmdb?.id ? { ...file, ...saved.parsed, tmdb: saved.tmdb } : null;
+            return saved?.matchVersion === 5 && saved?.tmdb?.id ? { ...file, ...saved.parsed, tmdb: saved.tmdb } : null;
           }).filter(Boolean);
           catalogCache = { files, scan: library.scan, expiresAt: Date.now() + 60 * 1000 };
         }
@@ -574,139 +475,61 @@ export default {
         return json({ ok: true, provider: "TMDB", configured: true, authenticated: true });
       }
 
-      if (path === "/api/doodstream/catalog") {
+      if (path === "/api/streamtape/catalog") {
+        if (!streamtapeConfigured(env)) return json({ ok: false, error: "Add STREAMTAPE_LOGIN as a Worker variable and STREAMTAPE_KEY as a secret." }, 503);
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB API token is not configured" }, 503);
         if (!env.CINORA_METADATA) return json({ ok: false, error: "Persistent metadata storage is not connected." }, 503);
-        // Serve the raw library immediately. TMDB matching runs after the response
-        // in the Worker background, so slow metadata calls never hold the page open.
-        const library = await loadCatalogLibrary(env);
-        const metadata = await loadCatalogMetadata(env, library);
+        const library = await streamtapeLibrary(env);
+        const metadata = await loadStreamtapeMetadata(env);
         const missing = library.files.filter(file => {
           const saved = metadata.get(file.file_code);
-          return !saved || saved.matchVersion !== 4 || (saved.error && Number(saved.retryAt) <= Date.now());
+          return !saved || saved.matchVersion !== 5 || (saved.error && Number(saved.retryAt) <= Date.now());
         }).slice(0, 24);
         const files = library.files.map(file => {
           const saved = metadata.get(file.file_code);
-          const parsed = saved?.parsed || parseMediaFilename(file);
-          return { ...file, ...parsed, tmdb: saved?.tmdb || null };
+          return { ...file, ...(saved?.parsed || parseMediaFilename(file)), tmdb: saved?.tmdb || null };
         });
-        const currentVersionRecords = [...metadata.values()].filter(record => record?.matchVersion === 4);
-        const matchedCount = currentVersionRecords.filter(record => record?.tmdb?.id).length;
-        const processedCount = currentVersionRecords.length;
-        const progress = { total: library.files.length, processed: processedCount, matched: matchedCount, unmatched: Math.max(0, processedCount - matchedCount), remaining: Math.max(0, library.files.length - processedCount), batchProcessed: 0 };
-        catalogCache = { files, scan: library.scan, metadataProgress: progress, expiresAt: Date.now() + 60 * 1000 };
+        const current = [...metadata.values()].filter(record => record?.matchVersion === 5);
+        const progress = {
+          total: library.files.length, processed: current.length,
+          matched: current.filter(record => record?.tmdb?.id).length,
+          unmatched: current.filter(record => !record?.tmdb?.id).length,
+          remaining: Math.max(0, library.files.length - current.length), batchProcessed: 0
+        };
+        catalogCache = { files, scan: library.scan, metadataProgress: progress, expiresAt: Date.now() + 60000 };
         specialCategoryCache = { expiresAt: 0, data: null };
-
         if (missing.length && !catalogEnrichmentTask) {
           catalogEnrichmentTask = (async () => {
-            const enrichedBatch = await enrichDoodStreamLibrary(missing, env);
-            for (const file of enrichedBatch) {
-              const record = { matchVersion: 4, tmdb: file.tmdb || null, error: file.match_error || null, retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null, parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number }, checkedAt: new Date().toISOString() };
-              metadata.set(file.file_code, record);
-            }
-            await saveCatalogMetadata(env, metadata);
-            const updatedFiles = library.files.map(file => {
+            const batch = await enrichStreamtapeLibrary(missing, env);
+            for (const file of batch) metadata.set(file.file_code, {
+              matchVersion: 5, tmdb: file.tmdb || null,
+              error: file.match_error || null,
+              retryAt: file.match_error ? Date.now() + 15 * 60 * 1000 : null,
+              parsed: { query: file.query, year: file.year, media_type: file.media_type, season_number: file.season_number, episode_number: file.episode_number },
+              checkedAt: new Date().toISOString()
+            });
+            await saveStreamtapeMetadata(env, metadata);
+            const refreshed = library.files.map(file => {
               const saved = metadata.get(file.file_code);
               return { ...file, ...(saved?.parsed || parseMediaFilename(file)), tmdb: saved?.tmdb || null };
             });
-            const updatedRecords = [...metadata.values()].filter(record => record?.matchVersion === 4);
-            const updatedProgress = {
-              total: library.files.length,
-              processed: updatedRecords.length,
-              matched: updatedRecords.filter(record => record?.tmdb?.id).length,
-              unmatched: updatedRecords.filter(record => !record?.tmdb?.id).length,
-              remaining: Math.max(0, library.files.length - updatedRecords.length),
-              batchProcessed: enrichedBatch.length
+            const records = [...metadata.values()].filter(record => record?.matchVersion === 5);
+            const updated = {
+              total: library.files.length, processed: records.length,
+              matched: records.filter(record => record?.tmdb?.id).length,
+              unmatched: records.filter(record => !record?.tmdb?.id).length,
+              remaining: Math.max(0, library.files.length - records.length), batchProcessed: batch.length
             };
-            catalogCache = { files: updatedFiles, scan: library.scan, metadataProgress: updatedProgress, expiresAt: Date.now() + 60 * 1000 };
+            catalogCache = { files: refreshed, scan: library.scan, metadataProgress: updated, expiresAt: Date.now() + 60000 };
             specialCategoryCache = { expiresAt: 0, data: null };
           })().finally(() => { catalogEnrichmentTask = null; });
-          if (ctx?.waitUntil) ctx.waitUntil(catalogEnrichmentTask);
-          else await catalogEnrichmentTask;
+          if (ctx?.waitUntil) ctx.waitUntil(catalogEnrichmentTask); else await catalogEnrichmentTask;
         }
-
-        return json({ ok: true, provider: "DoodStream + TMDB", totalFiles: files.length, scan: library.scan, metadataProgress: progress, files });
-      }
-
-      if (path === "/api/doodstream/account") {
-        await doodstream("account/info", {}, env);
-        return json({ ok: true, provider: "DoodStream", authenticated: true });
-      }
-
-      if (path === "/api/doodstream/library") {
-        const library = await doodstreamLibrary(env);
-        return json({
-          ok: true,
-          provider: "DoodStream",
-          totalFiles: library.files.length,
-          scan: library.scan,
-          files: library.files
-        });
-      }
-
-      if (path === "/api/doodstream/files") {
-        const page = Number(url.searchParams.get("page") || "1");
-        const perPage = Number(url.searchParams.get("per_page") || "200");
-        if (!Number.isInteger(page) || page < 1 || !Number.isInteger(perPage) || perPage < 1 || perPage > 200) {
-          return json({ ok: false, error: "page must be positive and per_page must be between 1 and 200" }, 400);
-        }
-        const result = await doodstream("file/list", {
-          page,
-          per_page: perPage,
-          fld_id: url.searchParams.get("fld_id")
-        }, env);
-        const files = Array.isArray(result?.files) ? result.files : [];
-        return json({
-          ok: true,
-          provider: "DoodStream",
-          page,
-          totalPages: Number(result?.total_pages) || 1,
-          totalFiles: Number(result?.results_total) || files.length,
-          files: files.map(file => ({
-            title: file.title || "Untitled video",
-            file_code: file.file_code || "",
-            canplay: Number(file.canplay) || 0,
-            length: file.length || "",
-            uploaded: file.uploaded || "",
-            views: file.views || "0",
-            public: file.public || "",
-            fld_id: file.fld_id || "0",
-            single_img: file.single_img || ""
-          })).filter(file => validFileId(file.file_code))
-        });
-      }
-
-      if (path === "/api/doodstream/file") {
-        const fileCode = url.searchParams.get("file_code") || "";
-        if (!validFileId(fileCode)) return json({ ok: false, error: "A valid file_code is required" }, 400);
-        const result = await doodstream("file/info", { file_code: fileCode }, env);
-        const file = Array.isArray(result) ? result[0] : result;
-        if (!file) return json({ ok: false, error: "File not found" }, 404);
-        const embedPath = file.protected_embed || "";
-        const downloadPath = file.protected_dl || "";
-        const makeLink = value => {
-          if (!value) return "";
-          try { return new URL(value, "https://dood.so").toString(); } catch { return ""; }
-        };
-        return json({
-          ok: true,
-          provider: "DoodStream",
-          file: {
-            file_code: file.filecode || fileCode,
-            title: file.title || "",
-            canplay: Number(file.canplay) || 0,
-            embed_url: makeLink(embedPath),
-            download_url: makeLink(downloadPath),
-            single_img: file.single_img || "",
-            splash_img: file.splash_img || "",
-            length: file.length || "",
-            size: file.size || ""
-          }
-        });
+        return json({ ok: true, provider: "Streamtape + TMDB", totalFiles: files.length, scan: library.scan, metadataProgress: progress, files });
       }
 
       const isStreamtapeRoute =
-        path === "/api/account" || path === "/api/files" ||
+        path === "/api/account" || path === "/api/files" || path === "/api/streamtape/catalog" ||
         path.startsWith("/api/stream/") || path.startsWith("/api/proxy/") ||
         path.startsWith("/api/file/") || path.startsWith("/api/thumbnail/");
       if (isStreamtapeRoute && !streamtapeConfigured(env)) {
