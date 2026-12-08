@@ -28,6 +28,8 @@ let loading = false;
 let activeMode = "movie";
 let activeTvId = null;
 let tvShows = [];
+let tvSyncRunning = false;
+let movieSyncRunning = false;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -305,6 +307,8 @@ document.querySelectorAll(".main-nav a").forEach(link=>link.addEventListener("cl
 document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventListener("click",event=>{event.preventDefault();activeMode=link.dataset.mode;document.querySelectorAll(".main-nav a[data-mode]").forEach(item=>item.classList.toggle("active",item===link));searchInput.placeholder=activeMode==="tv"?"Search TV shows…":"Search movies by title or year…";query="";searchInput.value="";searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';if(activeMode==="tv"){loadTVCatalog();continueTVSync();}else loadShelves();}));
 
 async function continueTVSync() {
+  if (tvSyncRunning) return;
+  tvSyncRunning = true;
   let batches=0;
   while(batches<60){
     try{
@@ -325,8 +329,11 @@ async function continueTVSync() {
       await new Promise(resolve=>setTimeout(resolve,11000));
     }catch(error){console.warn("Cinora TV sync paused:",error);break;}
   }
+  tvSyncRunning = false;
 }
 async function continueDirectorySync() {
+  if (movieSyncRunning) return;
+  movieSyncRunning = true;
   let batches = 0;
   while (batches < 60) {
     try {
@@ -357,6 +364,7 @@ async function continueDirectorySync() {
       break;
     }
   }
+  movieSyncRunning = false;
 }
 
 const yearNode=document.querySelector("#year");
