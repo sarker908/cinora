@@ -30,39 +30,44 @@ function movieName(movie) { return movie.tmdb?.title || movie.title || "Untitled
 function movieYear(movie) { return movie.tmdb?.release_date?.slice(0,4) || movie.year || ""; }
 function posterUrl(movie) { return movie.tmdb?.poster_path ? TMDB_IMAGE + "w500" + movie.tmdb.poster_path : ""; }
 
-function renderMovies(append=false) {
-  if (!movieGrid) return;
-  if (!movies.length) {
-    movieGrid.innerHTML = '<p class="empty-state">No matching titles found.</p>';
-  } else {
-    const cards = movies.map(movie => {
-      const poster = posterUrl(movie);
-      const title = movieName(movie);
-      const year = movieYear(movie);
-      const rating = movie.tmdb?.vote_average ? "★ " + Number(movie.tmdb.vote_average).toFixed(1) : movie.source_count + " sources";
-      return `<article class="movie-card" data-movie-id="${escapeHtml(movie.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}">
-        <div class="poster-wrap">
-          ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy" onerror="this.style.display='none'">` : '<div class="streamtape-poster-fallback">CINORA</div>'}
-          <span class="card-type">MOVIE</span>
-          <div class="poster-overlay"><span class="quick-view">＋ More info</span></div>
-        </div>
-        <div class="card-info"><h3 class="card-title" title="${escapeHtml(title)}">${escapeHtml(title)}</h3>
-          <div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div>
-        </div>
-      </article>`;
-    }).join("");
-    movieGrid.innerHTML = cards;
-  }
-  if (libraryCount) libraryCount.textContent = query ? `${total.toLocaleString()} results` : `${total.toLocaleString()} movies`;
-  if (loadMoreButton) loadMoreButton.hidden = query.length > 0 || movies.length >= total;
+function movieCardMarkup(movie) {
+  const poster = posterUrl(movie), title = movieName(movie), year = movieYear(movie);
+  const rating = movie.tmdb?.vote_average ? '★ ' + Number(movie.tmdb.vote_average).toFixed(1) : (movie.source_count || 0) + ' sources';
+  return `<article class="movie-card" data-movie-id="${escapeHtml(movie.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">` : '<div class="streamtape-poster-fallback">CINORA</div>'}<span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></article>`;
 }
-
+function renderMovies() {
+  if (!movieGrid) return;
+  const shelves = document.querySelector('#shelvesContainer');
+  if (shelves) shelves.hidden = Boolean(query);
+  movieGrid.hidden = !query;
+  movieGrid.innerHTML = movies.length ? movies.map(movieCardMarkup).join('') : '<p class="empty-state">No matching titles found.</p>';
+  if (libraryCount) libraryCount.textContent = query ? `${total.toLocaleString()} results` : `${total.toLocaleString()} movies`;
+  if (loadMoreButton) loadMoreButton.hidden = !query || movies.length >= total;
+}
+async function loadShelves() {
+  const shelves = document.querySelector('#shelvesContainer');
+  if (!shelves) return;
+  shelves.hidden = false; movieGrid.hidden = true; shelves.innerHTML = '<p class="empty-state">Loading your movie shelves…</p>';
+  try {
+    const response = await fetch(API_BASE + '/api/catalog/shelves');
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) throw new Error(payload.error || 'Could not load movie shelves.');
+    total = Number(payload.total) || 0;
+    if (libraryCount) libraryCount.textContent = total.toLocaleString() + ' movies';
+    const rows = (payload.shelves || []).filter(shelf => shelf.files?.length);
+    shelves.innerHTML = rows.length ? rows.map(shelf => `<section class="movie-shelf"><div class="shelf-heading"><h3>${escapeHtml(shelf.title)}</h3><span>${shelf.files.length} titles</span></div><div class="shelf-track">${shelf.files.map(movieCardMarkup).join('')}</div></section>`).join('') : '<p class="empty-state">Your movie shelves will appear here as the catalogue fills up.</p>';
+  } catch (error) {
+    console.error('Cinora shelves error:', error);
+    shelves.innerHTML = `<p class="empty-state">Could not load shelves: ${escapeHtml(error.message || error)}</p>`;
+  }
+}
 async function loadCatalog(append=false) {
   if (loading) return;
   loading = true;
   if (!append) {
     page = 1;
     movies = [];
+    movieGrid.hidden = false;
     movieGrid.innerHTML = '<p class="empty-state">Loading the movie collection…</p>';
   }
   try {
@@ -84,7 +89,8 @@ async function runSearch(value) {
   if (!query) {
     searchMovies = [];
     searchResults.innerHTML = '<span class="search-hint">Start typing to explore the collection.</span>';
-    loadCatalog(false);
+    query = '';
+    loadShelves();
     return;
   }
   try {
@@ -223,5 +229,5 @@ async function continueDirectorySync() {
 
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
-loadCatalog(false);
+loadShelves();
 continueDirectorySync();
