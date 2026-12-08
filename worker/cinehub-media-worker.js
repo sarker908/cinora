@@ -428,6 +428,25 @@ export default {
         return json({ ok: true, foldersScanned, newSources, existingSources, newMovies, failedFolders, queue: stats.results || [], totals });
       }
 
+      if (path === "/api/catalog/shelves") {
+        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
+        const totalRow = await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM movies").first();
+        const definitions = [
+          { id: "recent", title: "Recently Added", sql: "SELECT m.id, m.title, m.year, m.source_count, m.tmdb_json FROM movies m LEFT JOIN sources s ON s.movie_id = m.id GROUP BY m.id ORDER BY MAX(s.id) DESC LIMIT 16" },
+          { id: "2026", title: "2026 Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year = 2026 ORDER BY title COLLATE NOCASE LIMIT 16" },
+          { id: "2025", title: "2025 Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year = 2025 ORDER BY title COLLATE NOCASE LIMIT 16" },
+          { id: "2024", title: "2024 Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year = 2024 ORDER BY title COLLATE NOCASE LIMIT 16" },
+          { id: "2023", title: "2023 Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year = 2023 ORDER BY title COLLATE NOCASE LIMIT 16" },
+          { id: "2022", title: "2022 Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year = 2022 ORDER BY title COLLATE NOCASE LIMIT 16" },
+          { id: "2010s", title: "2010s Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year BETWEEN 2010 AND 2019 ORDER BY year DESC, title COLLATE NOCASE LIMIT 16" },
+          { id: "2000s", title: "2000s Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year BETWEEN 2000 AND 2009 ORDER BY year DESC, title COLLATE NOCASE LIMIT 16" }
+        ];
+        const categories = await env.CINORA_DB.prepare("SELECT substr(s.folder, 1, instr(s.folder, '/') - 1) AS category, COUNT(DISTINCT m.id) AS total FROM sources s JOIN movies m ON m.id = s.movie_id WHERE instr(s.folder, '/') > 0 GROUP BY category HAVING total >= 4 ORDER BY total DESC LIMIT 8").all();
+        for (const item of (categories.results || [])) { const category = String(item.category || "").trim(); if (category) definitions.push({ id: "category-" + normalizeTitle(category).replace(/ /g, "-"), title: category.replace(/-/g, " ") + " Movies", sql: "SELECT m.id, m.title, m.year, m.source_count, m.tmdb_json FROM movies m JOIN sources s ON s.movie_id = m.id WHERE s.folder LIKE ? GROUP BY m.id ORDER BY m.title COLLATE NOCASE LIMIT 16", params: [category + "/%"] }); }
+        const shelves = [];
+        for (const definition of definitions) { const result = await env.CINORA_DB.prepare(definition.sql).bind(...(definition.params || [])).all(); const rows = result.results || []; if (!rows.length) continue; let cursor = 0; await Promise.all(Array.from({ length: 3 }, async () => { while (cursor < rows.length) { const index = cursor++; rows[index] = await enrichCatalogMovie(rows[index], env); } })); shelves.push({ id: definition.id, title: definition.title, files: rows.map(row => ({ id: row.id, title: row.title, year: row.year, source_count: row.source_count, tmdb: row.tmdb || null })) }); }
+        return json({ ok: true, total: Number(totalRow?.total) || 0, shelves });
+      }
       if (path === "/api/catalog") {
         if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         const query = (url.searchParams.get("q") || "").trim().slice(0, 100);
