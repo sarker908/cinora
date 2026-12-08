@@ -599,6 +599,55 @@ export default {
         });
       }
 
+      if (path === "/api/player/tracks" || path === "/api/player/subtitle") {
+        if (!env.CINORA_DB) return json({ok:false,error:"Cinora D1 database is not connected."},503);
+        const mediaType=url.searchParams.get("type")==="tv"?"tv":"movie";
+        const sourceId=url.searchParams.get("id")||"";
+        if(!/^\d{1,12}$/.test(sourceId))return json({ok:false,error:"Invalid source ID."},400);
+        const table=mediaType==="tv"?"tv_sources":"sources";
+        const source=await env.CINORA_DB.prepare("SELECT url,file_name FROM "+table+" WHERE id=?").bind(Number(sourceId)).first();
+        if(!source?.url)return json({ok:false,error:"Media source not found."},404);
+        const sourceUrl=new URL(source.url);
+        const allowedRoot=mediaType==="tv"?"/TV-Series/":"/Movies/";
+        if(sourceUrl.protocol!=="https:"||sourceUrl.hostname!=="fs.plus.net.bd"||!sourceUrl.pathname.startsWith(allowedRoot))return json({ok:false,error:"Unsupported media source."},403);
+        const folderUrl=new URL(".",sourceUrl);
+        const listing=await fetch(folderUrl.toString(),{headers:{"User-Agent":"Mozilla/5.0 CinoraPlayer/1.0"}});
+        if(!listing.ok)return json({ok:false,error:"Could not inspect the media folder.",upstreamStatus:listing.status},502);
+        const html=await listing.text();
+        if(html.length>5000000)return json({ok:false,error:"Media folder listing is too large."},502);
+        const anchors=[...html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
+        const files=[];
+        for(const match of anchors){
+          const href=match[1].replace(/&amp;/g,"&").trim();
+          if(!href||href.startsWith("#")||href.startsWith("?")||/^(?:https?:)?\/\//i.test(href))continue;
+          let candidate;try{candidate=new URL(href,folderUrl);}catch{continue;}
+          if(candidate.hostname!==sourceUrl.hostname||candidate.pathname.slice(0,candidate.pathname.lastIndexOf("/")+1)!==folderUrl.pathname)continue;
+          const name=decodeURIComponent(candidate.pathname.split("/").pop()||"");
+          if(!/\.(srt|vtt)$/i.test(name))continue;
+          files.push({name,url:candidate.toString()});
+        }
+        const stem=value=>normalizeTitle(String(value||"").replace(/\.(srt|vtt|mp4|mkv|avi|mov|m4v|webm|mpg|mpeg|ts)$/i,"").replace(/\b(2160p|1080p|720p|480p|4k|bluray|webrip|web.?dl|h264|h265|x264|x265|hevc|proper|repack)\b.*$/i,""));
+        const sourceStem=stem(source.file_name);
+        const matching=files.filter(item=>{const subStem=stem(item.name);return subStem===sourceStem||subStem.startsWith(sourceStem+" ")||sourceStem.startsWith(subStem+" ");});
+        if(path==="/api/player/tracks"){
+          const tracks=matching.map(item=>{const ext=item.name.split(".").pop().toLowerCase();const langMatch=item.name.match(/\b(eng|en|english|hin|hi|hindi|ben|bn|bengali|spa|es|fre|fr|ara|ar|jpn|ja|kor|ko)\b/i);const langs={eng:"English",en:"English",english:"English",hin:"Hindi",hi:"Hindi",hindi:"Hindi",ben:"Bengali",bn:"Bengali",bengali:"Bengali",spa:"Spanish",es:"Spanish",fre:"French",fr:"French",ara:"Arabic",ar:"Arabic",jpn:"Japanese",ja:"Japanese",kor:"Korean",ko:"Korean"};const code=langMatch?langMatch[1].toLowerCase():"";return{name:item.name,label:langs[code]||item.name,lang:code.slice(0,2)||"und",format:ext};});
+          return json({ok:true,tracks});
+        }
+        const requested=url.searchParams.get("file")||"";
+        const selected=matching.find(item=>item.name===requested);
+        if(!selected)return json({ok:false,error:"Subtitle not found for this video."},404);
+        const response=await fetch(selected.url,{headers:{"User-Agent":"Mozilla/5.0 CinoraPlayer/1.0"}});
+        if(!response.ok)return json({ok:false,error:"Subtitle file could not be fetched.",upstreamStatus:response.status},502);
+        let body=await response.text();
+        if(body.length>2000000)return json({ok:false,error:"Subtitle file is too large."},502);
+        if(selected.name.toLowerCase().endsWith(".srt")){
+          body=body.replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n").replace(/^(\d+)\s*\n(?=\d{2}:\d{2}:\d{2},\d{3}\s*-->)/gm,"").replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g,"$1.$2");
+          body="WEBVTT\n\n"+body;
+        }
+        const headers=new Headers(cors);headers.set("Content-Type","text/vtt; charset=utf-8");headers.set("Cache-Control","public, max-age=300");
+        return new Response(body,{status:200,headers});
+      }
+
       if (path.startsWith("/api/catalog/source/")) {
         if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         const sourceId = path.slice("/api/catalog/source/".length);
