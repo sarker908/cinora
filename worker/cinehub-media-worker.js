@@ -482,6 +482,25 @@ export default {
         });
       }
 
+      if (path.startsWith("/api/catalog/source/")) {
+        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
+        const sourceId = path.slice("/api/catalog/source/".length);
+        if (!/^\d{1,12}$/.test(sourceId)) return json({ ok: false, error: "Invalid source ID." }, 400);
+        const source = await env.CINORA_DB.prepare("SELECT url, file_name FROM sources WHERE id = ?").bind(Number(sourceId)).first();
+        if (!source?.url) return json({ ok: false, error: "Movie source not found." }, 404);
+        const sourceUrl = new URL(source.url);
+        if (sourceUrl.protocol !== "https:" || sourceUrl.hostname !== "fs.plus.net.bd" || !sourceUrl.pathname.startsWith("/Movies/")) return json({ ok: false, error: "Unsupported movie source host." }, 403);
+        const upstreamHeaders = new Headers({ "User-Agent": "Mozilla/5.0 CinoraPlayer/1.0" });
+        const range = request.headers.get("Range");
+        if (range) upstreamHeaders.set("Range", range);
+        const upstream = await fetch(sourceUrl.toString(), { method: request.method === "HEAD" ? "HEAD" : "GET", headers: upstreamHeaders, redirect: "follow" });
+        const headers = new Headers(cors);
+        for (const name of ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"]) { const value = upstream.headers.get(name); if (value) headers.set(name, value); }
+        if (!headers.has("Accept-Ranges")) headers.set("Accept-Ranges", "bytes");
+        headers.set("Cache-Control", "no-store");
+        if (!upstream.ok && upstream.status !== 206) return json({ ok: false, error: "The movie source could not be streamed.", upstreamStatus: upstream.status }, 502);
+        return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers });
+      }
       if (path.startsWith("/api/catalog/")) {
         if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         const id = decodeURIComponent(path.slice("/api/catalog/".length));
@@ -491,7 +510,7 @@ export default {
         if (!row) return json({ ok: false, error: "Title not found." }, 404);
         const movie = await enrichCatalogMovie(row, env);
         const sourceResult = await env.CINORA_DB.prepare(
-          "SELECT quality, url, file_name FROM sources WHERE movie_id = ? ORDER BY CASE quality WHEN '2160p' THEN 1 WHEN '1080p' THEN 2 WHEN '720p' THEN 3 WHEN '480p' THEN 4 ELSE 5 END, file_name COLLATE NOCASE"
+          "SELECT id, quality, file_name FROM sources WHERE movie_id = ? ORDER BY CASE quality WHEN '2160p' THEN 1 WHEN '1080p' THEN 2 WHEN '720p' THEN 3 WHEN '480p' THEN 4 ELSE 5 END, file_name COLLATE NOCASE"
         ).bind(id).all();
         return json({
           ok: true,
