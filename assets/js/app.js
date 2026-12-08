@@ -185,13 +185,15 @@ async function loadPlayerSubtitles() {
     if(!response.ok||!payload.ok)throw new Error(payload.error||"Subtitle lookup failed");
     for(const track of payload.tracks||[]){
       const node=document.createElement("track");
-      node.kind="subtitles";node.label=track.label;node.srclang=track.lang||"und";
+      node.kind="subtitles";node.label=track.label;node.srclang=track.lang||"und";node.dataset.file=track.name;
       node.src=API_BASE+"/api/player/subtitle?type="+type+"&id="+encodeURIComponent(id)+"&file="+encodeURIComponent(track.name);
       moviePlayer.appendChild(node);
-      node.addEventListener("load",()=>{if(subtitleSelect.value===track.name){for(let i=0;i<moviePlayer.textTracks.length;i++)moviePlayer.textTracks[i].mode=moviePlayer.textTracks[i].label===track.label?"showing":"disabled";}});
-      const option=document.createElement("option");option.value=track.name;option.textContent=track.label+(track.format==="srt"?" (SRT)":"");subtitleSelect.appendChild(option);
+      node.addEventListener("load",()=>{if(subtitleSelect.value===track.name){const nodes=[...moviePlayer.querySelectorAll("track")];nodes.forEach((item,index)=>{if(moviePlayer.textTracks[index])moviePlayer.textTracks[index].mode=item.dataset.file===track.name?"showing":"disabled";});}});
+      const option=document.createElement("option");option.value=track.name;option.textContent=track.label+" · "+track.name;subtitleSelect.appendChild(option);
     }
     subtitleControl.hidden=!(payload.tracks||[]).length;
+    const preferred=(payload.tracks||[]).find(track=>/^en\b|english/i.test(track.label+" "+track.name))||(payload.tracks||[])[0];
+    if(preferred){subtitleSelect.value=preferred.name;subtitleSelect.dispatchEvent(new Event("change"));}
   }catch(error){console.warn("Cinora subtitle lookup:",error.message);subtitleControl.hidden=true;}
 }
 function startPlayer(sourceId,title,fileName,type) {
@@ -333,7 +335,7 @@ detailsLower?.addEventListener("click",event=>{
 });
 document.querySelector("#closePlayer")?.addEventListener("click",closePlayer);
 audioSelect?.addEventListener("change",()=>{const tracks=moviePlayer?.audioTracks,index=Number(audioSelect.value);if(!tracks||!Number.isInteger(index))return;for(let i=0;i<tracks.length;i++)tracks[i].enabled=i===index;});
-subtitleSelect?.addEventListener("change",()=>{const wanted=subtitleSelect.value;for(let i=0;i<(moviePlayer?.textTracks?.length||0);i++){const track=moviePlayer.textTracks[i];track.mode=wanted&&track.label===subtitleSelect.selectedOptions[0]?.textContent.replace(/ \(SRT\)$/,"")?"showing":"disabled";}});
+subtitleSelect?.addEventListener("change",()=>{const wanted=subtitleSelect.value;const nodes=[...(moviePlayer?.querySelectorAll("track")||[])];nodes.forEach((node,index)=>{if(moviePlayer.textTracks[index])moviePlayer.textTracks[index].mode=wanted&&node.dataset.file===wanted?"showing":"disabled";});});
 playerModal?.addEventListener("click",event=>{if(event.target===playerModal)closePlayer();});
 moviePlayer?.addEventListener("error",()=>{ const note=document.querySelector("#playerError"); if(note) note.hidden=false; });
 moviePlayer?.addEventListener("playing",()=>{ const note=document.querySelector("#playerError"); if(note) note.hidden=true; });
