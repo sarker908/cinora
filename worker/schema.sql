@@ -20,3 +20,15 @@ CREATE INDEX IF NOT EXISTS idx_movies_title ON movies(title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
 CREATE INDEX IF NOT EXISTS idx_sources_movie ON sources(movie_id);
 CREATE INDEX IF NOT EXISTS idx_sources_quality ON sources(quality);
+
+
+CREATE TABLE IF NOT EXISTS crawl_queue (
+  url TEXT PRIMARY KEY,
+  parent_url TEXT NOT NULL DEFAULT '',
+  rel_path TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  scanned_at TEXT,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crawl_queue_status ON crawl_queue(status, rel_path);
