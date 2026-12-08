@@ -188,8 +188,15 @@ async function streamtape(path, params, env, credentials = true) {
   for (const [key, value] of Object.entries(params || {})) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, String(value));
   }
-  const response = await fetch(url);
-  const data = await response.json();
+  let response, data;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    response = await fetch(url);
+    data = await response.json().catch(() => ({}));
+    const rateLimited = response.status === 429 || Number(data.status) === 429 ||
+      /rate.?limit|too many requests/i.test(String(data.msg || ""));
+    if (!rateLimited || attempt === 3) break;
+    await new Promise(resolve => setTimeout(resolve, 1500 * (attempt + 1)));
+  }
   if (!response.ok || data.status !== 200) {
     return { ok: false, status: data.status || response.status, message: data.msg || "Streamtape API request failed" };
   }
@@ -202,7 +209,7 @@ async function streamtapeLibrary(env) {
   const queue = [{ id: "", path: "" }];
   const visited = new Set(), seenFiles = new Set(), files = [];
   const scan = { foldersScanned: 0, apiFileRecords: 0, duplicateRecords: 0, folderNames: [] };
-  const pause = () => new Promise(resolve => setTimeout(resolve, 125));
+  const pause = () => new Promise(resolve => setTimeout(resolve, 400));
   while (queue.length) {
     const folder = queue.shift(), key = folder.id || "root";
     if (visited.has(key)) continue;
@@ -237,7 +244,7 @@ async function streamtapeLibrary(env) {
   }
   scan.uniqueFiles = files.length;
   const library = { files, scan };
-  await env.CINORA_METADATA.put("streamtape:library", JSON.stringify(library), { expirationTtl: 60 });
+  await env.CINORA_METADATA.put("streamtape:library", JSON.stringify(library), { expirationTtl: 900 });
   return library;
 }
 
