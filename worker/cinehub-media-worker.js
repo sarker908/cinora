@@ -361,8 +361,8 @@ export default {
         const batchLimit = Math.max(1, Math.min(12, Number(url.searchParams.get("limit")) || 8));
         const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' ORDER BY rel_path LIMIT ?").bind(batchLimit).all();
         let foldersScanned = 0, newSources = 0, existingSources = 0, failedFolders = 0;
-        const videoExt = /\\.(mp4|mkv|avi|mov|m4v|webm|mpg|mpeg|ts)$/i;
-        const decode = value => { try { return decodeURIComponent(value.replace(/\\+/g, " ")); } catch { return value; } };
+        const videoExt = /\.(mp4|mkv|avi|mov|m4v|webm|mpg|mpeg|ts)$/i;
+        const decode = value => { try { return decodeURIComponent(value.replace(/\+/g, " ")); } catch { return value; } };
         const qualityOf = name => {
           const m = name.match(/2160p|4k|1080p|720p|480p|360p/i);
           return m ? (m[0].toLowerCase() === "4k" ? "2160p" : m[0].toLowerCase()) : "Unknown";
@@ -370,9 +370,9 @@ export default {
         const titleFrom = (fileName, relPath) => {
           const parent = decode((relPath.split("/").filter(Boolean).pop() || ""));
           const folderMatch = parent.match(/^(.+?) \((19[0-9]{2}|20[0-9]{2})\)$/);
-          const raw = decode(fileName).replace(/\\.[a-z0-9]{2,5}$/i, "");
+          const raw = decode(fileName).replace(/\.[a-z0-9]{2,5}$/i, "");
           const parsed = parseMediaFilename({ title: raw, folder_path: "" });
-          const yearMatch = raw.match(/\\b(19\\d{2}|20\\d{2})\\b/);
+          const yearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/);
           const title = folderMatch ? folderMatch[1].trim() : parsed.query;
           const year = folderMatch ? Number(folderMatch[2]) : (yearMatch ? Number(yearMatch[1]) : parsed.year);
           return { title: title || raw, year: year || null };
@@ -383,18 +383,18 @@ export default {
             if (!response.ok) throw new Error("Directory returned HTTP " + response.status);
             const html = await response.text();
             if (html.length > 5_000_000) throw new Error("Directory page exceeded the scan size limit");
-            const anchors = [...html.matchAll(/<a\\b[^>]*href\\s*=\\s*["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi)];
+            const anchors = [...html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
             const statements = [];
             for (const match of anchors) {
               const href = match[1].replace(/&amp;/g, "&").trim();
-              if (!href || href.startsWith("#") || href.startsWith("?") || /^(?:https?:)?\\/\\//i.test(href)) continue;
+              if (!href || href.startsWith("#") || href.startsWith("?") || /^(?:https?:)?\/\//i.test(href)) continue;
               let child;
               try { child = new URL(href, folder.url); } catch { continue; }
               if (child.hostname !== "fs.plus.net.bd" || !child.pathname.startsWith("/Movies/")) continue;
               if (child.pathname === folder.url.replace("https://fs.plus.net.bd", "")) continue;
               if (child.pathname.includes("/../") || child.pathname.includes("/./")) continue;
               const pathName = child.pathname;
-              const relative = decode(pathName.slice("/Movies/".length).replace(/\\/$/, ""));
+              const relative = decode(pathName.slice("/Movies/".length).replace(/\/$/, ""));
               if (pathName.endsWith("/")) {
                 statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, ?, ?, 'pending')")
                   .bind(child.href, folder.url, relative));
