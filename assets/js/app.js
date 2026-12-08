@@ -9,9 +9,15 @@ const detailsTitle = document.querySelector("#detailsTitle");
 const detailsMeta = document.querySelector("#detailsMeta");
 const detailsOverview = document.querySelector("#detailsOverview");
 const detailsDownload = document.querySelector("#detailsDownload");
+const detailsPlay = document.querySelector("#detailsPlay");
+const playerModal = document.querySelector("#playerModal");
+const playerVideo = document.querySelector("#playerVideo");
+const playerTitle = document.querySelector("#playerTitle");
+const playerDownload = document.querySelector("#playerDownload");
+const playerClose = document.querySelector("#playerClose");
 const detailsLower = document.querySelector("#detailsLower");
 let activeDetailFile = null;
-let doodFiles = [];
+let mediaFiles = [];
 const TMDB_IMAGE = "https://image.tmdb.org/t/p/";
 const TMDB_GENRES = { movie: { 28:"Action",12:"Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",14:"Fantasy",36:"History",27:"Horror",10402:"Music",9648:"Mystery",10749:"Romance",878:"Science Fiction",10770:"TV Movie",53:"Thriller",10752:"War",37:"Western" }, tv: { 10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics",37:"Western" } };
 let activeFilter = "all";
@@ -81,7 +87,7 @@ function sortNewestFirst(files) {
 }
 
 function filteredFiles() {
-  return sortNewestFirst(doodFiles.filter(file => {
+  return sortNewestFirst(mediaFiles.filter(file => {
     const matchesFilter = activeFilter === "all" || (activeFilter === "series" ? file.media_type === "tv" : file.media_type !== "tv");
     const searchable = `${file.title} ${file.tmdb?.title || ""} ${file.tmdb?.overview || ""}`.toLowerCase();
     const matchesSearch = !searchTerm || searchable.includes(searchTerm);
@@ -91,13 +97,13 @@ function filteredFiles() {
 
 function renderTitles() {
   const count = document.querySelector("#libraryCount");
-  if (count) count.textContent = `${uniqueCatalogFiles(doodFiles).length} titles`;
+  if (count) count.textContent = `${uniqueCatalogFiles(mediaFiles).length} titles`;
   if (!movieGrid) return;
   const files = sortNewestFirst(uniqueCatalogFiles(filteredFiles()));
   if (!files.length) {
-    movieGrid.innerHTML = doodFiles.length
+    movieGrid.innerHTML = mediaFiles.length
       ? '<p class="empty-state">No movies match your search.</p>'
-      : '<p class="empty-state">No DoodStream movies were found in your account yet.</p>';
+      : '<p class="empty-state">No Streamtape movies were found in your account yet.</p>';
     return;
   }
 
@@ -109,7 +115,7 @@ function renderTitles() {
     const genres = (file.tmdb?.genre_ids || []).slice(0, 2).map(id => TMDB_GENRES[file.media_type]?.[id]).filter(Boolean).join(" · ");
     const duration = formatDuration(file.length);
     return `
-      <article class="movie-card dood-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}">
+      <article class="movie-card streamtape-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}">
         <div class="poster-wrap">
           ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(file.title)} thumbnail" loading="lazy" onerror="this.style.display='none'">` : '<div class="dood-poster-fallback">CINORA</div>'}
           <span class="card-type">${file.media_type === "tv" ? "SERIES" : "MOVIE"}</span>
@@ -117,20 +123,20 @@ function renderTitles() {
         </div>
         <div class="card-info">
           <h3 class="card-title" title="${escapeHtml(title)}">${escapeHtml(title)}</h3>
-          <div class="card-sub"><span>${[year, genres || duration].filter(Boolean).join(" · ") || "DoodStream"}</span><span class="card-rating">${rating}</span></div>
+          <div class="card-sub"><span>${[year, genres || duration].filter(Boolean).join(" · ") || "Streamtape"}</span><span class="card-rating">${rating}</span></div>
         </div>
       </article>`;
   }).join("");
 }
 
 
-function renderShelf(title, files, note = "No matching titles are available in your DoodStream library yet.") {
+function renderShelf(title, files, note = "No matching titles are available in your Streamtape library yet.") {
   const cards = uniqueCatalogFiles(files).map(file => {
     const poster = file.tmdb?.poster_path ? `${TMDB_IMAGE}w500${file.tmdb.poster_path}` : (file.single_img && /^https:\/\//i.test(file.single_img) ? file.single_img : "");
     const name = file.tmdb?.title || file.title;
     const year = releaseDateFor(file).slice(0,4) || (file.year ? String(file.year) : "");
     const rating = file.tmdb?.vote_average ? `★ ${Number(file.tmdb.vote_average).toFixed(1)}` : "";
-    return `<article class="movie-card dood-card shelf-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(name)}">
+    return `<article class="movie-card streamtape-card shelf-card" data-file-code="${escapeHtml(file.file_code)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(name)}">
       <div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(name)} poster" loading="lazy" onerror="this.style.display='none'">` : '<div class="dood-poster-fallback">CINORA</div>'}
       <span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div>
       <div class="card-info"><h3 class="card-title">${escapeHtml(name)}</h3><div class="card-sub"><span>${year}</span><span class="card-rating">${rating}</span></div></div>
@@ -144,7 +150,7 @@ function renderGenreShelves() {
   const target = document.querySelector("#genreShelves");
   if (target) {
     const genres = new Map();
-    for (const file of uniqueCatalogFiles(doodFiles)) {
+    for (const file of uniqueCatalogFiles(mediaFiles)) {
       const names = TMDB_GENRES[file.media_type] || {};
       for (const id of file.tmdb?.genre_ids || []) {
         const name = names[id];
@@ -159,7 +165,7 @@ function renderGenreShelves() {
   const yearsTarget = document.querySelector("#yearShelves");
   if (yearsTarget) {
     const years = new Map();
-    for (const file of uniqueCatalogFiles(doodFiles)) {
+    for (const file of uniqueCatalogFiles(mediaFiles)) {
       const year = releaseDateFor(file).slice(0,4) || (file.year ? String(file.year) : "");
       if (!/^\\d{4}$/.test(year)) continue;
       if (!years.has(year)) years.set(year, []);
@@ -187,7 +193,7 @@ async function loadSpecialCategories() {
       ["Superhero Movies", payload.superheroMovies || []]
     ];
     target.innerHTML = shelves.map(([name, files]) => renderShelf(name, files,
-      name === "IMDb Top 250 Movies" ? "No IMDb Top 250 titles from this list are currently in your DoodStream library." : undefined
+      name === "IMDb Top 250 Movies" ? "No IMDb Top 250 titles from this list are currently in your Streamtape library." : undefined
     )).join("");
     if (payload.sourceErrors?.length) console.warn("Cinora special category sources:", payload.sourceErrors);
   } catch (error) {
@@ -228,7 +234,7 @@ function showHeroSlide(index) {
 }
 
 function startHeroSlideshow() {
-  heroSlides = sortNewestFirst(doodFiles.filter(file => file.tmdb && (file.tmdb.backdrop_path || file.tmdb.poster_path))).slice(0, 8);
+  heroSlides = sortNewestFirst(mediaFiles.filter(file => file.tmdb && (file.tmdb.backdrop_path || file.tmdb.poster_path))).slice(0, 8);
   if (!heroSlides.length) return;
   heroSlideIndex = 0;
   showHeroSlide(heroSlideIndex);
@@ -244,28 +250,28 @@ function startHeroSlideshow() {
 let catalogLoading = false;
 let metadataRemaining = 0;
 let lastCatalogRefresh = 0;
-async function loadDoodStreamMovies() {
+async function loadStreamtapeMovies() {
   if (catalogLoading) return;
   catalogLoading = true;
-  if (movieGrid && !doodFiles.length) movieGrid.innerHTML = '<p class="empty-state">Connecting to your Cinora library…</p>';
+  if (movieGrid && !mediaFiles.length) movieGrid.innerHTML = '<p class="empty-state">Connecting to your Cinora library…</p>';
   try {
-    const response = await fetch(`${API_BASE}/api/doodstream/catalog`);
+    const response = await fetch(`${API_BASE}/api/streamtape/catalog`);
     lastCatalogRefresh = Date.now();
     const payload = await response.json();
-    if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load your DoodStream library.");
-    doodFiles = (payload.files || []).filter(file => file.file_code);
+    if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load your Streamtape library.");
+    mediaFiles = (payload.files || []).filter(file => file.file_code);
     metadataRemaining = Number(payload.metadataProgress?.remaining) || 0;
     const count = document.querySelector("#libraryCount");
     if (count) count.textContent = metadataRemaining
-      ? `${uniqueCatalogFiles(doodFiles).length} titles · checked ${payload.metadataProgress.processed} / ${payload.metadataProgress.total} files · matched ${payload.metadataProgress.matched}`
-      : `${uniqueCatalogFiles(doodFiles).length} titles · ${payload.metadataProgress?.matched ?? doodFiles.filter(file => file.tmdb?.id).length} files matched`;
+      ? `${uniqueCatalogFiles(mediaFiles).length} titles · checked ${payload.metadataProgress.processed} / ${payload.metadataProgress.total} files · matched ${payload.metadataProgress.matched}`
+      : `${uniqueCatalogFiles(mediaFiles).length} titles · ${payload.metadataProgress?.matched ?? mediaFiles.filter(file => file.tmdb?.id).length} files matched`;
     renderTitles();
     renderGenreShelves();
     if (!specialCategories || metadataRemaining === 0) loadSpecialCategories();
     startHeroSlideshow();
   } catch (error) {
-    console.error("Cinora DoodStream catalog error:", error);
-    if (movieGrid && !doodFiles.length) {
+    console.error("Cinora Streamtape catalog error:", error);
+    if (movieGrid && !mediaFiles.length) {
       const message = error instanceof Error ? error.message : String(error);
       movieGrid.innerHTML = '<p class="empty-state catalog-error"></p>';
       const errorNode = movieGrid.querySelector(".catalog-error");
@@ -295,7 +301,7 @@ function closeDetails() {
 }
 
 async function openDetails(fileCode) {
-  const file = doodFiles.find(item => item.file_code === fileCode);
+  const file = mediaFiles.find(item => item.file_code === fileCode);
   if (!file || !detailsModal) return;
   activeDetailFile = file;
   detailsModal.hidden = false;
@@ -305,15 +311,17 @@ async function openDetails(fileCode) {
   detailsMeta.textContent = "Loading details…";
   detailsOverview.textContent = file.tmdb?.overview || "No synopsis is available for this title yet.";
   detailsLower.innerHTML = '<p class="details-loading">Loading cast and title information…</p>';
+  if (detailsPlay) detailsPlay.hidden = true;
   if (detailsDownload) {
     detailsDownload.hidden = true;
     detailsDownload.removeAttribute("href");
-    fetch(`${API_BASE}/api/doodstream/file?file_code=${encodeURIComponent(file.file_code)}`)
+    fetch(`${API_BASE}/api/stream/${encodeURIComponent(file.file_code)}`)
       .then(response => response.json())
       .then(payload => {
-        if (activeDetailFile?.file_code === fileCode && payload.ok && payload.file?.download_url) {
-          detailsDownload.href = payload.file.download_url;
+        if (activeDetailFile?.file_code === fileCode && payload.ok && payload.url) {
+          detailsDownload.href = payload.url;
           detailsDownload.hidden = false;
+          if (detailsPlay) detailsPlay.hidden = false;
         }
       }).catch(() => {});
   }
@@ -363,7 +371,7 @@ async function openDetails(fileCode) {
     const studioMarkup = studioNames.length ? `<div class="details-block"><h3>Production studios</h3><div class="details-genres">${studioNames.map(name => `<span>${escapeHtml(name)}</span>`).join("")}</div></div>` : "";
     let episodesMarkup = "";
     if (isTv) {
-      const episodes = doodFiles.filter(item => item.media_type === "tv" && String(item.tmdb?.id) === String(file.tmdb.id));
+      const episodes = mediaFiles.filter(item => item.media_type === "tv" && String(item.tmdb?.id) === String(file.tmdb.id));
       const seasons = [...new Set(episodes.map(item => item.season_number).filter(value => value !== null && value !== undefined))].sort((a,b)=>a-b);
       episodesMarkup = episodes.length ? `
         <div class="details-block">
@@ -372,11 +380,11 @@ async function openDetails(fileCode) {
             <button class="episode-item" type="button" data-episode-code="${escapeHtml(item.file_code)}">
               <span class="episode-number">S${String(item.season_number || 1).padStart(2,"0")} · E${String(item.episode_number || 0).padStart(2,"0")}</span>
               <span class="episode-name">${escapeHtml(item.title)}</span>
-              <span class="episode-play">↓ Download</span>
+              <span class="episode-play">▶ Play</span>
             </button>`).join("")}</div>
         </div>` : '<p class="details-note">No episodes from this series have been matched yet.</p>';
     }
-    const related = doodFiles.filter(item => mediaIdentity(item) === mediaIdentity(file) && item.file_code !== file.file_code);
+    const related = mediaFiles.filter(item => mediaIdentity(item) === mediaIdentity(file) && item.file_code !== file.file_code);
     const versionsMarkup = !isTv && related.length ? `
       <div class="details-block">
         <h3>Available versions</h3>
@@ -385,16 +393,54 @@ async function openDetails(fileCode) {
     detailsLower.innerHTML = `${genreMarkup}${studioMarkup}${castMarkup}${episodesMarkup}${versionsMarkup}`;
   } catch (error) {
     detailsMeta.textContent = file.tmdb?.release_date ? file.tmdb.release_date.slice(0,4) : (file.media_type === "tv" ? "TV Series" : "Movie");
-    detailsLower.innerHTML = '<p class="details-note">Additional TMDB details are temporarily unavailable. You can still download this title.</p>';
+    detailsLower.innerHTML = '<p class="details-note">Additional TMDB details are temporarily unavailable. You can still play or download this title.</p>';
   }
+}
+
+async function resolveStreamtapeFile(fileCode) {
+  const response = await fetch(`${API_BASE}/api/stream/${encodeURIComponent(fileCode)}`);
+  const payload = await response.json();
+  if (!response.ok || !payload.ok || !payload.url) throw new Error(payload.error || "Streamtape could not prepare this video.");
+  return payload;
+}
+
+async function playFile(fileCode) {
+  const file = mediaFiles.find(item => item.file_code === fileCode);
+  if (!file || !playerModal || !playerVideo) return;
+  try {
+    playerTitle.textContent = file.tmdb?.title || file.title || "Now playing";
+    playerModal.hidden = false;
+    document.body.classList.add("player-open");
+    playerVideo.pause();
+    playerVideo.removeAttribute("src");
+    playerVideo.load();
+    const payload = await resolveStreamtapeFile(fileCode);
+    if (!playerModal.hidden) {
+      playerVideo.src = payload.url;
+      if (playerDownload) playerDownload.href = payload.url;
+      await playerVideo.play();
+    }
+  } catch (error) {
+    console.error("Cinora Streamtape playback failed:", error);
+    closePlayer();
+    alert(error.message || "Unable to play this title. Please try again.");
+  }
+}
+
+function closePlayer() {
+  if (playerVideo) {
+    playerVideo.pause();
+    playerVideo.removeAttribute("src");
+    playerVideo.load();
+  }
+  if (playerModal) playerModal.hidden = true;
+  document.body.classList.remove("player-open");
 }
 
 async function downloadFile(fileCode) {
   try {
-    const response = await fetch(`${API_BASE}/api/doodstream/file?file_code=${encodeURIComponent(fileCode)}`);
-    const payload = await response.json();
-    if (!response.ok || !payload.ok || !payload.file?.download_url) throw new Error(payload.error || "Download link is unavailable.");
-    window.location.href = payload.file.download_url;
+    const payload = await resolveStreamtapeFile(fileCode);
+    window.location.href = payload.url;
   } catch (error) {
     console.error("Cinora download failed:", error);
     alert(error.message || "Unable to prepare this download. Please try again.");
@@ -415,12 +461,15 @@ document.addEventListener("keydown", event => {
 });
 
 document.querySelector("#closeDetails")?.addEventListener("click", closeDetails);
+detailsPlay?.addEventListener("click", () => { if (activeDetailFile) playFile(activeDetailFile.file_code); });
+playerClose?.addEventListener("click", closePlayer);
+playerModal?.addEventListener("click", event => { if (event.target === playerModal) closePlayer(); });
 detailsModal?.addEventListener("click", event => { if (event.target === detailsModal) closeDetails(); });
 detailsLower?.addEventListener("click", event => {
   const episode = event.target.closest("[data-episode-code]");
   const version = event.target.closest("[data-version-code]");
   const code = episode?.dataset.episodeCode || version?.dataset.versionCode;
-  if (code) downloadFile(code);
+  if (code) playFile(code);
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
@@ -452,7 +501,7 @@ document.querySelector("#closeSearch")?.addEventListener("click", () => {
 });
 searchInput?.addEventListener("input", () => {
   searchTerm = searchInput.value.trim().toLowerCase();
-  const matches = sortNewestFirst(uniqueCatalogFiles(doodFiles).filter(file => `${file.title} ${file.tmdb?.title || ""}`.toLowerCase().includes(searchTerm))).slice(0, 8);
+  const matches = sortNewestFirst(uniqueCatalogFiles(mediaFiles).filter(file => `${file.title} ${file.tmdb?.title || ""}`.toLowerCase().includes(searchTerm))).slice(0, 8);
   searchResults.innerHTML = !searchTerm
     ? '<span class="search-hint">Start typing to explore your library.</span>'
     : matches.length
@@ -475,11 +524,11 @@ document.querySelectorAll(".main-nav a").forEach(link => link.addEventListener("
 const year = document.querySelector("#year");
 if (year) year.textContent = new Date().getFullYear();
 
-loadDoodStreamMovies();
+loadStreamtapeMovies();
 
-// Check for newly uploaded DoodStream files while the site is open.
+// Check for newly uploaded Streamtape files while the site is open.
 // The Worker reuses cached TMDB matches, so only new/uncached titles need matching.
 window.setInterval(() => {
   if (document.visibilityState !== "visible") return;
-  if (metadataRemaining > 0 || Date.now() - lastCatalogRefresh >= 60 * 1000) loadDoodStreamMovies();
+  if (metadataRemaining > 0 || Date.now() - lastCatalogRefresh >= 60 * 1000) loadStreamtapeMovies();
 }, 15000);
