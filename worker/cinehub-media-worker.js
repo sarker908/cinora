@@ -934,7 +934,7 @@ export default {
       await env.CINORA_DB.prepare("UPDATE crawl_queue SET status = 'pending', attempts = 0, error = NULL WHERE status = 'done'").run();
       await env.CINORA_DB.prepare("INSERT INTO crawl_queue (url, parent_url, rel_path, status) VALUES ('https://fs.plus.net.bd/Movies/', '', '', 'pending') ON CONFLICT(url) DO UPDATE SET status = 'pending', attempts = 0, error = NULL").run();
       let batches = 0;
-      while (batches < 60 && Date.now() - startedAt < 12 * 60 * 1000) {
+      while (batches < 30 && Date.now() - startedAt < 6 * 60 * 1000) {
         const response = await fetch(workerUrl + "/api/catalog/sync?limit=12");
         const payload = await response.json().catch(() => ({}));
         if (response.status === 429) {
@@ -953,7 +953,7 @@ export default {
       await env.CINORA_DB.prepare("UPDATE tv_crawl_queue SET status='pending',attempts=0,error=NULL WHERE status='done'").run();
       await env.CINORA_DB.prepare("INSERT INTO tv_crawl_queue (url,parent_url,rel_path,status) VALUES ('https://fs.plus.net.bd/TV-Series/','','','pending') ON CONFLICT(url) DO UPDATE SET status='pending',attempts=0,error=NULL").run();
       let tvBatches=0;
-      while(tvBatches<60 && Date.now()-startedAt<12*60*1000){
+      while(tvBatches<30 && Date.now()-startedAt<12*60*1000){
         const response=await fetch(workerUrl+"/api/tv/sync?limit=12");
         const payload=await response.json().catch(()=>({}));
         if(response.status===429){await new Promise(resolve=>setTimeout(resolve,Math.max(3,Number(payload.retry_after_seconds)||10)*1000));continue;}
