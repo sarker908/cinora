@@ -1,7 +1,7 @@
 const cors = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Range",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Range, X-Cinora-Sync-Key",
   "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, Content-Type, ETag, Last-Modified",
   "Access-Control-Max-Age": "86400"
 };
@@ -334,7 +334,7 @@ function streamtapeConfigured(env) {
 export default {
   async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-    if (!["GET", "HEAD"].includes(request.method)) return json({ ok: false, error: "Method not allowed" }, 405);
+    if (!["GET", "HEAD", "POST"].includes(request.method)) return json({ ok: false, error: "Method not allowed" }, 405);
 
     const url = new URL(request.url);
     const path = url.pathname;
@@ -348,6 +348,85 @@ export default {
         });
       }
 
+
+
+      if (path === "/api/catalog/sync") {
+        if (request.method !== "POST") return json({ ok: false, error: "Use POST for catalog sync." }, 405);
+        if (!env.CINORA_SYNC_KEY || request.headers.get("X-Cinora-Sync-Key") !== env.CINORA_SYNC_KEY) {
+          return json({ ok: false, error: "Unauthorized." }, 401);
+        }
+        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
+        await env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, '', '', 'pending')")
+          .bind("https://fs.plus.net.bd/Movies/").run();
+        const batchLimit = Math.max(1, Math.min(12, Number(url.searchParams.get("limit")) || 8));
+        const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' ORDER BY rel_path LIMIT ?").bind(batchLimit).all();
+        let foldersScanned = 0, newSources = 0, existingSources = 0, newMovies = 0, failedFolders = 0;
+        const videoExt = /\\.(mp4|mkv|avi|mov|m4v|webm|mpg|mpeg|ts)$/i;
+        const decode = value => { try { return decodeURIComponent(value.replace(/\\+/g, " ")); } catch { return value; } };
+        const qualityOf = name => {
+          const m = name.match(/2160p|4k|1080p|720p|480p|360p/i);
+          return m ? (m[0].toLowerCase() === "4k" ? "2160p" : m[0].toLowerCase()) : "Unknown";
+        };
+        const titleFrom = (fileName, relPath) => {
+          const parent = decode((relPath.split("/").filter(Boolean).pop() || ""));
+          const folderMatch = parent.match(/^(.+?)\\s*[([]\\s*(19\\d{2}|20\\d{2})\\s*[)]]$/);
+          const raw = decode(fileName).replace(/\\.[a-z0-9]{2,5}$/i, "");
+          const parsed = parseMediaFilename({ title: raw, folder_path: "" });
+          const yearMatch = raw.match(/\\b(19\\d{2}|20\\d{2})\\b/);
+          const title = folderMatch ? folderMatch[1].trim() : parsed.query;
+          const year = folderMatch ? Number(folderMatch[2]) : (yearMatch ? Number(yearMatch[1]) : parsed.year);
+          return { title: title || raw, year: year || null };
+        };
+        for (const folder of (queued.results || [])) {
+          try {
+            const response = await fetch(folder.url, { headers: { "User-Agent": "CinoraCatalogCrawler/1.0" } });
+            if (!response.ok) throw new Error("Directory returned HTTP " + response.status);
+            const html = await response.text();
+            if (html.length > 5_000_000) throw new Error("Directory page exceeded the scan size limit");
+            const anchors = [...html.matchAll(/<a\\b[^>]*href\\s*=\\s*["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi)];
+            const statements = [];
+            for (const match of anchors) {
+              const href = match[1].replace(/&amp;/g, "&").trim();
+              if (!href || href.startsWith("#") || href.startsWith("?") || /^(?:https?:)?\\/\\//i.test(href)) continue;
+              let child;
+              try { child = new URL(href, folder.url); } catch { continue; }
+              if (child.hostname !== "fs.plus.net.bd" || !child.pathname.startsWith("/Movies/")) continue;
+              if (child.pathname === folder.url.replace("https://fs.plus.net.bd", "")) continue;
+              if (child.pathname.includes("/../") || child.pathname.includes("/./")) continue;
+              const pathName = child.pathname;
+              const relative = decode(pathName.slice("/Movies/".length).replace(/\\/$/, ""));
+              if (pathName.endsWith("/")) {
+                statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, ?, ?, 'pending')")
+                  .bind(child.href, folder.url, relative));
+                continue;
+              }
+              const fileName = decode(pathName.split("/").pop() || "");
+              if (!videoExt.test(fileName)) continue;
+              const info = titleFrom(fileName, folder.rel_path);
+              const id = normalizeTitle(info.title) + "|" + (info.year || "unknown");
+              const existing = await env.CINORA_DB.prepare("SELECT 1 AS found FROM sources WHERE url = ?").bind(child.href).first();
+              if (existing) { existingSources++; continue; }
+              statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO movies (id, title, year, source_count) VALUES (?, ?, ?, 0)")
+                .bind(id, info.title, info.year));
+              statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO sources (movie_id, quality, url, file_name, folder) VALUES (?, ?, ?, ?, ?)")
+                .bind(id, qualityOf(fileName), child.href, fileName, relative));
+              statements.push(env.CINORA_DB.prepare("UPDATE movies SET source_count = (SELECT COUNT(*) FROM sources WHERE movie_id = ?) WHERE id = ?")
+                .bind(id, id));
+              newSources++;
+            }
+            for (let i = 0; i < statements.length; i += 50) await env.CINORA_DB.batch(statements.slice(i, i + 50));
+            await env.CINORA_DB.prepare("UPDATE crawl_queue SET status = 'done', scanned_at = CURRENT_TIMESTAMP, error = NULL WHERE url = ?").bind(folder.url).run();
+            foldersScanned++;
+          } catch (error) {
+            failedFolders++;
+            await env.CINORA_DB.prepare("UPDATE crawl_queue SET attempts = attempts + 1, error = ?, status = CASE WHEN attempts >= 4 THEN 'failed' ELSE 'pending' END WHERE url = ?")
+              .bind(String(error?.message || error).slice(0, 500), folder.url).run();
+          }
+        }
+        const stats = await env.CINORA_DB.prepare("SELECT status, COUNT(*) AS count FROM crawl_queue GROUP BY status").all();
+        const totals = await env.CINORA_DB.prepare("SELECT COUNT(*) AS movies, (SELECT COUNT(*) FROM sources) AS sources FROM movies").first();
+        return json({ ok: true, foldersScanned, newSources, existingSources, newMovies, failedFolders, queue: stats.results || [], totals });
+      }
 
       if (path === "/api/catalog") {
         if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
