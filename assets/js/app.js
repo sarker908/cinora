@@ -458,5 +458,5 @@ loadStreamtapeMovies();
 // The Worker reuses cached TMDB matches, so only new/uncached titles need matching.
 window.setInterval(() => {
   if (document.visibilityState !== "visible") return;
-  if (metadataRemaining > 0 || Date.now() - lastCatalogRefresh >= 60 * 1000) loadStreamtapeMovies();
-}, 15000);
+  if (Date.now() - lastCatalogRefresh >= 60 * 1000) loadStreamtapeMovies();
+}, 60000);
