@@ -428,6 +428,112 @@ export default {
         return json({ ok: true, foldersScanned, newSources, existingSources, newMovies, failedFolders, queue: stats.results || [], totals });
       }
 
+
+      if (path === "/api/tv/sync") {
+        if (!env.CINORA_DB) return json({ ok:false, error:"Cinora D1 database is not connected." },503);
+        const last = await env.CINORA_DB.prepare("SELECT last_run FROM tv_crawl_state WHERE id = 1").first();
+        if (last?.last_run && Date.now()-Number(last.last_run)<10000) return json({ok:false,error:"TV crawler is cooling down.",retry_after_seconds:Math.ceil((10000-(Date.now()-Number(last.last_run)))/1000)},429);
+        await env.CINORA_DB.prepare("INSERT INTO tv_crawl_state (id,last_run) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET last_run=excluded.last_run").bind(String(Date.now())).run();
+        const root="https://fs.plus.net.bd/TV-Series/";
+        await env.CINORA_DB.prepare("INSERT INTO tv_crawl_queue (url,parent_url,rel_path,status) VALUES (?,'','', 'pending') ON CONFLICT(url) DO UPDATE SET status='pending',attempts=0,error=NULL").bind(root).run();
+        const limit=Math.max(1,Math.min(12,Number(url.searchParams.get("limit"))||8));
+        const queued=await env.CINORA_DB.prepare("SELECT url,rel_path FROM tv_crawl_queue WHERE status='pending' ORDER BY rel_path LIMIT ?").bind(limit).all();
+        let foldersScanned=0,newSources=0,existingSources=0,failedFolders=0;
+        const videoExt=/\.(mp4|mkv|avi|mov|m4v|webm|mpg|mpeg|ts)$/i;
+        const decode=value=>{try{return decodeURIComponent(value.replace(/\+/g," "));}catch{return value;}};
+        const qualityOf=name=>{const m=name.match(/2160p|4k|1080p|720p|480p|360p/i);return m?(m[0].toLowerCase()==="4k"?"2160p":m[0].toLowerCase()):"Unknown";};
+        for(const folder of (queued.results||[])){
+          try{
+            const response=await fetch(folder.url,{headers:{"User-Agent":"CinoraCatalogCrawler/1.0"}});
+            if(!response.ok)throw new Error("Directory returned HTTP "+response.status);
+            const html=await response.text(); if(html.length>5000000)throw new Error("Directory page exceeded scan size limit");
+            const anchors=[...html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
+            const statements=[];
+            for(const match of anchors){
+              const href=match[1].replace(/&amp;/g,"&").trim();
+              if(!href||href.startsWith("#")||href.startsWith("?")||/^(?:https?:)?\/\//i.test(href))continue;
+              let child;try{child=new URL(href,folder.url);}catch{continue;}
+              if(child.hostname!=="fs.plus.net.bd"||!child.pathname.startsWith("/TV-Series/"))continue;
+              if(child.pathname===new URL(folder.url).pathname||child.pathname.includes("/../")||child.pathname.includes("/./"))continue;
+              const relative=decode(child.pathname.slice("/TV-Series/".length).replace(/\/$/,""));
+              if(child.pathname.endsWith("/")){
+                statements.push(env.CINORA_DB.prepare("INSERT INTO tv_crawl_queue (url,parent_url,rel_path,status) VALUES (?,?,?,'pending') ON CONFLICT(url) DO UPDATE SET status='pending',attempts=0,error=NULL").bind(child.href,folder.url,relative));
+                continue;
+              }
+              const fileName=decode(child.pathname.split("/").pop()||"");
+              if(!videoExt.test(fileName))continue;
+              const parts=relative.split("/").filter(Boolean);
+              const seriesPart=parts.find(part=>/\[tmdb-\d+\]/i.test(part))||parts[1]||parts[0]||"";
+              const tmdbId=seriesPart.match(/\[tmdb-(\d+)\]/i)?.[1]||"";
+              const titleMatch=seriesPart.match(/^(.+?)\s*\((19\d{2}|20\d{2})\)/);
+              const seriesTitle=decode(titleMatch?.[1]||seriesPart.replace(/\s*\[tmdb-\d+\]/i,"").trim());
+              const year=titleMatch?Number(titleMatch[2]):null;
+              const seasonPart=parts.find(part=>/^(?:season\s*0*\d+|s\d{1,2})$/i.test(part));
+              const seasonMatch=seasonPart?.match(/(?:season\s*0*|s)(\d{1,2})/i);
+              const episodeMatch=fileName.match(/\bS(\d{1,2})\s*E(\d{1,3})\b|\b(\d{1,2})x(\d{1,3})\b/i);
+              if(!seriesTitle||!seasonMatch||!episodeMatch)continue;
+              const season=Number(episodeMatch[1]||episodeMatch[3]||seasonMatch[1]);
+              const episode=Number(episodeMatch[2]||episodeMatch[4]);
+              const seriesId=tmdbId?"tmdb-"+tmdbId:normalizeTitle(seriesTitle).replace(/\s+/g,"-")+"|"+(year||"unknown");
+              const seasonId=seriesId+"|S"+String(season).padStart(2,"0");
+              const episodeId=seasonId+"E"+String(episode).padStart(2,"0");
+              const raw=fileName.replace(/\.[a-z0-9]{2,5}$/i,"");
+              const epTitle=raw.replace(/^.*?\bS\d{1,2}\s*E\d{1,3}\b\s*[-_. ]*/i,"").replace(/[-_.]+/g," ").trim()||"Episode "+episode;
+              const tmdbStub=tmdbId?JSON.stringify({id:Number(tmdbId),media_type:"tv",name:seriesTitle,first_air_date:year?String(year):"",poster_path:"",backdrop_path:"",overview:"",vote_average:0}):null;
+              const found=await env.CINORA_DB.prepare("SELECT 1 AS found FROM tv_sources WHERE url=?").bind(child.href).first();
+              if(found){existingSources++;continue;}
+              statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_series (id,title,first_air_year,source_count,tmdb_json) VALUES (?,?,?,0,?)").bind(seriesId,seriesTitle,year,tmdbStub));
+              statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_seasons (id,series_id,season_number,name,episode_count) VALUES (?,?,?, ?,0)").bind(seasonId,seriesId,season,"Season "+String(season).padStart(2,"0")));
+              statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_episodes (id,series_id,season_number,episode_number,title,source_count) VALUES (?,?,?,?,?,0)").bind(episodeId,seriesId,season,episode,epTitle));
+              statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_sources (episode_id,quality,url,file_name,folder) VALUES (?,?,?,?,?)").bind(episodeId,qualityOf(fileName),child.href,fileName,relative));
+              statements.push(env.CINORA_DB.prepare("UPDATE tv_episodes SET source_count=(SELECT COUNT(*) FROM tv_sources WHERE episode_id=?) WHERE id=?").bind(episodeId,episodeId));
+              statements.push(env.CINORA_DB.prepare("UPDATE tv_seasons SET episode_count=(SELECT COUNT(*) FROM tv_episodes WHERE series_id=? AND season_number=?) WHERE id=?").bind(seriesId,season,seasonId));
+              statements.push(env.CINORA_DB.prepare("UPDATE tv_series SET source_count=(SELECT COUNT(*) FROM tv_sources ts JOIN tv_episodes te ON te.id=ts.episode_id WHERE te.series_id=?) WHERE id=?").bind(seriesId,seriesId));
+              newSources++;
+            }
+            for(let i=0;i<statements.length;i+=50)await env.CINORA_DB.batch(statements.slice(i,i+50));
+            await env.CINORA_DB.prepare("UPDATE tv_crawl_queue SET status='done',scanned_at=CURRENT_TIMESTAMP,error=NULL WHERE url=?").bind(folder.url).run();foldersScanned++;
+          }catch(error){failedFolders++;await env.CINORA_DB.prepare("UPDATE tv_crawl_queue SET attempts=attempts+1,error=?,status=CASE WHEN attempts>=4 THEN 'failed' ELSE 'pending' END WHERE url=?").bind(String(error?.message||error).slice(0,500),folder.url).run();}
+        }
+        const queue=await env.CINORA_DB.prepare("SELECT status,COUNT(*) AS count FROM tv_crawl_queue GROUP BY status").all();
+        const totals=await env.CINORA_DB.prepare("SELECT COUNT(*) AS series,(SELECT COUNT(*) FROM tv_episodes) AS episodes,(SELECT COUNT(*) FROM tv_sources) AS sources FROM tv_series").first();
+        return json({ok:true,foldersScanned,newSources,existingSources,failedFolders,queue:queue.results||[],totals});
+      }
+      if(path==="/api/tv/catalog"){
+        if(!env.CINORA_DB)return json({ok:false,error:"Cinora D1 database is not connected."},503);
+        const q=(url.searchParams.get("q")||"").trim().slice(0,100),page=Math.max(1,Number(url.searchParams.get("page"))||1),limit=Math.max(1,Math.min(48,Number(url.searchParams.get("limit"))||36));
+        const where=q?" WHERE title LIKE ? OR CAST(first_air_year AS TEXT) LIKE ?":"",params=q?["%"+q+"%","%"+q+"%"]:[];
+        const count=await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM tv_series"+where).bind(...params).first();
+        const rows=await env.CINORA_DB.prepare("SELECT id,title,first_air_year,source_count,tmdb_json FROM tv_series"+where+" ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?").bind(...params,limit,(page-1)*limit).all();
+        const files=(rows.results||[]).map(row=>{let tmdb=null;try{tmdb=row.tmdb_json?JSON.parse(row.tmdb_json):null;}catch{}return{id:row.id,title:row.title,year:row.first_air_year,source_count:row.source_count,tmdb};});
+        return json({ok:true,total:Number(count?.total)||0,page,limit,files});
+      }
+      if(path.startsWith("/api/tv/source/")){
+        if(!env.CINORA_DB)return json({ok:false,error:"Cinora D1 database is not connected."},503);
+        const sourceId=path.slice("/api/tv/source/".length);if(!/^\d{1,12}$/.test(sourceId))return json({ok:false,error:"Invalid source ID."},400);
+        const source=await env.CINORA_DB.prepare("SELECT url,file_name FROM tv_sources WHERE id=?").bind(Number(sourceId)).first();
+        if(!source?.url)return json({ok:false,error:"Episode source not found."},404);
+        const sourceUrl=new URL(source.url);if(sourceUrl.protocol!=="https:"||sourceUrl.hostname!=="fs.plus.net.bd"||!sourceUrl.pathname.startsWith("/TV-Series/"))return json({ok:false,error:"Unsupported TV source host."},403);
+        const headersIn=new Headers({"User-Agent":"Mozilla/5.0 CinoraPlayer/1.0"});const range=request.headers.get("Range");if(range)headersIn.set("Range",range);
+        const upstream=await fetch(sourceUrl.toString(),{method:request.method==="HEAD"?"HEAD":"GET",headers:headersIn,redirect:"follow"});
+        const headers=new Headers(cors);for(const name of ["Content-Type","Content-Length","Content-Range","Accept-Ranges","ETag","Last-Modified"]){const value=upstream.headers.get(name);if(value)headers.set(name,value);}if(!headers.has("Accept-Ranges"))headers.set("Accept-Ranges","bytes");headers.set("Cache-Control","no-store");
+        if(!upstream.ok&&upstream.status!==206)return json({ok:false,error:"Episode source could not be streamed.",upstreamStatus:upstream.status},502);
+        return new Response(request.method==="HEAD"?null:upstream.body,{status:upstream.status,statusText:upstream.statusText,headers});
+      }
+      if(path.startsWith("/api/tv/")&&path!=="/api/tv/sync"&&path!=="/api/tv/catalog"){
+        if(!env.CINORA_DB)return json({ok:false,error:"Cinora D1 database is not connected."},503);
+        const id=decodeURIComponent(path.slice("/api/tv/".length));
+        const series=await env.CINORA_DB.prepare("SELECT id,title,first_air_year,source_count,tmdb_json FROM tv_series WHERE id=?").bind(id).first();
+        if(!series)return json({ok:false,error:"TV series not found."},404);
+        let tmdb=null;try{tmdb=series.tmdb_json?JSON.parse(series.tmdb_json):null;}catch{}
+        if(tmdb?.id&&env.TMDB_API_READ_ACCESS_TOKEN){
+          try{const detail=await tmdbRequest("/tv/"+tmdb.id,env);tmdb={...tmdb,id:detail.id,media_type:"tv",name:detail.name,overview:detail.overview,poster_path:detail.poster_path,backdrop_path:detail.backdrop_path,first_air_date:detail.first_air_date,vote_average:detail.vote_average,genres:detail.genres||[],number_of_seasons:detail.number_of_seasons,number_of_episodes:detail.number_of_episodes};await env.CINORA_DB.prepare("UPDATE tv_series SET tmdb_json=? WHERE id=?").bind(JSON.stringify(tmdb),id).run();}catch(error){console.warn("TV TMDB details unavailable:",error.message);}
+        }
+        const seasons=await env.CINORA_DB.prepare("SELECT id,season_number,name,episode_count FROM tv_seasons WHERE series_id=? ORDER BY season_number").bind(id).all();
+        const episodes=await env.CINORA_DB.prepare("SELECT e.id,e.season_number,e.episode_number,e.title,e.source_count,s.id AS source_id,s.quality,s.file_name FROM tv_episodes e LEFT JOIN tv_sources s ON s.episode_id=e.id WHERE e.series_id=? ORDER BY e.season_number,e.episode_number,s.id").bind(id).all();
+        return json({ok:true,series:{id:series.id,title:series.title,year:series.first_air_year,source_count:series.source_count,tmdb},seasons:seasons.results||[],episodes:episodes.results||[]});
+      }
+
       if (path === "/api/catalog/shelves") {
         if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         const totalRow = await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM movies").first();
