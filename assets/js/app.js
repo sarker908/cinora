@@ -3,10 +3,6 @@ const movieGrid = document.querySelector("#movieGrid");
 const searchPanel = document.querySelector("#searchPanel");
 const searchInput = document.querySelector("#searchInput");
 const searchResults = document.querySelector("#searchResults");
-const playerModal = document.querySelector("#playerModal");
-const playerFrame = document.querySelector("#playerFrame");
-const playerTitle = document.querySelector("#playerTitle");
-const playerDownload = document.querySelector("#playerDownload");
 const detailsModal = document.querySelector("#detailsModal");
 const detailsBackdrop = document.querySelector("#detailsBackdrop");
 const detailsTitle = document.querySelector("#detailsTitle");
@@ -109,7 +105,7 @@ function renderTitles() {
     const poster = file.tmdb?.poster_path ? `${TMDB_IMAGE}w500${file.tmdb.poster_path}` : (file.single_img && /^https:\/\//i.test(file.single_img) ? file.single_img : "");
     const title = file.tmdb?.title || file.title;
     const year = releaseDateFor(file).slice(0, 4) || (file.year ? String(file.year) : "");
-    const rating = file.tmdb?.vote_average ? `★ ${file.tmdb.vote_average.toFixed(1)}` : "▶ Play";
+    const rating = file.tmdb?.vote_average ? `★ ${file.tmdb.vote_average.toFixed(1)}` : "↓ Download";
     const genres = (file.tmdb?.genre_ids || []).slice(0, 2).map(id => TMDB_GENRES[file.media_type]?.[id]).filter(Boolean).join(" · ");
     const duration = formatDuration(file.length);
     return `
@@ -324,8 +320,6 @@ async function openDetails(fileCode) {
   detailsBackdrop.style.backgroundImage = file.tmdb?.backdrop_path
     ? `url("${TMDB_IMAGE}original${file.tmdb.backdrop_path}")`
     : (file.tmdb?.poster_path ? `url("${TMDB_IMAGE}w1280${file.tmdb.poster_path}")` : "none");
-  const playButton = document.querySelector("#detailsPlay");
-  playButton.textContent = file.media_type === "tv" ? "▶ Play first available episode" : "▶ Play movie";
   try {
     if (!file.tmdb?.id || !file.media_type) throw new Error("TMDB match unavailable");
     const response = await fetch(`${API_BASE}/api/tmdb/details?media_type=${encodeURIComponent(file.media_type)}&id=${encodeURIComponent(file.tmdb.id)}`);
@@ -378,7 +372,7 @@ async function openDetails(fileCode) {
             <button class="episode-item" type="button" data-episode-code="${escapeHtml(item.file_code)}">
               <span class="episode-number">S${String(item.season_number || 1).padStart(2,"0")} · E${String(item.episode_number || 0).padStart(2,"0")}</span>
               <span class="episode-name">${escapeHtml(item.title)}</span>
-              <span class="episode-play">▶</span>
+              <span class="episode-play">↓ Download</span>
             </button>`).join("")}</div>
         </div>` : '<p class="details-note">No episodes from this series have been matched yet.</p>';
     }
@@ -391,43 +385,20 @@ async function openDetails(fileCode) {
     detailsLower.innerHTML = `${genreMarkup}${studioMarkup}${castMarkup}${episodesMarkup}${versionsMarkup}`;
   } catch (error) {
     detailsMeta.textContent = file.tmdb?.release_date ? file.tmdb.release_date.slice(0,4) : (file.media_type === "tv" ? "TV Series" : "Movie");
-    detailsLower.innerHTML = '<p class="details-note">Additional TMDB details are temporarily unavailable. You can still play this title.</p>';
+    detailsLower.innerHTML = '<p class="details-note">Additional TMDB details are temporarily unavailable. You can still download this title.</p>';
   }
 }
 
-async function openPlayer(fileCode) {
-  if (!playerModal || !playerFrame) return;
-  closeDetails();
-  playerModal.hidden = false;
-  playerModal.setAttribute("aria-hidden", "false");
-  document.body.classList.add("player-open");
-  playerTitle.textContent = "Loading movie…";
-  playerFrame.src = "about:blank";
-  playerDownload.hidden = true;
-
+async function downloadFile(fileCode) {
   try {
     const response = await fetch(`${API_BASE}/api/doodstream/file?file_code=${encodeURIComponent(fileCode)}`);
     const payload = await response.json();
-    if (!response.ok || !payload.ok || !payload.file) throw new Error(payload.error || "Unable to load this movie.");
-    const file = payload.file;
-    if (!file.embed_url) throw new Error("DoodStream did not return an embed URL for this video.");
-    playerTitle.textContent = file.title || "Now playing";
-    playerFrame.src = file.embed_url;
-    if (file.download_url) {
-      playerDownload.href = file.download_url;
-      playerDownload.hidden = false;
-    }
+    if (!response.ok || !payload.ok || !payload.file?.download_url) throw new Error(payload.error || "Download link is unavailable.");
+    window.location.href = payload.file.download_url;
   } catch (error) {
-    playerTitle.textContent = error.message || "Playback unavailable";
+    console.error("Cinora download failed:", error);
+    alert(error.message || "Unable to prepare this download. Please try again.");
   }
-}
-
-function closePlayer() {
-  if (!playerModal) return;
-  playerFrame.src = "about:blank";
-  playerModal.hidden = true;
-  playerModal.setAttribute("aria-hidden", "true");
-  document.body.classList.remove("player-open");
 }
 
 document.addEventListener("click", event => {
@@ -443,28 +414,16 @@ document.addEventListener("keydown", event => {
   }
 });
 
-document.querySelector("#closePlayer")?.addEventListener("click", closePlayer);
 document.querySelector("#closeDetails")?.addEventListener("click", closeDetails);
 detailsModal?.addEventListener("click", event => { if (event.target === detailsModal) closeDetails(); });
-document.querySelector("#detailsPlay")?.addEventListener("click", () => {
-  if (!activeDetailFile) return;
-  const target = activeDetailFile.media_type === "tv"
-    ? doodFiles.find(item => item.media_type === "tv" && String(item.tmdb?.id) === String(activeDetailFile.tmdb?.id))
-    : activeDetailFile;
-  if (target) openPlayer(target.file_code);
-});
 detailsLower?.addEventListener("click", event => {
   const episode = event.target.closest("[data-episode-code]");
   const version = event.target.closest("[data-version-code]");
   const code = episode?.dataset.episodeCode || version?.dataset.versionCode;
-  if (code) openPlayer(code);
-});
-playerModal?.addEventListener("click", event => {
-  if (event.target === playerModal) closePlayer();
+  if (code) downloadFile(code);
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
-    closePlayer();
     closeDetails();
     document.querySelector(".main-nav")?.classList.remove("open");
   }
