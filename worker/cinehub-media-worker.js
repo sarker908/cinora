@@ -369,7 +369,7 @@ export default {
         };
         const titleFrom = (fileName, relPath) => {
           const parent = decode((relPath.split("/").filter(Boolean).pop() || ""));
-          const folderMatch = parent.match(/^(.+?)\\s*[\\[(]\\s*(19\\d{2}|20\\d{2})\\s*[\\])]\\s*$/);
+          const folderMatch = parent.match(/^(.+?) \((19[0-9]{2}|20[0-9]{2})\)$/);
           const raw = decode(fileName).replace(/\\.[a-z0-9]{2,5}$/i, "");
           const parsed = parseMediaFilename({ title: raw, folder_path: "" });
           const yearMatch = raw.match(/\\b(19\\d{2}|20\\d{2})\\b/);
