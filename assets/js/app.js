@@ -13,6 +13,9 @@ const detailsMeta = document.querySelector("#detailsMeta");
 const detailsOverview = document.querySelector("#detailsOverview");
 const detailsDownload = document.querySelector("#detailsDownload");
 const detailsLower = document.querySelector("#detailsLower");
+const playerModal = document.querySelector("#playerModal");
+const moviePlayer = document.querySelector("#moviePlayer");
+const playerTitle = document.querySelector("#playerTitle");
 let movies = [];
 let searchMovies = [];
 let page = 1;
@@ -109,6 +112,22 @@ async function runSearch(value) {
   }
 }
 
+function closePlayer() {
+  if (moviePlayer) { moviePlayer.pause(); moviePlayer.removeAttribute("src"); moviePlayer.load(); }
+  if (playerModal) playerModal.hidden = true;
+  document.body.classList.remove("player-open");
+}
+function playSource(sourceId, title, fileName) {
+  if (!sourceId || !moviePlayer || !playerModal) return;
+  closeDetails();
+  playerTitle.textContent = title + (fileName ? " · " + fileName : "");
+  moviePlayer.src = API_BASE + "/api/catalog/source/" + encodeURIComponent(sourceId);
+  playerModal.hidden = false;
+  document.body.classList.add("player-open");
+  moviePlayer.load();
+  const attempt = moviePlayer.play();
+  if (attempt && attempt.catch) attempt.catch(error => console.warn("Cinora playback needs a manual play:", error));
+}
 function closeDetails() {
   detailsModal.hidden = true;
   detailsModal.setAttribute("aria-hidden","true");
@@ -137,12 +156,15 @@ async function openDetails(id) {
     const sources = payload.sources || [];
     detailsTitle.textContent = tmdb.title || movie.title;
     detailsMeta.textContent = [tmdb.release_date?.slice(0,4) || movie.year, tmdb.vote_average ? "★ " + Number(tmdb.vote_average).toFixed(1) + " / 10" : "", sources.length + " source links"].filter(Boolean).join("  ·  ");
-    detailsOverview.textContent = tmdb.overview || "Choose an available source below to open this movie.";
+    detailsOverview.textContent = tmdb.overview || "Choose a source below to play this movie inside Cinora.";
     if (tmdb.backdrop_path) detailsBackdrop.style.backgroundImage = `url("${TMDB_IMAGE}original${tmdb.backdrop_path}")`;
     else if (tmdb.poster_path) detailsBackdrop.style.backgroundImage = `url("${TMDB_IMAGE}w1280${tmdb.poster_path}")`;
-    if (sources[0]?.url) {
-      detailsDownload.href = sources[0].url;
+    if (sources[0]?.id) {
+      detailsDownload.href = "#";
+      detailsDownload.dataset.sourceId = sources[0].id;
+      detailsDownload.dataset.movieTitle = tmdb.title || movie.title;
       detailsDownload.hidden = false;
+      detailsDownload.textContent = "▶ Play movie";
     }
     let extra = "";
     if (tmdb.id) {
@@ -155,7 +177,7 @@ async function openDetails(id) {
     }
     const sourceMarkup = sources.length ? sources.map((source,index) => {
       const quality = source.quality === "Unknown" ? "Source " + (index+1) : source.quality.toUpperCase();
-      return `<a class="version-button source-button" href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer"><span>${escapeHtml(quality)}</span><small>${escapeHtml(source.file_name)}</small><b>↗</b></a>`;
+      return `<button class="version-button source-button" type="button" data-source-id="${escapeHtml(source.id)}" data-file-name="${escapeHtml(source.file_name)}" data-movie-title="${escapeHtml(tmdb.title || movie.title)}"><span>${escapeHtml(quality)}</span><small>${escapeHtml(source.file_name)}</small><b>▶</b></button>`;
     }).join("") : '<p class="details-note">No source links are currently listed for this title.</p>';
     detailsLower.innerHTML = `<div class="details-block"><h3>Available sources <span>(${sources.length})</span></h3><div class="version-list source-list">${sourceMarkup}</div></div>${extra}`;
   } catch (error) {
@@ -177,8 +199,21 @@ document.addEventListener("keydown",event=>{
   if(card){event.preventDefault();openDetails(card.dataset.movieId);}
 });
 document.querySelector("#closeDetails")?.addEventListener("click",closeDetails);
+detailsDownload?.addEventListener("click",event=>{
+  event.preventDefault();
+  if (detailsDownload.dataset.sourceId) playSource(detailsDownload.dataset.sourceId, detailsDownload.dataset.movieTitle);
+});
+detailsLower?.addEventListener("click",event=>{
+  const button=event.target.closest("[data-source-id]");
+  if(!button)return;
+  playSource(button.dataset.sourceId,button.dataset.movieTitle,button.dataset.fileName);
+});
+document.querySelector("#closePlayer")?.addEventListener("click",closePlayer);
+playerModal?.addEventListener("click",event=>{if(event.target===playerModal)closePlayer();});
+moviePlayer?.addEventListener("error",()=>{ const note=document.querySelector("#playerError"); if(note) note.hidden=false; });
+moviePlayer?.addEventListener("playing",()=>{ const note=document.querySelector("#playerError"); if(note) note.hidden=true; });
 detailsModal?.addEventListener("click",event=>{if(event.target===detailsModal)closeDetails();});
-document.addEventListener("keydown",event=>{if(event.key==="Escape"){closeDetails();document.querySelector(".main-nav")?.classList.remove("open");}});
+document.addEventListener("keydown",event=>{if(event.key==="Escape"){closePlayer();closeDetails();document.querySelector(".main-nav")?.classList.remove("open");}});
 document.querySelector("#searchToggle")?.addEventListener("click",()=>{searchPanel.hidden=false;searchInput.focus();});
 document.querySelector("#closeSearch")?.addEventListener("click",()=>{searchPanel.hidden=true;searchInput.value="";query="";searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';loadShelves();});
 searchInput?.addEventListener("input",()=>{
