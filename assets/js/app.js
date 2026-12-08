@@ -85,6 +85,7 @@ async function runSearch(value) {
     searchMovies = [];
     searchResults.innerHTML = '<span class="search-hint">Start typing to explore the collection.</span>';
     loadCatalog(false);
+continueDirectorySync();
     return;
   }
   try {
@@ -188,6 +189,39 @@ searchResults?.addEventListener("click",event=>{
 loadMoreButton?.addEventListener("click",()=>{page+=1;loadCatalog(true);});
 document.querySelector("#menuToggle")?.addEventListener("click",()=>document.querySelector(".main-nav")?.classList.toggle("open"));
 document.querySelectorAll(".main-nav a").forEach(link=>link.addEventListener("click",()=>document.querySelector(".main-nav")?.classList.remove("open")));
+
+async function continueDirectorySync() {
+  let batches = 0;
+  while (batches < 60) {
+    try {
+      const response = await fetch(`${API_BASE}/api/catalog/sync?limit=12`);
+      const payload = await response.json();
+      if (response.status === 429) {
+        const wait = Math.max(3, Number(payload.retry_after_seconds) || 10);
+        await new Promise(resolve => setTimeout(resolve, (wait + 1) * 1000));
+        continue;
+      }
+      if (!response.ok || !payload.ok) {
+        console.warn("Cinora directory sync stopped:", payload.error || response.status);
+        break;
+      }
+      batches++;
+      const pending = (payload.queue || []).filter(item => item.status === "pending").reduce((sum, item) => sum + Number(item.count || 0), 0);
+      const failed = (payload.queue || []).filter(item => item.status === "failed").reduce((sum, item) => sum + Number(item.count || 0), 0);
+      if (pending === 0) {
+        console.info("Cinora directory sync complete:", payload.totals);
+        await loadCatalog(false);
+        break;
+      }
+      if (failed && pending === 0) break;
+      await new Promise(resolve => setTimeout(resolve, 11000));
+    } catch (error) {
+      console.warn("Cinora directory sync paused:", error);
+      break;
+    }
+  }
+}
+
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
 loadCatalog(false);
