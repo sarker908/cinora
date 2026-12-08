@@ -835,5 +835,5 @@ export default {
       }
       console.log("Cinora scheduled catalog rescan paused after batch limit", batches);
     })().catch(error => console.error("Cinora scheduled catalog rescan failed:", error)));
-      return json({ ok: false, error: "Not found" }, 404);
-    } catch (error) {
+  }
+};
