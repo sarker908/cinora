@@ -435,7 +435,7 @@ export default {
         if (last?.last_run && Date.now()-Number(last.last_run)<10000) return json({ok:false,error:"TV crawler is cooling down.",retry_after_seconds:Math.ceil((10000-(Date.now()-Number(last.last_run)))/1000)},429);
         await env.CINORA_DB.prepare("INSERT INTO tv_crawl_state (id,last_run) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET last_run=excluded.last_run").bind(String(Date.now())).run();
         const root="https://fs.plus.net.bd/TV-Series/";
-        await env.CINORA_DB.prepare("INSERT INTO tv_crawl_queue (url,parent_url,rel_path,status) VALUES (?,'','', 'pending') ON CONFLICT(url) DO UPDATE SET status='pending',attempts=0,error=NULL").bind(root).run();
+        await env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_crawl_queue (url,parent_url,rel_path,status) VALUES (?,'','', 'pending')").bind(root).run();
         const limit=Math.max(1,Math.min(12,Number(url.searchParams.get("limit"))||8));
         const queued=await env.CINORA_DB.prepare("SELECT url,rel_path FROM tv_crawl_queue WHERE status='pending' ORDER BY rel_path LIMIT ?").bind(limit).all();
         let foldersScanned=0,newSources=0,existingSources=0,failedFolders=0;
