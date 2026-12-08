@@ -564,6 +564,9 @@ export default {
           const value = upstream.headers.get(name);
           if (value) outputHeaders.set(name, value);
         }
+        const requestedDownload = url.searchParams.get("download") === "1";
+        const safeFilename = String(media.name || `${id}.mp4`).replace(/[^A-Za-z0-9._ ()-]/g, "_").replace(/["\\\\]/g, "_");
+        outputHeaders.set("Content-Disposition", `${requestedDownload ? "attachment" : "inline"}; filename="${safeFilename}"`);
         outputHeaders.set("Cache-Control", "no-store");
         if (!upstream.ok && upstream.status !== 206) {
           return json({ ok: false, error: "The Streamtape media host rejected the media request", upstreamStatus: upstream.status }, 502);
