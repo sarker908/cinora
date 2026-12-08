@@ -449,6 +449,7 @@ export default {
             const html=await response.text(); if(html.length>5000000)throw new Error("Directory page exceeded scan size limit");
             const anchors=[...html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
             const statements=[];
+            const enrichedSeries=new Set();
             for(const match of anchors){
               const href=match[1].replace(/&amp;/g,"&").trim();
               if(!href||href.startsWith("#")||href.startsWith("?")||/^(?:https?:)?\/\//i.test(href))continue;
@@ -479,10 +480,20 @@ export default {
               const episodeId=seasonId+"E"+String(episode).padStart(2,"0");
               const raw=fileName.replace(/\.[a-z0-9]{2,5}$/i,"");
               const epTitle=raw.replace(/^.*?\bS\d{1,2}\s*E\d{1,3}\b\s*[-_. ]*/i,"").replace(/[-_.]+/g," ").trim()||"Episode "+episode;
-              const tmdbStub=tmdbId?JSON.stringify({id:Number(tmdbId),media_type:"tv",name:seriesTitle,first_air_date:year?String(year):"",poster_path:"",backdrop_path:"",overview:"",vote_average:0}):null;
+              let tmdbStub=null;
+              if(tmdbId){
+                let metadata={id:Number(tmdbId),media_type:"tv",name:seriesTitle,first_air_date:year?String(year):"",poster_path:"",backdrop_path:"",overview:"",vote_average:0};
+                if(!enrichedSeries.has(seriesId)&&env.TMDB_API_READ_ACCESS_TOKEN){
+                  enrichedSeries.add(seriesId);
+                  try{const detail=await tmdbRequest("/tv/"+tmdbId,env);metadata={...metadata,name:detail.name||seriesTitle,first_air_date:detail.first_air_date||metadata.first_air_date,poster_path:detail.poster_path||"",backdrop_path:detail.backdrop_path||"",overview:detail.overview||"",vote_average:Number(detail.vote_average)||0};}
+                  catch(error){console.warn("TV TMDB metadata lookup failed:",seriesTitle,error.message);}
+                }
+                tmdbStub=JSON.stringify(metadata);
+              }
               const found=await env.CINORA_DB.prepare("SELECT 1 AS found FROM tv_sources WHERE url=?").bind(child.href).first();
               if(found){existingSources++;continue;}
               statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_series (id,title,first_air_year,source_count,tmdb_json) VALUES (?,?,?,0,?)").bind(seriesId,seriesTitle,year,tmdbStub));
+              if(tmdbStub)statements.push(env.CINORA_DB.prepare("UPDATE tv_series SET tmdb_json=? WHERE id=? AND (tmdb_json IS NULL OR tmdb_json LIKE '%poster_path%')").bind(tmdbStub,seriesId));
               statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_seasons (id,series_id,season_number,name,episode_count) VALUES (?,?,?, ?,0)").bind(seasonId,seriesId,season,"Season "+String(season).padStart(2,"0")));
               statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_episodes (id,series_id,season_number,episode_number,title,source_count) VALUES (?,?,?,?,?,0)").bind(episodeId,seriesId,season,episode,epTitle));
               statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO tv_sources (episode_id,quality,url,file_name,folder) VALUES (?,?,?,?,?)").bind(episodeId,qualityOf(fileName),child.href,fileName,relative));
