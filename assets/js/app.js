@@ -313,7 +313,7 @@ async function openDetails(fileCode) {
   detailsLower.innerHTML = '<p class="details-loading">Loading cast and title information…</p>';
   if (detailsPlay) detailsPlay.hidden = true;
   if (detailsDownload) {
-    detailsDownload.href = `${API_BASE}/api/proxy/${encodeURIComponent(file.file_code)}?download=1`;
+    detailsDownload.href = `https://streamtape.com/v/${encodeURIComponent(file.file_code)}/${encodeURIComponent(file.title || "video")}`;
     detailsDownload.hidden = false;
   }
   if (detailsPlay) detailsPlay.hidden = false;
@@ -404,7 +404,7 @@ function playFile(fileCode) {
   document.body.classList.add("player-open");
   playerFrame.src = "https://streamtape.com/e/" + encodeURIComponent(fileCode);
   if (playerDownload) {
-    playerDownload.href = API_BASE + "/api/proxy/" + encodeURIComponent(fileCode) + "?download=1";
+    playerDownload.href = `https://streamtape.com/v/${encodeURIComponent(file.file_code)}/${encodeURIComponent(file.title || "video")}`;
     playerDownload.hidden = false;
   }
 }
@@ -416,7 +416,7 @@ function closePlayer() {
 }
 
 function downloadFile(fileCode) {
-  window.location.href = `${API_BASE}/api/proxy/${encodeURIComponent(fileCode)}?download=1`;
+  window.open(`https://streamtape.com/v/${encodeURIComponent(file.file_code)}/${encodeURIComponent(file.title || "video")}`, "_blank", "noopener");
 }
 
 document.addEventListener("click", event => {
