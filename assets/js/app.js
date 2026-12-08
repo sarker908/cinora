@@ -16,6 +16,12 @@ const detailsLower = document.querySelector("#detailsLower");
 const playerModal = document.querySelector("#playerModal");
 const moviePlayer = document.querySelector("#moviePlayer");
 const playerTitle = document.querySelector("#playerTitle");
+const audioSelect = document.querySelector("#audioSelect");
+const audioControl = document.querySelector("#audioControl");
+const subtitleSelect = document.querySelector("#subtitleSelect");
+const subtitleControl = document.querySelector("#subtitleControl");
+let activePlayerSource = null;
+let audioTrackListener = null;
 let movies = [];
 let searchMovies = [];
 let page = 1;
@@ -136,29 +142,71 @@ async function runSearch(value) {
   }
 }
 
+function clearPlayerTracks() {
+  if (moviePlayer) {
+    [...moviePlayer.querySelectorAll("track")].forEach(track=>track.remove());
+    if(moviePlayer.textTracks)for(let i=0;i<moviePlayer.textTracks.length;i++)moviePlayer.textTracks[i].mode="disabled";
+  }
+  if(audioSelect)audioSelect.innerHTML="";
+  if(audioControl)audioControl.hidden=true;
+  if(subtitleSelect)subtitleSelect.innerHTML='<option value="">Off</option>';
+  if(subtitleControl)subtitleControl.hidden=true;
+}
 function closePlayer() {
   if (moviePlayer) { moviePlayer.pause(); moviePlayer.removeAttribute("src"); moviePlayer.load(); }
+  activePlayerSource=null;
+  clearPlayerTracks();
   if (playerModal) playerModal.hidden = true;
   document.body.classList.remove("player-open");
 }
-function playSource(sourceId, title, fileName) {
-  if (!sourceId || !moviePlayer || !playerModal) return;
-  closeDetails();
-  playerTitle.textContent = title + (fileName ? " · " + fileName : "");
-  moviePlayer.src = API_BASE + "/api/catalog/source/" + encodeURIComponent(sourceId);
-  playerModal.hidden = false;
-  document.body.classList.add("player-open");
-  moviePlayer.load();
-  const attempt = moviePlayer.play();
-  if (attempt && attempt.catch) attempt.catch(error => console.warn("Cinora playback needs a manual play:", error));
+function setupAudioTrackPicker() {
+  if(!moviePlayer||!audioSelect||!audioControl)return;
+  const tracks=moviePlayer.audioTracks;
+  if(!tracks||!tracks.length){audioControl.hidden=true;return;}
+  audioSelect.innerHTML="";
+  for(let i=0;i<tracks.length;i++){
+    const track=tracks[i],option=document.createElement("option");
+    option.value=String(i);option.textContent=track.label||track.language||("Audio "+(i+1));
+    audioSelect.appendChild(option);
+  }
+  const selected=[...Array(tracks.length).keys()].find(i=>tracks[i].enabled);
+  audioSelect.value=String(selected??0);
+  audioControl.hidden=tracks.length<2;
+  if(audioTrackListener&&tracks.removeEventListener)tracks.removeEventListener("change",audioTrackListener);
+  audioTrackListener=()=>{const active=[...Array(tracks.length).keys()].find(i=>tracks[i].enabled);if(active!==undefined)audioSelect.value=String(active);};
+  if(tracks.addEventListener)tracks.addEventListener("change",audioTrackListener);
 }
-function playTvSource(sourceId,title,fileName) {
+async function loadPlayerSubtitles() {
+  if(!activePlayerSource||!subtitleSelect||!subtitleControl)return;
+  try{
+    const {type,id}=activePlayerSource;
+    const response=await fetch(API_BASE+"/api/player/tracks?type="+type+"&id="+encodeURIComponent(id));
+    const payload=await response.json();
+    if(!response.ok||!payload.ok)throw new Error(payload.error||"Subtitle lookup failed");
+    for(const track of payload.tracks||[]){
+      const node=document.createElement("track");
+      node.kind="subtitles";node.label=track.label;node.srclang=track.lang||"und";
+      node.src=API_BASE+"/api/player/subtitle?type="+type+"&id="+encodeURIComponent(id)+"&file="+encodeURIComponent(track.name);
+      moviePlayer.appendChild(node);
+      node.addEventListener("load",()=>{if(subtitleSelect.value===track.name){for(let i=0;i<moviePlayer.textTracks.length;i++)moviePlayer.textTracks[i].mode=moviePlayer.textTracks[i].label===track.label?"showing":"disabled";}});
+      const option=document.createElement("option");option.value=track.name;option.textContent=track.label+(track.format==="srt"?" (SRT)":"");subtitleSelect.appendChild(option);
+    }
+    subtitleControl.hidden=!(payload.tracks||[]).length;
+  }catch(error){console.warn("Cinora subtitle lookup:",error.message);subtitleControl.hidden=true;}
+}
+function startPlayer(sourceId,title,fileName,type) {
   if(!sourceId||!moviePlayer||!playerModal)return;
-  closeDetails(); playerTitle.textContent=title+(fileName?" · "+fileName:"");
-  moviePlayer.src=API_BASE+"/api/tv/source/"+encodeURIComponent(sourceId);
-  playerModal.hidden=false; document.body.classList.add("player-open"); moviePlayer.load();
-  const attempt=moviePlayer.play(); if(attempt&&attempt.catch)attempt.catch(error=>console.warn("Cinora playback needs a manual play:",error));
+  closeDetails();closePlayer();clearPlayerTracks();
+  activePlayerSource={id:String(sourceId),type};
+  playerTitle.textContent=title+(fileName?" · "+fileName:"");
+  moviePlayer.src=API_BASE+(type==="tv"?"/api/tv/source/":"/api/catalog/source/")+encodeURIComponent(sourceId);
+  playerModal.hidden=false;document.body.classList.add("player-open");moviePlayer.load();
+  moviePlayer.addEventListener("loadedmetadata",setupAudioTrackPicker,{once:true});
+  moviePlayer.addEventListener("loadedmetadata",loadPlayerSubtitles,{once:true});
+  const attempt=moviePlayer.play();if(attempt&&attempt.catch)attempt.catch(error=>console.warn("Cinora playback needs a manual play:",error));
 }
+function playSource(sourceId,title,fileName){startPlayer(sourceId,title,fileName,"movie");}
+function playTvSource(sourceId,title,fileName){startPlayer(sourceId,title,fileName,"tv");}
 async function openTVDetails(id) {
   activeTvId=id; detailsModal.hidden=false; detailsModal.setAttribute("aria-hidden","false"); document.body.classList.add("details-open");
   const eyebrow=document.querySelector("#detailsEyebrow"); if(eyebrow)eyebrow.textContent="CINORA TV COLLECTION";
@@ -284,6 +332,8 @@ detailsLower?.addEventListener("click",event=>{
   playSource(button.dataset.sourceId,button.dataset.movieTitle,button.dataset.fileName);
 });
 document.querySelector("#closePlayer")?.addEventListener("click",closePlayer);
+audioSelect?.addEventListener("change",()=>{const tracks=moviePlayer?.audioTracks,index=Number(audioSelect.value);if(!tracks||!Number.isInteger(index))return;for(let i=0;i<tracks.length;i++)tracks[i].enabled=i===index;});
+subtitleSelect?.addEventListener("change",()=>{const wanted=subtitleSelect.value;for(let i=0;i<(moviePlayer?.textTracks?.length||0);i++){const track=moviePlayer.textTracks[i];track.mode=wanted&&track.label===subtitleSelect.selectedOptions[0]?.textContent.replace(/ \(SRT\)$/,"")?"showing":"disabled";}});
 playerModal?.addEventListener("click",event=>{if(event.target===playerModal)closePlayer();});
 moviePlayer?.addEventListener("error",()=>{ const note=document.querySelector("#playerError"); if(note) note.hidden=false; });
 moviePlayer?.addEventListener("playing",()=>{ const note=document.querySelector("#playerError"); if(note) note.hidden=true; });
