@@ -210,18 +210,89 @@ function startPlayer(sourceId,title,fileName,type) {
 function playSource(sourceId,title,fileName){startPlayer(sourceId,title,fileName,"movie");}
 function playTvSource(sourceId,title,fileName){startPlayer(sourceId,title,fileName,"tv");}
 async function openTVDetails(id) {
-  activeTvId=id; detailsModal.hidden=false; detailsModal.setAttribute("aria-hidden","false"); document.body.classList.add("details-open");
-  const eyebrow=document.querySelector("#detailsEyebrow"); if(eyebrow)eyebrow.textContent="CINORA TV COLLECTION";
-  detailsTitle.textContent="Loading TV series…"; detailsMeta.textContent="Loading seasons and episodes…"; detailsOverview.textContent=""; detailsLower.innerHTML='<p class="details-loading">Loading episodes…</p>'; detailsDownload.hidden=true; detailsBackdrop.style.backgroundImage="none";
+  activeTvId=id;
+  detailsModal.hidden=false;
+  detailsModal.setAttribute("aria-hidden","false");
+  document.body.classList.add("details-open");
+  const eyebrow=document.querySelector("#detailsEyebrow");
+  if(eyebrow)eyebrow.textContent="NETFLIX SERIES";
+  detailsTitle.textContent="Loading series…";
+  detailsMeta.textContent="Loading series information…";
+  detailsOverview.textContent="";
+  detailsLower.innerHTML='<p class="details-loading">Loading episodes…</p>';
+  detailsDownload.hidden=true;
+  delete detailsDownload.dataset.sourceId;
+  delete detailsDownload.dataset.tvSourceId;
+  detailsBackdrop.style.backgroundImage="none";
   try {
-    const response=await fetch(API_BASE+"/api/tv/"+encodeURIComponent(id)); const payload=await response.json(); if(!response.ok||!payload.ok)throw new Error(payload.error||"Could not load TV series."); if(activeTvId!==id)return;
+    const response=await fetch(API_BASE+"/api/tv/"+encodeURIComponent(id));
+    const payload=await response.json();
+    if(!response.ok||!payload.ok)throw new Error(payload.error||"Could not load TV series.");
+    if(activeTvId!==id)return;
     const show=payload.series,tmdb=show.tmdb||{},episodes=payload.episodes||[],seasons=payload.seasons||[];
-    const title=tmdb.name||show.title; detailsTitle.textContent=title; detailsMeta.textContent=[tmdb.first_air_date?.slice(0,4)||show.year,tmdb.vote_average?"★ "+Number(tmdb.vote_average).toFixed(1)+" / 10":"",seasons.length+" seasons",episodes.length+" episodes"].filter(Boolean).join("  ·  ");
-    detailsOverview.textContent=tmdb.overview||"Choose an episode below to play it inside Cinora.";
-    detailsBackdrop.style.backgroundImage=tmdb.backdrop_path?`url("${TMDB_IMAGE}original${tmdb.backdrop_path}")`:tmdb.poster_path?`url("${TMDB_IMAGE}w1280${tmdb.poster_path}")`:"none";
-    const groups=seasons.map(season=>{const items=episodes.filter(ep=>Number(ep.season_number)===Number(season.season_number)).filter((ep,index,list)=>list.findIndex(item=>item.id===ep.id)===index);return `<div class="details-block tv-season"><h3>${escapeHtml(season.name||("Season "+season.season_number))} <span>(${items.length} episodes)</span></h3><div class="version-list source-list">${items.map(ep=>{const src=episodes.find(x=>x.id===ep.id&&x.source_id);return `<div class="tv-episode-row"><div><strong>${String(ep.episode_number).padStart(2,"0")}. ${escapeHtml(ep.title)}</strong><small>Episode ${ep.episode_number}</small></div>${src?`<button class="version-button source-button" type="button" data-tv-source-id="${escapeHtml(src.source_id)}" data-file-name="${escapeHtml(src.file_name)}" data-tv-title="${escapeHtml(title+" · S"+String(ep.season_number).padStart(2,"0")+"E"+String(ep.episode_number).padStart(2,"0"))}">▶ Play</button>`:'<span class="details-note">No source</span>'}</div>`;}).join("")}</div></div>`;}).join("");
-    detailsLower.innerHTML=groups||'<p class="details-note">No episodes have been indexed yet.</p>';
-  } catch(error){if(activeTvId!==id)return;detailsTitle.textContent="Could not load TV series";detailsMeta.textContent="";detailsOverview.textContent=error.message||"Please try again.";detailsLower.innerHTML="";}
+    const title=tmdb.name||show.title;
+    const year=tmdb.first_air_date?.slice(0,4)||show.year||"";
+    const rating=tmdb.vote_average?Number(tmdb.vote_average).toFixed(1):"";
+    const genres=(tmdb.genres||[]).map(g=>g.name).filter(Boolean);
+    detailsTitle.textContent=title;
+    detailsMeta.innerHTML=[
+      year?'<span class="tv-meta-year">'+escapeHtml(year)+'</span>':"",
+      rating?'<span class="tv-meta-rating">★ '+escapeHtml(rating)+'/10</span>':"",
+      '<span>'+seasons.length+' '+(seasons.length===1?'Season':'Seasons')+'</span>',
+      '<span>'+episodes.length+' Episodes</span>'
+    ].filter(Boolean).join('<i></i>');
+    detailsOverview.textContent=tmdb.overview||"Pick an episode and continue watching.";
+    detailsBackdrop.style.backgroundImage=tmdb.backdrop_path
+      ?'url("'+TMDB_IMAGE+'original'+tmdb.backdrop_path+'")'
+      :tmdb.poster_path?'url("'+TMDB_IMAGE+'w1280'+tmdb.poster_path+'")':"none";
+    const firstPlayable=episodes.find(ep=>ep.source_id);
+    if(firstPlayable){
+      detailsDownload.href="#";
+      detailsDownload.dataset.tvSourceId=firstPlayable.source_id;
+      detailsDownload.dataset.fileName=firstPlayable.file_name||"";
+      detailsDownload.dataset.tvTitle=title+" · S"+String(firstPlayable.season_number).padStart(2,"0")+"E"+String(firstPlayable.episode_number).padStart(2,"0");
+      detailsDownload.textContent="▶  Play";
+      detailsDownload.hidden=false;
+      detailsDownload.classList.add("tv-primary-play");
+    } else {
+      detailsDownload.classList.remove("tv-primary-play");
+    }
+    const genreMarkup=genres.length?'<div class="tv-genre-list">'+genres.map(g=>'<span>'+escapeHtml(g)+'</span>').join("")+'</div>':"";
+    const seasonOptions=seasons.map(season=>'<option value="'+Number(season.season_number)+'">'+escapeHtml(season.name||("Season "+season.season_number))+'</option>').join("");
+    detailsLower.innerHTML=
+      '<div class="tv-details-content">'+genreMarkup+
+      '<div class="tv-episodes-heading"><div><span class="tv-section-kicker">NOW STREAMING ON CINORA</span><h3>Episodes</h3></div>'+
+      (seasons.length?'<label class="tv-season-picker"><span>Season</span><select id="tvSeasonSelect">'+seasonOptions+'</select></label>':"")+
+      '</div><div class="tv-episode-list" id="tvEpisodeList"></div></div>';
+    const renderSeason=seasonNumber=>{
+      const items=episodes.filter(ep=>Number(ep.season_number)===Number(seasonNumber))
+        .filter((ep,index,list)=>list.findIndex(item=>item.id===ep.id)===index);
+      const list=document.querySelector("#tvEpisodeList");
+      if(!list)return;
+      list.innerHTML=items.length?items.map(ep=>{
+        const src=episodes.find(x=>x.id===ep.id&&x.source_id);
+        const number=String(ep.episode_number).padStart(2,"0");
+        const episodeTitle=ep.title||("Episode "+number);
+        return '<article class="netflix-episode-card"><div class="netflix-episode-number">'+number+'</div>'+
+          '<div class="netflix-episode-copy"><h4>'+escapeHtml(episodeTitle)+'</h4><p>Season '+escapeHtml(ep.season_number)+' · Episode '+escapeHtml(ep.episode_number)+'</p>'+
+          (src?'<button class="netflix-episode-play" type="button" data-tv-source-id="'+escapeHtml(src.source_id)+'" data-file-name="'+escapeHtml(src.file_name)+'" data-tv-title="'+escapeHtml(title+" · S"+String(ep.season_number).padStart(2,"0")+"E"+String(ep.episode_number).padStart(2,"0"))+'">▶ Play episode</button>':'<span class="details-note">Episode source not available yet</span>')+
+          '</div></article>';
+      }).join(""):'<p class="details-note">No episodes have been indexed for this season yet.</p>';
+    };
+    const seasonSelect=document.querySelector("#tvSeasonSelect");
+    if(seasonSelect){
+      seasonSelect.addEventListener("change",()=>renderSeason(seasonSelect.value));
+      renderSeason(seasonSelect.value);
+    }else{
+      renderSeason(seasons[0]?.season_number??1);
+    }
+  } catch(error) {
+    if(activeTvId!==id)return;
+    detailsTitle.textContent="Could not load TV series";
+    detailsMeta.textContent="";
+    detailsOverview.textContent=error.message||"Please try again.";
+    detailsLower.innerHTML="";
+  }
 }
 function closeDetails() {
   detailsModal.hidden = true;
@@ -326,7 +397,8 @@ document.addEventListener("keydown",event=>{
 document.querySelector("#closeDetails")?.addEventListener("click",closeDetails);
 detailsDownload?.addEventListener("click",event=>{
   event.preventDefault();
-  if (detailsDownload.dataset.sourceId) playSource(detailsDownload.dataset.sourceId, detailsDownload.dataset.movieTitle);
+  if (detailsDownload.dataset.tvSourceId) playTvSource(detailsDownload.dataset.tvSourceId, detailsDownload.dataset.tvTitle, detailsDownload.dataset.fileName);
+  else if (detailsDownload.dataset.sourceId) playSource(detailsDownload.dataset.sourceId, detailsDownload.dataset.movieTitle);
 });
 detailsLower?.addEventListener("click",event=>{
   const tvButton=event.target.closest("[data-tv-source-id]"); if(tvButton){playTvSource(tvButton.dataset.tvSourceId,tvButton.dataset.tvTitle,tvButton.dataset.fileName);return;}
