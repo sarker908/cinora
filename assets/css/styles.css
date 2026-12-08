@@ -364,3 +364,57 @@ body.player-open{overflow:hidden}
 .player-track-control select{max-width:145px;min-width:70px;background:#222;color:#fff;border:0;font:inherit;outline:none}
 .player-track-control[hidden]{display:none!important}
 @media(max-width:620px){.player-actions{gap:5px}.player-track-control{font-size:9px;padding:5px}.player-track-control select{max-width:95px;min-width:58px}.player-toolbar h2{max-width:36vw!important}}
+
+
+/* Netflix-inspired TV series details */
+.details-dialog:has(.tv-details-content){max-width:1180px;background:#080808}
+.details-dialog:has(.tv-details-content) .details-hero{min-height:650px;background-position:center 28%}
+.details-dialog:has(.tv-details-content) .details-hero-shade{background:linear-gradient(90deg,#080808 0%,rgba(8,8,8,.91) 27%,rgba(8,8,8,.42) 68%,rgba(8,8,8,.12) 100%),linear-gradient(0deg,#080808 0%,rgba(8,8,8,.08) 70%)}
+.details-dialog:has(.tv-details-content) .details-main{width:min(650px,100%);padding-top:150px;padding-bottom:70px}
+.details-dialog:has(.tv-details-content) .details-eyebrow{color:#e50914;font-size:11px;font-weight:800;letter-spacing:3px}
+.details-dialog:has(.tv-details-content) .details-main h2{font-size:clamp(42px,6vw,76px);line-height:.98;letter-spacing:-2.8px;text-shadow:0 3px 22px #000}
+.details-dialog:has(.tv-details-content) .details-meta{display:flex;align-items:center;flex-wrap:wrap;gap:10px;color:#eee;font-size:13px;font-weight:600}
+.details-dialog:has(.tv-details-content) .details-meta i{width:3px;height:3px;border-radius:50%;background:#999}
+.tv-meta-rating{color:#46d369}
+.details-dialog:has(.tv-details-content) .details-overview{max-width:560px;color:#eee;font-size:15px;line-height:1.7;text-shadow:0 2px 8px #000}
+.details-dialog:has(.tv-details-content) .details-actions{margin-top:25px}
+.details-dialog:has(.tv-details-content) .details-actions .button{background:#fff;color:#111;border:0;border-radius:4px;padding:13px 25px;font-size:14px;font-weight:800}
+.details-dialog:has(.tv-details-content) .details-actions .button:hover{background:#ddd}
+.tv-details-content{max-width:1000px;margin:0 auto}
+.tv-genre-list{display:flex;gap:9px;flex-wrap:wrap;margin:0 0 36px}
+.tv-genre-list span{padding:7px 12px;border:1px solid #ffffff35;border-radius:3px;color:#ddd;font-size:11px;background:#ffffff08}
+.tv-episodes-heading{display:flex;align-items:end;justify-content:space-between;gap:18px;margin:0 0 18px;padding-bottom:15px;border-bottom:1px solid #333}
+.tv-section-kicker{font-size:9px;letter-spacing:2px;color:#e50914;font-weight:800}
+.tv-episodes-heading h3{font-size:27px;letter-spacing:-.7px;margin:6px 0 0;color:#fff}
+.tv-season-picker{display:flex;align-items:center;gap:10px;color:#aaa;font-size:11px}
+.tv-season-picker select{min-width:150px;padding:10px 32px 10px 12px;background:#171717;color:#fff;border:1px solid #555;border-radius:3px;font:inherit}
+.tv-episode-list{display:grid;gap:0}
+.netflix-episode-card{display:flex;align-items:center;gap:22px;min-height:112px;padding:19px 14px;border-bottom:1px solid #292929;transition:background .2s}
+.netflix-episode-card:hover{background:#171717}
+.netflix-episode-number{flex:0 0 46px;color:#777;font-size:25px;font-weight:700;text-align:center}
+.netflix-episode-copy{flex:1;min-width:0}
+.netflix-episode-copy h4{margin:0 0 7px;color:#f5f5f5;font-size:16px;font-weight:700}
+.netflix-episode-copy p{margin:0 0 10px;color:#888;font-size:11px}
+.netflix-episode-play{padding:7px 12px;border:1px solid #ffffff45;border-radius:3px;background:#ffffff0b;color:#fff;font:600 11px inherit;cursor:pointer}
+.netflix-episode-play:hover{background:#e50914;border-color:#e50914}
+@media(max-width:620px){
+ .details-dialog:has(.tv-details-content) .details-hero{min-height:0}
+ .details-dialog:has(.tv-details-content) .details-hero-shade{background:linear-gradient(0deg,#080808 0%,rgba(8,8,8,.9) 38%,rgba(8,8,8,.35) 100%)}
+ .details-dialog:has(.tv-details-content) .details-main{padding:calc(105px + env(safe-area-inset-top)) 18px 30px}
+ .details-dialog:has(.tv-details-content) .details-main h2{font-size:clamp(36px,10vw,52px);letter-spacing:-1.8px}
+ .details-dialog:has(.tv-details-content) .details-meta{font-size:10px;gap:7px}
+ .details-dialog:has(.tv-details-content) .details-overview{font-size:12px;line-height:1.65}
+ .details-dialog:has(.tv-details-content) .details-actions .button{width:auto;min-width:145px}
+ .tv-details-content{width:100%}
+ .tv-genre-list{gap:6px;margin-bottom:27px}
+ .tv-genre-list span{font-size:9px;padding:6px 9px}
+ .tv-episodes-heading{align-items:flex-start;flex-direction:column}
+ .tv-episodes-heading h3{font-size:23px}
+ .tv-season-picker{width:100%;justify-content:space-between}
+ .tv-season-picker select{flex:1;max-width:210px}
+ .netflix-episode-card{gap:12px;min-height:100px;padding:16px 2px}
+ .netflix-episode-number{flex-basis:30px;font-size:19px}
+ .netflix-episode-copy h4{font-size:13px}
+ .netflix-episode-copy p{font-size:10px}
+ .netflix-episode-play{font-size:10px;padding:7px 10px}
+}
