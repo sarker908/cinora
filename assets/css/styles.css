@@ -357,3 +357,10 @@ body.player-open{overflow:hidden}
 .tv-season{margin-top:24px}
 .tv-season .source-list{display:flex;flex-direction:column;gap:8px}
 @media(max-width:600px){.tv-episode-row{padding:10px;gap:8px}.tv-episode-row strong{font-size:12px}}
+
+/* Native player audio and subtitle selectors */
+.player-actions{display:flex;align-items:center;gap:10px}
+.player-track-control{display:flex;align-items:center;gap:6px;color:#ddd;font-size:10px;background:#151515d9;border:1px solid #ffffff30;border-radius:4px;padding:6px 8px}
+.player-track-control select{max-width:145px;min-width:70px;background:#222;color:#fff;border:0;font:inherit;outline:none}
+.player-track-control[hidden]{display:none!important}
+@media(max-width:620px){.player-actions{gap:5px}.player-track-control{font-size:9px;padding:5px}.player-track-control select{max-width:95px;min-width:58px}.player-toolbar h2{max-width:36vw!important}}
