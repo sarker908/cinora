@@ -171,9 +171,37 @@ async function openDetails(id) {
       try {
         const detailResponse = await fetch(`${API_BASE}/api/tmdb/details?media_type=movie&id=${encodeURIComponent(tmdb.id)}`);
         const detailPayload = await detailResponse.json();
-        const cast = detailPayload.details?.credits?.cast?.slice(0,8) || [];
-        if (cast.length) extra = `<div class="details-block"><h3>Cast</h3><div class="details-genres">${cast.map(person=>`<span>${escapeHtml(person.name)}</span>`).join("")}</div></div>`;
-      } catch {}
+        const detail = detailPayload.details || {};
+        if (activeMovieId !== id) return;
+        const cast = detail.credits?.cast?.slice(0,10) || [];
+        const crew = detail.credits?.crew || [];
+        const director = crew.find(person => person.job === "Director");
+        const writers = crew.filter(person => ["Writer","Screenplay","Story"].includes(person.job)).slice(0,3);
+        const genres = detail.genres || [];
+        const countries = (detail.production_countries || []).map(item => item.name);
+        const companies = (detail.production_companies || []).slice(0,3).map(item => item.name);
+        const languages = (detail.spoken_languages || []).slice(0,3).map(item => item.english_name || item.name);
+        const runtime = detail.runtime ? `${Math.floor(detail.runtime/60)}h ${detail.runtime%60}m` : "";
+        const facts = [
+          ["Release date", detail.release_date],
+          ["Runtime", runtime],
+          ["Director", director?.name],
+          ["Writer", writers.map(person=>person.name).join(", ")],
+          ["Country", countries.join(", ")],
+          ["Language", languages.join(", ")],
+          ["Status", detail.status],
+          ["Production", companies.join(", ")]
+        ].filter(([,value])=>value);
+        const factMarkup = facts.map(([label,value])=>`<div class="detail-fact"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
+        const genreMarkup = genres.length ? `<div class="details-block"><h3>Genres</h3><div class="details-genres">${genres.map(item=>`<span>${escapeHtml(item.name)}</span>`).join("")}</div></div>` : "";
+        const castMarkup = cast.length ? `<div class="details-block"><h3>Cast &amp; Characters</h3><div class="cast-row">${cast.map(person=>`<div class="cast-person">${person.profile_path ? `<img src="${TMDB_IMAGE}w185${escapeHtml(person.profile_path)}" alt="${escapeHtml(person.name)}" loading="lazy">` : '<div class="cast-placeholder">?</div>'}<strong>${escapeHtml(person.name)}</strong><span>${escapeHtml(person.character || "")}</span></div>`).join("")}</div></div>` : "";
+        const tagline = detail.tagline ? `<p class="details-tagline">${escapeHtml(detail.tagline)}</p>` : "";
+        const factsMarkup = factMarkup ? `<div class="details-block"><h3>Movie information</h3><div class="details-facts">${factMarkup}</div></div>` : "";
+        extra = `${tagline}${genreMarkup}${factsMarkup}${castMarkup}`;
+        if (detail.vote_average) detailsMeta.textContent = [detail.release_date?.slice(0,4) || movie.year, "★ " + Number(detail.vote_average).toFixed(1) + " / 10", runtime, sources.length + " source links"].filter(Boolean).join("  ·  ");
+      } catch (error) {
+        console.warn("Cinora extended movie details unavailable:", error);
+      }
     }
     const sourceMarkup = sources.length ? sources.map((source,index) => {
       const quality = source.quality === "Unknown" ? "Source " + (index+1) : source.quality.toUpperCase();
