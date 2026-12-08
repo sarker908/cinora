@@ -187,6 +187,7 @@ async function loadPlayerSubtitles() {
       const node=document.createElement("track");
       node.kind="subtitles";node.label=track.label;node.srclang=track.lang||"und";node.dataset.file=track.name;
       node.src=API_BASE+"/api/player/subtitle?type="+type+"&id="+encodeURIComponent(id)+"&file="+encodeURIComponent(track.name);
+      node.addEventListener("error",()=>console.warn("Cinora subtitle file failed to load:",track.name));
       moviePlayer.appendChild(node);
       node.addEventListener("load",()=>{if(subtitleSelect.value===track.name){const nodes=[...moviePlayer.querySelectorAll("track")];nodes.forEach((item,index)=>{if(moviePlayer.textTracks[index])moviePlayer.textTracks[index].mode=item.dataset.file===track.name?"showing":"disabled";});}});
       const option=document.createElement("option");option.value=track.name;option.textContent=track.label+" · "+track.name;subtitleSelect.appendChild(option);
@@ -201,6 +202,9 @@ function startPlayer(sourceId,title,fileName,type) {
   closeDetails();closePlayer();clearPlayerTracks();
   activePlayerSource={id:String(sourceId),type};
   playerTitle.textContent=title+(fileName?" · "+fileName:"");
+  // The site and Worker are different origins. Enable CORS mode so browser
+  // text tracks are allowed to load from the Worker subtitle endpoint.
+  moviePlayer.crossOrigin="anonymous";
   // Register media events before loading the source to avoid missing fast loadedmetadata events.
   moviePlayer.addEventListener("loadedmetadata",setupAudioTrackPicker,{once:true});
   moviePlayer.src=API_BASE+(type==="tv"?"/api/tv/source/":"/api/catalog/source/")+encodeURIComponent(sourceId);
