@@ -115,7 +115,7 @@ async function runSearch(value) {
     searchMovies = [];
     searchResults.innerHTML = '<span class="search-hint">Start typing to explore the collection.</span>';
     query = '';
-    loadShelves();
+    if(activeMode === "tv") loadTVCatalog(); else loadShelves();
     return;
   }
   try {
@@ -159,6 +159,7 @@ function playTvSource(sourceId,title,fileName) {
 }
 async function openTVDetails(id) {
   activeTvId=id; detailsModal.hidden=false; detailsModal.setAttribute("aria-hidden","false"); document.body.classList.add("details-open");
+  const eyebrow=document.querySelector("#detailsEyebrow"); if(eyebrow)eyebrow.textContent="CINORA TV COLLECTION";
   detailsTitle.textContent="Loading TV series…"; detailsMeta.textContent="Loading seasons and episodes…"; detailsOverview.textContent=""; detailsLower.innerHTML='<p class="details-loading">Loading episodes…</p>'; detailsDownload.hidden=true; detailsBackdrop.style.backgroundImage="none";
   try {
     const response=await fetch(API_BASE+"/api/tv/"+encodeURIComponent(id)); const payload=await response.json(); if(!response.ok||!payload.ok)throw new Error(payload.error||"Could not load TV series."); if(activeTvId!==id)return;
@@ -184,6 +185,7 @@ async function openDetails(id) {
   detailsModal.setAttribute("aria-hidden","false");
   document.body.classList.add("details-open");
   detailsTitle.textContent = "Loading title…";
+  const eyebrow=document.querySelector("#detailsEyebrow"); if(eyebrow)eyebrow.textContent="CINORA MOVIE COLLECTION";
   detailsMeta.textContent = "Loading details…";
   detailsOverview.textContent = "";
   detailsLower.innerHTML = '<p class="details-loading">Loading available sources…</p>';
