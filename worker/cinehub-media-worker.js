@@ -439,7 +439,9 @@ export default {
           { id: "2023", title: "2023 Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year = 2023 ORDER BY title COLLATE NOCASE LIMIT 16" },
           { id: "2022", title: "2022 Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year = 2022 ORDER BY title COLLATE NOCASE LIMIT 16" },
           { id: "2010s", title: "2010s Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year BETWEEN 2010 AND 2019 ORDER BY year DESC, title COLLATE NOCASE LIMIT 16" },
-          { id: "2000s", title: "2000s Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year BETWEEN 2000 AND 2009 ORDER BY year DESC, title COLLATE NOCASE LIMIT 16" }
+          { id: "2000s", title: "2000s Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year BETWEEN 2000 AND 2009 ORDER BY year DESC, title COLLATE NOCASE LIMIT 16" },
+          { id: "1990s", title: "1990s Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year BETWEEN 1990 AND 1999 ORDER BY year DESC, title COLLATE NOCASE LIMIT 16" },
+          { id: "1980s", title: "1980s Movies", sql: "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE year BETWEEN 1980 AND 1989 ORDER BY year DESC, title COLLATE NOCASE LIMIT 16" }
         ];
         const categories = await env.CINORA_DB.prepare("SELECT substr(s.folder, 1, instr(s.folder, '/') - 1) AS category, COUNT(DISTINCT m.id) AS total FROM sources s JOIN movies m ON m.id = s.movie_id WHERE instr(s.folder, '/') > 0 GROUP BY category HAVING total >= 4 ORDER BY total DESC LIMIT 8").all();
         for (const item of (categories.results || [])) { const category = String(item.category || "").trim(); if (category) definitions.push({ id: "category-" + normalizeTitle(category).replace(/ /g, "-"), title: category.replace(/-/g, " ") + " Movies", sql: "SELECT m.id, m.title, m.year, m.source_count, m.tmdb_json FROM movies m JOIN sources s ON s.movie_id = m.id WHERE s.folder LIKE ? GROUP BY m.id ORDER BY m.title COLLATE NOCASE LIMIT 16", params: [category + "/%"] }); }
