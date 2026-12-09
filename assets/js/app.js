@@ -101,8 +101,8 @@ async function loadTVCatalog(value="") {
     if(libraryCount)libraryCount.textContent=total.toLocaleString()+" TV shows";
     if(loadMoreButton)loadMoreButton.hidden=true;
   }catch(error){
-    if(value){movieGrid.hidden=false;movieGrid.innerHTML='<p class="empty-state">Could not load TV shows: '+escapeHtml(error.message||error)+'</p>';}
-    else if(shelves){shelves.hidden=false;shelves.innerHTML='<p class="empty-state">Could not load TV shows: '+escapeHtml(error.message||error)+'</p>';}
+    if(value){movieGrid.hidden=false;movieGrid.innerHTML='<p class="empty-state">'+escapeHtml(catalogueErrorMessage(error))+'</p>';}
+    else if(shelves){shelves.hidden=false;shelves.innerHTML='<p class="empty-state">'+escapeHtml(catalogueErrorMessage(error))+'</p>';}
   }
 }
 function renderMovies() {
@@ -114,6 +114,14 @@ function renderMovies() {
   if (libraryCount) libraryCount.textContent = query ? `${total.toLocaleString()} results` : `${total.toLocaleString()} movies`;
   if (loadMoreButton) loadMoreButton.hidden = !query || movies.length >= total;
 }
+function catalogueErrorMessage(error) {
+  const message = String(error?.message || error || "");
+  if (/D1_ERROR|daily row read limit|exceeded.*row read limit/i.test(message)) {
+    return "Site is under maintenance. Please check back soon.";
+  }
+  return message || "Something went wrong. Please try again later.";
+}
+
 async function loadShelves() {
   const shelves = document.querySelector('#shelvesContainer');
   if (!shelves) return;
@@ -128,7 +136,7 @@ async function loadShelves() {
     shelves.innerHTML = rows.length ? rows.map(shelf => `<section class="movie-shelf"><div class="shelf-heading"><h3>${escapeHtml(shelf.title)}</h3><span>${shelf.files.length} titles</span></div><div class="shelf-track">${shelf.files.map(movieCardMarkup).join('')}</div></section>`).join('') : '<p class="empty-state">Your movie shelves will appear here as the catalogue fills up.</p>';
   } catch (error) {
     console.error('Cinora shelves error:', error);
-    shelves.innerHTML = `<p class="empty-state">Could not load shelves: ${escapeHtml(error.message || error)}</p>`;
+    shelves.innerHTML = `<p class="empty-state">${escapeHtml(catalogueErrorMessage(error))}</p>`;
   }
 }
 async function loadCatalog(append=false) {
@@ -149,7 +157,7 @@ async function loadCatalog(append=false) {
     renderMovies();
   } catch (error) {
     console.error("Cinora catalogue error:", error);
-    if (!movies.length) movieGrid.innerHTML = `<p class="empty-state">The catalogue could not be loaded: ${escapeHtml(error.message || error)}</p>`;
+    if (!movies.length) movieGrid.innerHTML = `<p class="empty-state">${escapeHtml(catalogueErrorMessage(error))}</p>`;
     if (libraryCount) libraryCount.textContent = "Connection error";
   } finally { loading = false; }
 }
@@ -175,7 +183,7 @@ async function runSearch(value) {
     total = Number(payload.total) || 0;
     if(activeMode === "tv") loadTVCatalog(query); else { movies = searchMovies; renderMovies(); }
   } catch (error) {
-    searchResults.innerHTML = `<span class="search-hint">${escapeHtml(error.message || error)}</span>`;
+    searchResults.innerHTML = `<span class="search-hint">${escapeHtml(catalogueErrorMessage(error))}</span>`;
   }
 }
 
