@@ -367,7 +367,7 @@ export default {
           "rrr", "kgf chapter 1", "kgf chapter 2", "kantara",
           "kantara a legend chapter 1", "pushpa the rise", "pushpa the rule part 2",
           "salaar part 1 ceasefire", "kalki 2898 ad", "2 0", "enthiran", "robo",
-          "jailer", "jailer 2", "leo", "vikram", "master", "mersal", "bigil",
+          "jailer", "jailer 2", "drishyam 3", "leo", "vikram", "master", "mersal", "bigil",
           "ponniyin selvan part i", "ponniyin selvan part ii", "magadheera", "eega",
           "arundhati", "drishyam", "drishyam 2", "sita ramam", "hanuman",
           "rangasthalam", "ala vaikunthapurramuloo", "sarileru neekevvaru",
