@@ -361,6 +361,19 @@ export default {
         const batchLimit = Math.max(1, Math.min(12, Number(url.searchParams.get("limit")) || 8));
         const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' ORDER BY CASE WHEN rel_path = '2026' OR rel_path LIKE '%/2026' THEN 0 WHEN rel_path = '' THEN 1 ELSE 2 END, COALESCE(scanned_at, '1970-01-01') ASC, CASE WHEN rel_path = 'Hindi' OR rel_path LIKE 'Hindi/%' THEN 0 WHEN rel_path = 'Indian-Bangla' OR rel_path LIKE 'Indian-Bangla/%' THEN 1 ELSE 2 END, rel_path LIMIT ?").bind(batchLimit).all();
         let foldersScanned = 0, newSources = 0, existingSources = 0, failedFolders = 0, newMovies = 0;
+        const southIndianPicks = new Set([
+          "2018", "aavesham", "bramayugam", "manjummel boys", "maharaja",
+          "lucky baskhar", "pushpa the rule part 2", "marco", "devara part 1",
+          "dasara", "virupaksha", "ponniyin selvan part ii", "por thozhil",
+          "waltair veerayya", "bhagavanth kesari", "captain miller", "coolie",
+          "court state vs a nobody", "daaku maharaaj", "mark antony"
+        ].map(normalizeTitle));
+        const isSouthIndianPick = relPath => {
+          const parts = String(relPath || "").split("/").filter(Boolean);
+          if (parts[0] !== "South-Indian" || parts.length < 2) return true;
+          const folderName = parts[1].replace(/\s*\(\d{4}\)\s*$/, "");
+          return southIndianPicks.has(normalizeTitle(folderName));
+        };
         const videoExt = /\.(mp4|mkv|avi|mov|m4v|webm|mpg|mpeg|ts)$/i;
         const decode = value => { try { return decodeURIComponent(value.replace(/\+/g, " ")); } catch { return value; } };
         const qualityOf = name => {
@@ -377,7 +390,7 @@ export default {
           const year = folderMatch ? Number(folderMatch[2]) : (yearMatch ? Number(yearMatch[1]) : parsed.year);
           return { title: title || raw, year: year || null };
         };
-        for (const folder of (queued.results || [])) {
+        for (const folder of (queued.results || []).filter(folder => isSouthIndianPick(folder.rel_path))) {
           try {
             const response = await fetch(folder.url, { headers: { "User-Agent": "CinoraCatalogCrawler/1.0" } });
             if (!response.ok) throw new Error("Directory returned HTTP " + response.status);
@@ -396,6 +409,7 @@ export default {
               const pathName = child.pathname;
               const relative = decode(pathName.slice("/Movies/".length).replace(/\/$/, ""));
               if (pathName.endsWith("/")) {
+                if (folder.rel_path === "South-Indian" && !isSouthIndianPick(relative)) continue;
                 statements.push(env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, ?, ?, 'pending')")
                   .bind(child.href, folder.url, relative));
                 continue;
