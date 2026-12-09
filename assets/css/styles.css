@@ -418,3 +418,10 @@ body.player-open{overflow:hidden}
  .netflix-episode-copy p{font-size:10px}
  .netflix-episode-play{font-size:10px;padding:7px 10px}
 }
+
+
+/* TV catalogue grouped by TMDB network/platform */
+.tv-platform-shelf{padding-bottom:5px}
+.tv-platform-shelf .shelf-heading h3{font-size:20px}
+.tv-platform-shelf .shelf-heading h3:after{content:"";display:inline-block;width:5px;height:5px;margin:0 0 3px 8px;border-radius:50%;background:var(--red)}
+@media(max-width:620px){.tv-platform-shelf .shelf-heading h3{font-size:17px}}
