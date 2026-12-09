@@ -99,7 +99,7 @@ async function matchTmdbFile(file, env) {
   const parsed = parseMediaFilename(file);
   const cacheKey = parsed.media_type + "|" + normalizeTitle(parsed.query) + "|" + (parsed.year || "");
   const cached = tmdbSearchCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now() && (cached.match === null || (Array.isArray(cached.match.production_companies) && Array.isArray(cached.match.keywords)))) return { ...file, ...parsed, tmdb: cached.match };
+  if (cached && cached.expiresAt > Date.now() && (cached.match === null || (Array.isArray(cached.match.production_companies) && Array.isArray(cached.match.keywords) && (cached.match.media_type !== "tv" || Array.isArray(cached.match.networks))))) return { ...file, ...parsed, tmdb: cached.match };
 
   const query = new URLSearchParams({ query: parsed.query, include_adult: "false", language: "en-US" });
   if (parsed.year) query.set(parsed.media_type === "movie" ? "year" : "first_air_date_year", String(parsed.year));
@@ -157,9 +157,14 @@ async function matchTmdbFile(file, env) {
         origin_country: company.origin_country || ""
       }));
       result.keywords = (metadata.keywords?.keywords || metadata.keywords?.results || []).map(item => item.name).filter(Boolean);
+      if (parsed.media_type === "tv") {
+        result.networks = (metadata.networks || []).map(network => ({ id: network.id, name: network.name })).filter(network => network.name);
+        result.networks_checked = true;
+      }
     } catch {
       result.production_companies = [];
       result.keywords = [];
+      if (parsed.media_type === "tv") { result.networks = []; result.networks_checked = true; }
     }
   }
   tmdbSearchCache.set(cacheKey, { match: result, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
@@ -546,6 +551,20 @@ export default {
         const count=await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM tv_series"+where).bind(...params).first();
         const rows=await env.CINORA_DB.prepare("SELECT id,title,first_air_year,source_count,tmdb_json FROM tv_series"+where+" ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?").bind(...params,limit,(page-1)*limit).all();
         const files=(rows.results||[]).map(row=>{let tmdb=null;try{tmdb=row.tmdb_json?JSON.parse(row.tmdb_json):null;}catch{}return{id:row.id,title:row.title,year:row.first_air_year,source_count:row.source_count,tmdb};});
+        // Backfill network metadata for existing TV records, then persist it.
+        if(env.TMDB_API_READ_ACCESS_TOKEN){
+          const pending=files.filter(item=>item.tmdb?.id&&!Array.isArray(item.tmdb.networks));
+          for(let offset=0;offset<pending.length;offset+=5){
+            await Promise.all(pending.slice(offset,offset+5).map(async item=>{
+              try{
+                const detail=await tmdbRequest("/tv/"+item.tmdb.id,env);
+                item.tmdb.networks=(detail.networks||[]).map(network=>({id:network.id,name:network.name})).filter(network=>network.name);
+                item.tmdb.networks_checked=true;
+                await env.CINORA_DB.prepare("UPDATE tv_series SET tmdb_json=? WHERE id=?").bind(JSON.stringify(item.tmdb),item.id).run();
+              }catch(error){console.warn("TV platform lookup failed:",item.title,error?.message||error);}
+            }));
+          }
+        }
         return json({ok:true,total:Number(count?.total)||0,page,limit,files});
       }
       if(path.startsWith("/api/tv/source/")){
@@ -567,7 +586,7 @@ export default {
         if(!series)return json({ok:false,error:"TV series not found."},404);
         let tmdb=null;try{tmdb=series.tmdb_json?JSON.parse(series.tmdb_json):null;}catch{}
         if(tmdb?.id&&env.TMDB_API_READ_ACCESS_TOKEN){
-          try{const detail=await tmdbRequest("/tv/"+tmdb.id,env);tmdb={...tmdb,id:detail.id,media_type:"tv",name:detail.name,overview:detail.overview,poster_path:detail.poster_path,backdrop_path:detail.backdrop_path,first_air_date:detail.first_air_date,vote_average:detail.vote_average,genres:detail.genres||[],number_of_seasons:detail.number_of_seasons,number_of_episodes:detail.number_of_episodes};await env.CINORA_DB.prepare("UPDATE tv_series SET tmdb_json=? WHERE id=?").bind(JSON.stringify(tmdb),id).run();}catch(error){console.warn("TV TMDB details unavailable:",error.message);}
+          try{const detail=await tmdbRequest("/tv/"+tmdb.id,env);tmdb={...tmdb,id:detail.id,media_type:"tv",name:detail.name,overview:detail.overview,poster_path:detail.poster_path,backdrop_path:detail.backdrop_path,first_air_date:detail.first_air_date,vote_average:detail.vote_average,genres:detail.genres||[],number_of_seasons:detail.number_of_seasons,number_of_episodes:detail.number_of_episodes,networks:(detail.networks||[]).map(network=>({id:network.id,name:network.name}))};await env.CINORA_DB.prepare("UPDATE tv_series SET tmdb_json=? WHERE id=?").bind(JSON.stringify(tmdb),id).run();}catch(error){console.warn("TV TMDB details unavailable:",error.message);}
         }
         const seasons=await env.CINORA_DB.prepare("SELECT id,season_number,name,episode_count FROM tv_seasons WHERE series_id=? ORDER BY season_number").bind(id).all();
         const episodes=await env.CINORA_DB.prepare("SELECT e.id,e.season_number,e.episode_number,e.title,e.source_count,s.id AS source_id,s.quality,s.file_name FROM tv_episodes e LEFT JOIN tv_sources s ON s.episode_id=e.id WHERE e.series_id=? ORDER BY e.season_number,e.episode_number,s.id").bind(id).all();
