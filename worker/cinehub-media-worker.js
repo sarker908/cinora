@@ -371,7 +371,8 @@ export default {
         const isSouthIndianPick = relPath => {
           const parts = String(relPath || "").split("/").filter(Boolean);
           if (parts[0] !== "South-Indian" || parts.length < 2) return true;
-          const folderName = parts[1].replace(/\s*\(\d{4}\)\s*$/, "");
+          if (parts.length === 2) return ["2023", "2024", "2025"].includes(parts[1]);
+          const folderName = parts[2].replace(/\s*\(\d{4}\)\s*$/, "").replace(/\s*\[\d{4}\]\s*$/, "");
           return southIndianPicks.has(normalizeTitle(folderName));
         };
         const videoExt = /\.(mp4|mkv|avi|mov|m4v|webm|mpg|mpeg|ts)$/i;
