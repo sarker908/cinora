@@ -362,16 +362,30 @@ export default {
         const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' ORDER BY CASE WHEN rel_path = '2026' OR rel_path LIKE '%/2026' THEN 0 WHEN rel_path = '' THEN 1 ELSE 2 END, COALESCE(scanned_at, '1970-01-01') ASC, CASE WHEN rel_path = 'Hindi' OR rel_path LIKE 'Hindi/%' THEN 0 WHEN rel_path = 'Indian-Bangla' OR rel_path LIKE 'Indian-Bangla/%' THEN 1 ELSE 2 END, rel_path LIMIT ?").bind(batchLimit).all();
         let foldersScanned = 0, newSources = 0, existingSources = 0, failedFolders = 0, newMovies = 0;
         const southIndianPicks = new Set([
-          "2018", "aavesham", "bramayugam", "manjummel boys", "maharaja",
-          "lucky baskhar", "pushpa the rule part 2", "marco", "devara part 1",
-          "dasara", "virupaksha", "ponniyin selvan part ii", "por thozhil",
-          "waltair veerayya", "bhagavanth kesari", "captain miller", "coolie",
-          "court state vs a nobody", "daaku maharaaj", "mark antony"
+          "baahubali the beginning", "baahubali 2 the conclusion",
+          "bahubali the beginning", "bahubali 2 the conclusion",
+          "rrr", "kgf chapter 1", "kgf chapter 2", "kantara",
+          "kantara a legend chapter 1", "pushpa the rise", "pushpa the rule part 2",
+          "salaar part 1 ceasefire", "kalki 2898 ad", "2 0", "enthiran", "robo",
+          "jailer", "jailer 2", "leo", "vikram", "master", "mersal", "bigil",
+          "ponniyin selvan part i", "ponniyin selvan part ii", "magadheera", "eega",
+          "arundhati", "drishyam", "drishyam 2", "sita ramam", "hanuman",
+          "rangasthalam", "ala vaikunthapurramuloo", "sarileru neekevvaru",
+          "sarrainodu", "maharshi", "janatha garage", "temper", "vedalam",
+          "asuran", "soorarai pottru", "jai bhim", "kaithi", "vikram vedha",
+          "96", "super deluxe", "karnan", "vada chennai", "thuppakki",
+          "thani oruvan", "premam", "manjummel boys", "aavesham", "bramayugam",
+          "maharaja", "lucky baskhar", "marco", "devara part 1", "2018",
+          "premalu", "thudarum", "lokah chapter 1", "dasara", "virupaksha",
+          "por thozhil", "waltair veerayya", "bhagavanth kesari", "captain miller",
+          "coolie", "court state vs a nobody", "daaku maharaaj", "mark antony",
+          "the goat life", "bison kaalamaadan", "alappuzha gymkhana",
+          "retro", "good bad ugly", "tourist family"
         ].map(normalizeTitle));
         const isSouthIndianPick = relPath => {
           const parts = String(relPath || "").split("/").filter(Boolean);
           if (parts[0] !== "South-Indian" || parts.length < 2) return true;
-          if (parts.length === 2) return ["2023", "2024", "2025"].includes(parts[1]);
+          if (parts.length === 2) return parts[1] === "2000-2010" || /^20(0[0-9]|1[0-9]|2[0-6])$/.test(parts[1]);
           const folderName = parts[2].replace(/\s*\(\d{4}\)\s*$/, "").replace(/\s*\[\d{4}\]\s*$/, "");
           return southIndianPicks.has(normalizeTitle(folderName));
         };
