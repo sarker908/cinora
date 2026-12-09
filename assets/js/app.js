@@ -56,17 +56,54 @@ function tvCardMarkup(show) {
   const rating=show.tmdb?.vote_average ? "★ "+Number(show.tmdb.vote_average).toFixed(1) : (show.source_count||0)+" sources";
   return `<article class="movie-card" data-tv-id="${escapeHtml(show.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster?`<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">`:'<div class="streamtape-poster-fallback">CINORA</div>'}<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></article>`;
 }
+function tvPlatformName(networks) {
+  const names=(networks||[]).map(item=>typeof item==="string"?item:item?.name).filter(Boolean);
+  const rules=[
+    ["Netflix",/netflix/i],["Prime Video",/amazon prime|prime video/i],
+    ["Disney+ / Hotstar",/disney\+|disney plus|hotstar|jiohotstar/i],
+    ["HBO / Max",/hbo|max originals|max$/i],["Apple TV+",/apple tv/i],
+    ["Hulu",/hulu/i],["Paramount+",/paramount\+/i],["Peacock",/peacock/i],
+    ["SonyLIV",/sonyliv/i],["ZEE5",/zee5/i],["Hoichoi",/hoichoi/i],
+    ["Chorki",/chorki/i],["Viu",/^viu$/i],["iQIYI",/iqiyi/i],
+    ["Crunchyroll",/crunchyroll/i],["BBC iPlayer",/bbc iplayer/i]
+  ];
+  const matched=[...new Set(rules.filter(([,pattern])=>names.some(name=>pattern.test(name))).map(([label])=>label))];
+  return matched.length?matched:names.length?["Other Networks"]:["Platform Unknown"];
+}
+function renderTVShelves() {
+  const shelves=document.querySelector("#shelvesContainer");
+  if(!shelves)return;
+  const groups=new Map();
+  for(const show of tvShows)for(const platform of tvPlatformName(show.tmdb?.networks)){
+    if(!groups.has(platform))groups.set(platform,[]);
+    groups.get(platform).push(show);
+  }
+  const order=["Netflix","Prime Video","Disney+ / Hotstar","HBO / Max","Apple TV+","Hulu","Paramount+","Peacock","SonyLIV","ZEE5","Hoichoi","Chorki","Viu","iQIYI","Crunchyroll","BBC iPlayer","Other Networks","Platform Unknown"];
+  const rows=[...groups.entries()].sort((a,b)=>{
+    const ai=order.indexOf(a[0]),bi=order.indexOf(b[0]);
+    return (ai<0?999:ai)-(bi<0?999:bi)||a[0].localeCompare(b[0]);
+  });
+  shelves.hidden=false;movieGrid.hidden=true;
+  shelves.innerHTML=rows.length?rows.map(([name,items])=>'<section class="movie-shelf tv-platform-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+items.length+' series</span></div><div class="shelf-track">'+items.map(tvCardMarkup).join("")+'</div></section>').join(""):'<p class="empty-state">No TV series have been indexed yet.</p>';
+}
 async function loadTVCatalog(value="") {
-  const shelves=document.querySelector("#shelvesContainer"); if(shelves)shelves.hidden=true;
-  movieGrid.hidden=false; movieGrid.innerHTML='<p class="empty-state">Loading TV shows…</p>';
+  const shelves=document.querySelector("#shelvesContainer");
+  if(shelves)shelves.hidden=Boolean(value);
+  movieGrid.hidden=!value;
+  movieGrid.innerHTML='<p class="empty-state">Loading TV shows…</p>';
+  if(!value&&shelves)shelves.innerHTML='<p class="empty-state">Loading streaming platforms…</p>';
   try {
-    const response=await fetch(`${API_BASE}/api/tv/catalog?page=1&limit=48${value?"&q="+encodeURIComponent(value):""}`);
-    const payload=await response.json(); if(!response.ok||!payload.ok)throw new Error(payload.error||"Could not load TV shows.");
-    tvShows=payload.files||[]; total=Number(payload.total)||0;
-    movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(''):'<p class="empty-state">No TV shows found yet. The TV library is being scanned.</p>';
-    if(libraryCount)libraryCount.textContent=`${total.toLocaleString()} TV shows`;
+    const response=await fetch(API_BASE+"/api/tv/catalog?page=1&limit=48"+(value?"&q="+encodeURIComponent(value):""));
+    const payload=await response.json();if(!response.ok||!payload.ok)throw new Error(payload.error||"Could not load TV shows.");
+    tvShows=payload.files||[];total=Number(payload.total)||0;
+    if(value){movieGrid.hidden=false;movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(""):'<p class="empty-state">No matching TV shows found.</p>';}
+    else renderTVShelves();
+    if(libraryCount)libraryCount.textContent=total.toLocaleString()+" TV shows";
     if(loadMoreButton)loadMoreButton.hidden=true;
-  } catch(error){movieGrid.innerHTML=`<p class="empty-state">Could not load TV shows: ${escapeHtml(error.message||error)}</p>`;}
+  }catch(error){
+    if(value){movieGrid.hidden=false;movieGrid.innerHTML='<p class="empty-state">Could not load TV shows: '+escapeHtml(error.message||error)+'</p>';}
+    else if(shelves){shelves.hidden=false;shelves.innerHTML='<p class="empty-state">Could not load TV shows: '+escapeHtml(error.message||error)+'</p>';}
+  }
 }
 function renderMovies() {
   if (!movieGrid) return;
@@ -223,7 +260,7 @@ async function openTVDetails(id) {
   detailsModal.setAttribute("aria-hidden","false");
   document.body.classList.add("details-open");
   const eyebrow=document.querySelector("#detailsEyebrow");
-  if(eyebrow)eyebrow.textContent="NETFLIX SERIES";
+  if(eyebrow)eyebrow.textContent="TV SERIES";
   detailsTitle.textContent="Loading series…";
   detailsMeta.textContent="Loading series information…";
   detailsOverview.textContent="";
@@ -246,6 +283,7 @@ async function openTVDetails(id) {
     detailsMeta.innerHTML=[
       year?'<span class="tv-meta-year">'+escapeHtml(year)+'</span>':"",
       rating?'<span class="tv-meta-rating">★ '+escapeHtml(rating)+'/10</span>':"",
+      (tmdb.networks?.length?'<span>'+escapeHtml(tmdb.networks.map(network=>network.name).filter(Boolean).join(' · '))+'</span>':""),
       '<span>'+seasons.length+' '+(seasons.length===1?'Season':'Seasons')+'</span>',
       '<span>'+episodes.length+' Episodes</span>'
     ].filter(Boolean).join('<i></i>');
