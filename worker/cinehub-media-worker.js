@@ -226,7 +226,7 @@ export default {
         await env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, '', '', 'pending')")
           .bind("https://fs.plus.net.bd/Movies/").run();
         const batchLimit = 1;
-        const category = ["English", "Hindi", "Foreign", "Indian-Bangla"].includes(url.searchParams.get("category")) ? url.searchParams.get("category") : "English";
+        const category = ["English", "Hindi", "Foreign", "Indian-Bangla", "South-Indian", "Asian"].includes(url.searchParams.get("category")) ? url.searchParams.get("category") : "English";
         const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' AND (rel_path = ? OR rel_path LIKE ?) ORDER BY COALESCE(scanned_at, '1970-01-01') ASC, rel_path LIMIT 1").bind(category, category + "/%").all();
         let foldersScanned = 0, newSources = 0, existingSources = 0, failedFolders = 0, newMovies = 0;
         const southIndianPicks = new Set([
@@ -657,7 +657,7 @@ export default {
       }
 
       const scheduledUtcHour = new Date(controller.scheduledTime).getUTCHours();
-      const categoryByUtcHour = { 0: "English", 6: "Hindi", 12: "Foreign", 18: "Indian-Bangla" };
+      const categoryByUtcHour = { 0: "English", 4: "Hindi", 8: "Foreign", 12: "Indian-Bangla", 16: "South-Indian", 20: "Asian" };
       const category = categoryByUtcHour[scheduledUtcHour];
       if (!category) {
         console.log("Cinora scheduled scan skipped: no category assigned to UTC hour", scheduledUtcHour);
