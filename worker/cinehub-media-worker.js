@@ -225,8 +225,8 @@ export default {
         if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         await env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, '', '', 'pending')")
           .bind("https://fs.plus.net.bd/Movies/").run();
-        const batchLimit = Math.max(1, Math.min(12, Number(url.searchParams.get("limit")) || 8));
-        const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' ORDER BY CASE WHEN rel_path = '2026' OR rel_path LIKE '%/2026' THEN 0 WHEN rel_path = '' THEN 1 ELSE 2 END, COALESCE(scanned_at, '1970-01-01') ASC, CASE WHEN rel_path = 'Hindi' OR rel_path LIKE 'Hindi/%' THEN 0 WHEN rel_path = 'Indian-Bangla' OR rel_path LIKE 'Indian-Bangla/%' THEN 1 ELSE 2 END, rel_path LIMIT ?").bind(batchLimit).all();
+        const batchLimit = 1;
+        const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' AND (rel_path = 'English' OR rel_path LIKE 'English/%') ORDER BY COALESCE(scanned_at, '1970-01-01') ASC, rel_path LIMIT 1").all();
         let foldersScanned = 0, newSources = 0, existingSources = 0, failedFolders = 0, newMovies = 0;
         const southIndianPicks = new Set([
           "baahubali the beginning", "baahubali 2 the conclusion",
@@ -656,8 +656,8 @@ export default {
       }
 
       let batches = 0;
-      while (batches < 30 && Date.now() - startedAt < 6 * 60 * 1000) {
-        const response = await fetch(workerUrl + "/api/catalog/sync?limit=12");
+      while (batches < 1 && Date.now() - startedAt < 6 * 60 * 1000) {
+        const response = await fetch(workerUrl + "/api/catalog/sync?limit=1");
         const payload = await response.json().catch(() => ({}));
         if (response.status === 429) {
           await new Promise(resolve => setTimeout(resolve, Math.max(3, Number(payload.retry_after_seconds) || 10) * 1000));
