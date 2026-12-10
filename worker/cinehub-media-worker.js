@@ -526,8 +526,9 @@ export default {
         return new Response(request.method==="HEAD"?null:upstream.body,{status:upstream.status,statusText:upstream.statusText,headers});
       }
       if(path.startsWith("/api/tv/")&&path!=="/api/tv/sync"&&path!=="/api/tv/catalog"){
-        if(!env.CINORA_DB)return json({ok:false,error:"Cinora D1 database is not connected."},503);
         const id=decodeURIComponent(path.slice("/api/tv/".length));
+        const cachedSeries=await getPlaybackCache(env,"series:"+id);
+        if(!env.CINORA_DB)return cachedSeries?json(cachedSeries):json({ok:false,error:"Series details are not cached and D1 is unavailable."},503);
         const series=await env.CINORA_DB.prepare("SELECT id,title,first_air_year,source_count,tmdb_json FROM tv_series WHERE id=?").bind(id).first();
         if(!series)return json({ok:false,error:"TV series not found."},404);
         let tmdb=null;try{tmdb=series.tmdb_json?JSON.parse(series.tmdb_json):null;}catch{}
@@ -536,7 +537,10 @@ export default {
         }
         const seasons=await env.CINORA_DB.prepare("SELECT id,season_number,name,episode_count FROM tv_seasons WHERE series_id=? ORDER BY season_number").bind(id).all();
         const episodes=await env.CINORA_DB.prepare("SELECT e.id,e.season_number,e.episode_number,e.title,e.source_count,s.id AS source_id,s.quality,s.file_name FROM tv_episodes e LEFT JOIN tv_sources s ON s.episode_id=e.id WHERE e.series_id=? ORDER BY e.season_number,e.episode_number,s.id").bind(id).all();
-        return json({ok:true,series:{id:series.id,title:series.title,year:series.first_air_year,source_count:series.source_count,tmdb},seasons:seasons.results||[],episodes:episodes.results||[]});
+        const payload={ok:true,series:{id:series.id,title:series.title,year:series.first_air_year,source_count:series.source_count,tmdb},seasons:seasons.results||[],episodes:episodes.results||[]};
+        await putPlaybackCache(env,"series:"+id,payload);
+        for(const episode of (episodes.results||[])){if(episode.source_id&&episode.file_name){const sourceRow=await env.CINORA_DB.prepare("SELECT url,file_name FROM tv_sources WHERE id=?").bind(Number(episode.source_id)).first();if(sourceRow?.url)await putPlaybackCache(env,"source:tv:"+episode.source_id,sourceRow);}}
+        return json(payload);
       }
 
       if (path === "/api/catalog/shelves") {
@@ -659,8 +663,9 @@ export default {
         return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers });
       }
       if (path.startsWith("/api/catalog/")) {
-        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         const id = decodeURIComponent(path.slice("/api/catalog/".length));
+        const cachedMovie=await getPlaybackCache(env,"movie:"+id);
+        if (!env.CINORA_DB) return cachedMovie?json(cachedMovie):json({ ok: false, error: "Movie details are not cached and D1 is unavailable." }, 503);
         const row = await env.CINORA_DB.prepare(
           "SELECT id, title, year, source_count, tmdb_json FROM movies WHERE id = ?"
         ).bind(id).first();
@@ -669,14 +674,17 @@ export default {
         const sourceResult = await env.CINORA_DB.prepare(
           "SELECT id, quality, file_name FROM sources WHERE movie_id = ? ORDER BY CASE quality WHEN '2160p' THEN 1 WHEN '1080p' THEN 2 WHEN '720p' THEN 3 WHEN '480p' THEN 4 ELSE 5 END, file_name COLLATE NOCASE"
         ).bind(id).all();
-        return json({
+        const payload={
           ok: true,
           movie: {
             id: movie.id, title: movie.title, year: movie.year,
             source_count: movie.source_count, tmdb: movie.tmdb || null
           },
           sources: sourceResult.results || []
-        });
+        };
+        await putPlaybackCache(env,"movie:"+id,payload);
+        for(const source of (sourceResult.results||[])){if(source.id){const sourceRow=await env.CINORA_DB.prepare("SELECT url,file_name FROM sources WHERE id=?").bind(Number(source.id)).first();if(sourceRow?.url)await putPlaybackCache(env,"source:movie:"+source.id,sourceRow);}}
+        return json(payload);
       }
 
       if (path === "/api/tmdb/details") {
