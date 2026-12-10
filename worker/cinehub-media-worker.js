@@ -226,7 +226,8 @@ export default {
         await env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, '', '', 'pending')")
           .bind("https://fs.plus.net.bd/Movies/").run();
         const batchLimit = 1;
-        const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' AND (rel_path = 'English' OR rel_path LIKE 'English/%') ORDER BY COALESCE(scanned_at, '1970-01-01') ASC, rel_path LIMIT 1").all();
+        const category = ["English", "Hindi", "Foreign", "Indian-Bangla"].includes(url.searchParams.get("category")) ? url.searchParams.get("category") : "English";
+        const queued = await env.CINORA_DB.prepare("SELECT url, rel_path FROM crawl_queue WHERE status = 'pending' AND (rel_path = ? OR rel_path LIKE ?) ORDER BY COALESCE(scanned_at, '1970-01-01') ASC, rel_path LIMIT 1").bind(category, category + "/%").all();
         let foldersScanned = 0, newSources = 0, existingSources = 0, failedFolders = 0, newMovies = 0;
         const southIndianPicks = new Set([
           "baahubali the beginning", "baahubali 2 the conclusion",
@@ -655,9 +656,16 @@ export default {
         console.log("Cinora current-year movie folders queued", JSON.stringify({ currentYear, changes: refreshed.meta?.changes || 0 }));
       }
 
+      const scheduledUtcHour = new Date(controller.scheduledTime).getUTCHours();
+      const categoryByUtcHour = { 0: "English", 6: "Hindi", 12: "Foreign", 18: "Indian-Bangla" };
+      const category = categoryByUtcHour[scheduledUtcHour];
+      if (!category) {
+        console.log("Cinora scheduled scan skipped: no category assigned to UTC hour", scheduledUtcHour);
+        return;
+      }
       let batches = 0;
       while (batches < 1 && Date.now() - startedAt < 6 * 60 * 1000) {
-        const response = await fetch(workerUrl + "/api/catalog/sync?limit=1");
+        const response = await fetch(workerUrl + "/api/catalog/sync?limit=1&category=" + encodeURIComponent(category));
         const payload = await response.json().catch(() => ({}));
         if (response.status === 429) {
           await new Promise(resolve => setTimeout(resolve, Math.max(3, Number(payload.retry_after_seconds) || 10) * 1000));
@@ -672,7 +680,7 @@ export default {
         }
         await new Promise(resolve => setTimeout(resolve, 11000));
       }
-      console.log("Cinora scheduled movie-only scan finished",JSON.stringify({movieBatches:batches}));
+      console.log("Cinora scheduled category scan finished",JSON.stringify({category,scheduledUtcHour,movieBatches:batches}));
     })().catch(error => console.error("Cinora scheduled catalog rescan failed:", error)));
   }
 };
