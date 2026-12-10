@@ -1028,9 +1028,21 @@ export default {
     ctx.waitUntil((async () => {
       const startedAt = Date.now();
       const workerUrl = "https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
-      // Do not reset completed folders or force the root back into the queue.
-      // The sync endpoint uses INSERT OR IGNORE, so only never-visited pending
-      // folders are processed. Completed folders remain completed.
+      // Ensure the initial movie-library scan is seeded once.
+      await env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES ('https://fs.plus.net.bd/Movies/', '', '', 'pending')").run();
+
+      // While any first-time folders remain pending, finish the full library.
+      // Once the queue is complete, revisit only this calendar year's subtree.
+      const pendingBefore = await env.CINORA_DB.prepare("SELECT COUNT(*) AS count FROM crawl_queue WHERE status = 'pending'").first();
+      if (Number(pendingBefore?.count || 0) === 0) {
+        const currentYear = String(new Date().getUTCFullYear());
+        const yearLike = currentYear + "/%";
+        const refreshed = await env.CINORA_DB.prepare(
+          "UPDATE crawl_queue SET status = 'pending', attempts = 0, error = NULL WHERE status = 'done' AND (rel_path = ? OR rel_path LIKE ?)"
+        ).bind(currentYear, yearLike).run();
+        console.log("Cinora current-year movie folders queued", JSON.stringify({ currentYear, changes: refreshed.meta?.changes || 0 }));
+      }
+
       let batches = 0;
       while (batches < 30 && Date.now() - startedAt < 6 * 60 * 1000) {
         const response = await fetch(workerUrl + "/api/catalog/sync?limit=12");
