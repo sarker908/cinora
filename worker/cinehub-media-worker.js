@@ -11,6 +11,43 @@ const mediaCache = new Map();
 const tmdbSearchCache = new Map();
 const tmdbDetailCache = new Map();
 
+const D1_USAGE_LIMIT = 3750000;
+const D1_USAGE_ACCOUNT_ID = "81de37a2e696a70ddb3bb354134bd44a";
+const D1_USAGE_DATABASE_ID = "69b78b8b-a60e-4882-a6df-bc8f166d6e72";
+let d1UsageCache = null;
+
+async function getD1Usage(env) {
+  if (!env.D1_USAGE_API_TOKEN) return { ok: false, error: "D1 usage monitor token is not configured." };
+  if (d1UsageCache && d1UsageCache.expiresAt > Date.now()) return d1UsageCache.value;
+  try {
+    const now = new Date();
+    const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+    const params = new URLSearchParams({
+      order_by: "rows_read", database_name: "cinora_catalog", exact: "true",
+      since, until: now.toISOString(), limit: "100"
+    });
+    const response = await fetch(
+      "https://api.cloudflare.com/client/v4/accounts/" + D1_USAGE_ACCOUNT_ID + "/d1/insights/databases?" + params.toString(),
+      { headers: { Authorization: "Bearer " + env.D1_USAGE_API_TOKEN, Accept: "application/json" } }
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) throw new Error("Cloudflare D1 usage check failed (HTTP " + response.status + ").");
+    const database = (data.result || []).find(item => item.database_id === D1_USAGE_DATABASE_ID);
+    const rowsRead = Math.max(0, Number(database?.rows_read) || 0);
+    const value = {
+      ok: true, database: "cinora_catalog", rowsRead, threshold: D1_USAGE_LIMIT,
+      percentage: Number((rowsRead / D1_USAGE_LIMIT * 100).toFixed(1)),
+      remainingUntilPause: Math.max(0, D1_USAGE_LIMIT - rowsRead),
+      paused: rowsRead >= D1_USAGE_LIMIT, windowStart: since, checkedAt: now.toISOString()
+    };
+    d1UsageCache = { value, expiresAt: Date.now() + 30000 };
+    return value;
+  } catch (error) {
+    return { ok: false, error: error?.message || "Unable to verify D1 usage." };
+  }
+}
+
+
 function normalizeTitle(value) {
   return String(value || "").toLowerCase()
     .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
@@ -208,6 +245,32 @@ export default {
     const path = url.pathname;
 
     try {
+
+      if (path === "/api/d1/usage") {
+        const usage = await getD1Usage(env);
+        if (!usage.ok) return json({ ok: false, protection: "fail-closed", error: usage.error }, 503);
+        return json({ ok: true, protection: "enabled", ...usage });
+      }
+
+      // Protect all D1-backed API routes. Usage and TMDB-only routes remain available.
+      if (path.startsWith("/api/") && !path.startsWith("/api/tmdb/")) {
+        const usage = await getD1Usage(env);
+        if (!usage.ok) return json({ ok: false, protection: "fail-closed", error: usage.error }, 503);
+        if (usage.paused) {
+          const now = new Date();
+          const resetsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
+          return json({
+            ok: false,
+            error: "Cinora is paused because D1 daily row reads reached the 75% safety limit.",
+            protection: "paused",
+            rowsRead: usage.rowsRead,
+            threshold: usage.threshold,
+            percentage: usage.percentage,
+            resetsAt
+          }, 429);
+        }
+      }
+
       if (path === "/" || path === "/health") {
         return json({
           ok: true,
@@ -635,6 +698,15 @@ export default {
   },
   scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
+      const budget = await getD1Usage(env);
+      if (!budget.ok) {
+        console.error("Cinora scheduled scan held: D1 usage could not be verified.", budget.error);
+        return;
+      }
+      if (budget.paused) {
+        console.log("Cinora scheduled scan paused at D1 75% safety threshold.", JSON.stringify({ rowsRead: budget.rowsRead, threshold: budget.threshold, percentage: budget.percentage }));
+        return;
+      }
       const startedAt = Date.now();
       const workerUrl = "https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
       // Ensure the initial movie-library scan is seeded once.
