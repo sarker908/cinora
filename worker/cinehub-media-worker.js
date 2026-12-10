@@ -537,7 +537,7 @@ export default {
         }
         const seasons=await env.CINORA_DB.prepare("SELECT id,season_number,name,episode_count FROM tv_seasons WHERE series_id=? ORDER BY season_number").bind(id).all();
         const episodes=await env.CINORA_DB.prepare("SELECT e.id,e.season_number,e.episode_number,e.title,e.source_count,s.id AS source_id,s.quality,s.file_name,s.url AS source_url FROM tv_episodes e LEFT JOIN tv_sources s ON s.episode_id=e.id WHERE e.series_id=? ORDER BY e.season_number,e.episode_number,s.id").bind(id).all();
-        const payload={ok:true,series:{id:series.id,title:series.title,year:series.first_air_year,source_count:series.source_count,tmdb},seasons:seasons.results||[],episodes:episodes.results||[]};
+        const payload={ok:true,series:{id:series.id,title:series.title,year:series.first_air_year,source_count:series.source_count,tmdb},seasons:seasons.results||[],episodes:(episodes.results||[]).map(({source_url,...episode})=>episode)};
         await putPlaybackCache(env,"series:"+id,payload);
         for(const episode of (episodes.results||[])){if(episode.source_id&&episode.source_url)await putPlaybackCache(env,"source:tv:"+episode.source_id,{url:episode.source_url,file_name:episode.file_name});}
         return json(payload);
@@ -718,6 +718,14 @@ export default {
         path,
         message: error instanceof Error ? error.message : String(error)
       }));
+      if (path.startsWith("/api/tv/") && path !== "/api/tv/sync" && path !== "/api/tv/catalog") {
+        const cached = await getPlaybackCache(env, "series:" + decodeURIComponent(path.slice("/api/tv/".length)));
+        if (cached) return json(cached);
+      }
+      if (path.startsWith("/api/catalog/") && !path.startsWith("/api/catalog/source/")) {
+        const cached = await getPlaybackCache(env, "movie:" + decodeURIComponent(path.slice("/api/catalog/".length)));
+        if (cached) return json(cached);
+      }
       return json({ ok: false, error: error instanceof Error ? error.message : "Unexpected upstream error" }, 502);
     }
   },
