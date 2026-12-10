@@ -1028,8 +1028,9 @@ export default {
     ctx.waitUntil((async () => {
       const startedAt = Date.now();
       const workerUrl = "https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
-      await env.CINORA_DB.prepare("UPDATE crawl_queue SET status = 'pending', attempts = 0, error = NULL WHERE status = 'done'").run();
-      await env.CINORA_DB.prepare("INSERT INTO crawl_queue (url, parent_url, rel_path, status) VALUES ('https://fs.plus.net.bd/Movies/', '', '', 'pending') ON CONFLICT(url) DO UPDATE SET status = 'pending', attempts = 0, error = NULL").run();
+      // Do not reset completed folders or force the root back into the queue.
+      // The sync endpoint uses INSERT OR IGNORE, so only never-visited pending
+      // folders are processed. Completed folders remain completed.
       let batches = 0;
       while (batches < 30 && Date.now() - startedAt < 6 * 60 * 1000) {
         const response = await fetch(workerUrl + "/api/catalog/sync?limit=12");
@@ -1047,20 +1048,7 @@ export default {
         }
         await new Promise(resolve => setTimeout(resolve, 11000));
       }
-      await env.CINORA_DB.prepare("UPDATE tv_crawl_queue SET status='pending',attempts=0,error=NULL WHERE status='done'").run();
-      await env.CINORA_DB.prepare("INSERT INTO tv_crawl_queue (url,parent_url,rel_path,status) VALUES ('https://fs.plus.net.bd/TV-Series/','','','pending') ON CONFLICT(url) DO UPDATE SET status='pending',attempts=0,error=NULL").run();
-      let tvBatches=0;
-      while(tvBatches<30 && Date.now()-startedAt<12*60*1000){
-        const response=await fetch(workerUrl+"/api/tv/sync?limit=12");
-        const payload=await response.json().catch(()=>({}));
-        if(response.status===429){await new Promise(resolve=>setTimeout(resolve,Math.max(3,Number(payload.retry_after_seconds)||10)*1000));continue;}
-        if(!response.ok||!payload.ok)throw new Error(payload.error||"Scheduled TV catalog sync failed");
-        tvBatches++;
-        const pending=(payload.queue||[]).filter(item=>item.status==="pending").reduce((sum,item)=>sum+Number(item.count||0),0);
-        if(pending===0){console.log("Cinora scheduled TV catalog rescan complete",JSON.stringify({batches:tvBatches,totals:payload.totals}));break;}
-        await new Promise(resolve=>setTimeout(resolve,11000));
-      }
-      console.log("Cinora scheduled catalog rescan finished",JSON.stringify({movieBatches:batches,tvBatches}));
+      console.log("Cinora scheduled movie-only scan finished",JSON.stringify({movieBatches:batches}));
     })().catch(error => console.error("Cinora scheduled catalog rescan failed:", error)));
   }
 };
