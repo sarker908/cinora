@@ -16,6 +16,37 @@ const D1_USAGE_ACCOUNT_ID = "81de37a2e696a70ddb3bb354134bd44a";
 const D1_USAGE_DATABASE_ID = "69b78b8b-a60e-4882-a6df-bc8f166d6e72";
 let d1UsageCache = null;
 
+async function getPlaybackCache(env, key) {
+  if (!env.CINORA_PLAYBACK) return null;
+  try { return await env.CINORA_PLAYBACK.get(key, "json"); } catch { return null; }
+}
+
+async function putPlaybackCache(env, key, value) {
+  if (!env.CINORA_PLAYBACK || !value) return;
+  try { await env.CINORA_PLAYBACK.put(key, JSON.stringify(value)); } catch (error) {
+    console.warn("Cinora playback cache write failed:", error?.message || error);
+  }
+}
+
+async function resolvePlaybackSource(env, mediaType, sourceId) {
+  const key = "source:" + mediaType + ":" + sourceId;
+  try {
+    if (!env.CINORA_DB) throw new Error("D1 unavailable");
+    const table = mediaType === "tv" ? "tv_sources" : "sources";
+    const source = await env.CINORA_DB.prepare("SELECT url,file_name FROM " + table + " WHERE id=?").bind(Number(sourceId)).first();
+    if (source?.url) {
+      const parsed = new URL(source.url);
+      const allowedRoot = mediaType === "tv" ? "/TV-Series/" : "/Movies/";
+      if (parsed.protocol !== "https:" || parsed.hostname !== "fs.plus.net.bd" || !parsed.pathname.startsWith(allowedRoot)) return null;
+      await putPlaybackCache(env, key, source);
+      return source;
+    }
+  } catch (error) {
+    console.warn("Cinora D1 source lookup failed; trying playback cache:", error?.message || error);
+  }
+  return await getPlaybackCache(env, key);
+}
+
 async function getD1Usage(env) {
   if (!env.D1_USAGE_API_TOKEN) return { ok: false, error: "D1 usage monitor token is not configured." };
   if (d1UsageCache && d1UsageCache.expiresAt > Date.now()) return d1UsageCache.value;
@@ -252,24 +283,8 @@ export default {
         return json({ ok: true, protection: "enabled", ...usage });
       }
 
-      // Protect all D1-backed API routes. Usage and TMDB-only routes remain available.
-      if (path.startsWith("/api/") && !path.startsWith("/api/tmdb/")) {
-        const usage = await getD1Usage(env);
-        if (!usage.ok) return json({ ok: false, protection: "fail-closed", error: usage.error }, 503);
-        if (usage.paused) {
-          const now = new Date();
-          const resetsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
-          return json({
-            ok: false,
-            error: "Cinora is paused because D1 daily row reads reached the 75% safety limit.",
-            protection: "paused",
-            rowsRead: usage.rowsRead,
-            threshold: usage.threshold,
-            percentage: usage.percentage,
-            resetsAt
-          }, 429);
-        }
-      }
+      // D1 quota protection is applied to scanner endpoints only.
+      // Catalog browsing and playback must remain available while quota remains.
 
       if (path === "/" || path === "/health") {
         return json({
@@ -279,6 +294,12 @@ export default {
       }
 
 
+
+      if (path === "/api/catalog/sync" || path === "/api/tv/sync") {
+        const budget = await getD1Usage(env);
+        if (!budget.ok) return json({ ok:false, protection:"fail-closed", error:"Scanner held because D1 usage could not be verified." },503);
+        if (budget.paused) return json({ok:false,protection:"paused",error:"Automatic and manual scanning are paused at the 75% D1 safety threshold.",rowsRead:budget.rowsRead,threshold:budget.threshold,percentage:budget.percentage},429);
+      }
 
       if (path === "/api/catalog/sync") {
         if (!["GET", "POST"].includes(request.method)) return json({ ok: false, error: "Use GET or POST for catalog sync." }, 405);
@@ -494,10 +515,9 @@ export default {
         return json({ok:true,total:Number(count?.total)||0,page,limit,files});
       }
       if(path.startsWith("/api/tv/source/")){
-        if(!env.CINORA_DB)return json({ok:false,error:"Cinora D1 database is not connected."},503);
         const sourceId=path.slice("/api/tv/source/".length);if(!/^\d{1,12}$/.test(sourceId))return json({ok:false,error:"Invalid source ID."},400);
-        const source=await env.CINORA_DB.prepare("SELECT url,file_name FROM tv_sources WHERE id=?").bind(Number(sourceId)).first();
-        if(!source?.url)return json({ok:false,error:"Episode source not found."},404);
+        const source=await resolvePlaybackSource(env,"tv",sourceId);
+        if(!source?.url)return json({ok:false,error:"Episode source is not cached and D1 is unavailable."},503);
         const sourceUrl=new URL(source.url);if(sourceUrl.protocol!=="https:"||sourceUrl.hostname!=="fs.plus.net.bd"||!sourceUrl.pathname.startsWith("/TV-Series/"))return json({ok:false,error:"Unsupported TV source host."},403);
         const headersIn=new Headers({"User-Agent":"Mozilla/5.0 CinoraPlayer/1.0"});const range=request.headers.get("Range");if(range)headersIn.set("Range",range);
         const upstream=await fetch(sourceUrl.toString(),{method:request.method==="HEAD"?"HEAD":"GET",headers:headersIn,redirect:"follow"});
@@ -574,13 +594,11 @@ export default {
       }
 
       if (path === "/api/player/tracks" || path === "/api/player/subtitle") {
-        if (!env.CINORA_DB) return json({ok:false,error:"Cinora D1 database is not connected."},503);
         const mediaType=url.searchParams.get("type")==="tv"?"tv":"movie";
         const sourceId=url.searchParams.get("id")||"";
         if(!/^\d{1,12}$/.test(sourceId))return json({ok:false,error:"Invalid source ID."},400);
-        const table=mediaType==="tv"?"tv_sources":"sources";
-        const source=await env.CINORA_DB.prepare("SELECT url,file_name FROM "+table+" WHERE id=?").bind(Number(sourceId)).first();
-        if(!source?.url)return json({ok:false,error:"Media source not found."},404);
+        const source=await resolvePlaybackSource(env,mediaType,sourceId);
+        if(!source?.url)return json({ok:false,error:"Media source is not cached and D1 is unavailable."},503);
         const sourceUrl=new URL(source.url);
         const allowedRoot=mediaType==="tv"?"/TV-Series/":"/Movies/";
         if(sourceUrl.protocol!=="https:"||sourceUrl.hostname!=="fs.plus.net.bd"||!sourceUrl.pathname.startsWith(allowedRoot))return json({ok:false,error:"Unsupported media source."},403);
@@ -623,11 +641,10 @@ export default {
       }
 
       if (path.startsWith("/api/catalog/source/")) {
-        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         const sourceId = path.slice("/api/catalog/source/".length);
         if (!/^\d{1,12}$/.test(sourceId)) return json({ ok: false, error: "Invalid source ID." }, 400);
-        const source = await env.CINORA_DB.prepare("SELECT url, file_name FROM sources WHERE id = ?").bind(Number(sourceId)).first();
-        if (!source?.url) return json({ ok: false, error: "Movie source not found." }, 404);
+        const source = await resolvePlaybackSource(env,"movie",sourceId);
+        if (!source?.url) return json({ ok: false, error: "Movie source is not cached and D1 is unavailable." }, 503);
         const sourceUrl = new URL(source.url);
         if (sourceUrl.protocol !== "https:" || sourceUrl.hostname !== "fs.plus.net.bd" || !sourceUrl.pathname.startsWith("/Movies/")) return json({ ok: false, error: "Unsupported movie source host." }, 403);
         const upstreamHeaders = new Headers({ "User-Agent": "Mozilla/5.0 CinoraPlayer/1.0" });
