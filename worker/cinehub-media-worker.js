@@ -536,10 +536,10 @@ export default {
           try{const detail=await tmdbRequest("/tv/"+tmdb.id,env);tmdb={...tmdb,id:detail.id,media_type:"tv",name:detail.name,overview:detail.overview,poster_path:detail.poster_path,backdrop_path:detail.backdrop_path,first_air_date:detail.first_air_date,vote_average:detail.vote_average,genres:detail.genres||[],number_of_seasons:detail.number_of_seasons,number_of_episodes:detail.number_of_episodes,networks:(detail.networks||[]).map(network=>({id:network.id,name:network.name}))};await env.CINORA_DB.prepare("UPDATE tv_series SET tmdb_json=? WHERE id=?").bind(JSON.stringify(tmdb),id).run();}catch(error){console.warn("TV TMDB details unavailable:",error.message);}
         }
         const seasons=await env.CINORA_DB.prepare("SELECT id,season_number,name,episode_count FROM tv_seasons WHERE series_id=? ORDER BY season_number").bind(id).all();
-        const episodes=await env.CINORA_DB.prepare("SELECT e.id,e.season_number,e.episode_number,e.title,e.source_count,s.id AS source_id,s.quality,s.file_name FROM tv_episodes e LEFT JOIN tv_sources s ON s.episode_id=e.id WHERE e.series_id=? ORDER BY e.season_number,e.episode_number,s.id").bind(id).all();
+        const episodes=await env.CINORA_DB.prepare("SELECT e.id,e.season_number,e.episode_number,e.title,e.source_count,s.id AS source_id,s.quality,s.file_name,s.url AS source_url FROM tv_episodes e LEFT JOIN tv_sources s ON s.episode_id=e.id WHERE e.series_id=? ORDER BY e.season_number,e.episode_number,s.id").bind(id).all();
         const payload={ok:true,series:{id:series.id,title:series.title,year:series.first_air_year,source_count:series.source_count,tmdb},seasons:seasons.results||[],episodes:episodes.results||[]};
         await putPlaybackCache(env,"series:"+id,payload);
-        for(const episode of (episodes.results||[])){if(episode.source_id&&episode.file_name){const sourceRow=await env.CINORA_DB.prepare("SELECT url,file_name FROM tv_sources WHERE id=?").bind(Number(episode.source_id)).first();if(sourceRow?.url)await putPlaybackCache(env,"source:tv:"+episode.source_id,sourceRow);}}
+        for(const episode of (episodes.results||[])){if(episode.source_id&&episode.source_url)await putPlaybackCache(env,"source:tv:"+episode.source_id,{url:episode.source_url,file_name:episode.file_name});}
         return json(payload);
       }
 
@@ -672,7 +672,7 @@ export default {
         if (!row) return json({ ok: false, error: "Title not found." }, 404);
         const movie = await enrichCatalogMovie(row, env);
         const sourceResult = await env.CINORA_DB.prepare(
-          "SELECT id, quality, file_name FROM sources WHERE movie_id = ? ORDER BY CASE quality WHEN '2160p' THEN 1 WHEN '1080p' THEN 2 WHEN '720p' THEN 3 WHEN '480p' THEN 4 ELSE 5 END, file_name COLLATE NOCASE"
+          "SELECT id, quality, file_name, url FROM sources WHERE movie_id = ? ORDER BY CASE quality WHEN '2160p' THEN 1 WHEN '1080p' THEN 2 WHEN '720p' THEN 3 WHEN '480p' THEN 4 ELSE 5 END, file_name COLLATE NOCASE"
         ).bind(id).all();
         const payload={
           ok: true,
@@ -680,10 +680,10 @@ export default {
             id: movie.id, title: movie.title, year: movie.year,
             source_count: movie.source_count, tmdb: movie.tmdb || null
           },
-          sources: sourceResult.results || []
+          sources: (sourceResult.results || []).map(({url,...source})=>source)
         };
         await putPlaybackCache(env,"movie:"+id,payload);
-        for(const source of (sourceResult.results||[])){if(source.id){const sourceRow=await env.CINORA_DB.prepare("SELECT url,file_name FROM sources WHERE id=?").bind(Number(source.id)).first();if(sourceRow?.url)await putPlaybackCache(env,"source:movie:"+source.id,sourceRow);}}
+        for(const source of (sourceResult.results||[])){if(source.id&&source.url)await putPlaybackCache(env,"source:movie:"+source.id,{url:source.url,file_name:source.file_name});}
         return json(payload);
       }
 
