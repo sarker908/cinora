@@ -1033,9 +1033,13 @@ export default {
 
       // While any first-time folders remain pending, finish the full library.
       // Once the queue is complete, revisit only this calendar year's subtree.
-      const pendingBefore = await env.CINORA_DB.prepare("SELECT COUNT(*) AS count FROM crawl_queue WHERE status = 'pending'").first();
-      if (Number(pendingBefore?.count || 0) === 0) {
-        const currentYear = String(new Date().getUTCFullYear());
+      const initialQueueState = await env.CINORA_DB.prepare(
+        "SELECT SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed FROM crawl_queue"
+      ).first();
+      // Do not switch to current-year-only maintenance until every folder
+      // from the initial full-library scan has completed successfully.
+      if (Number(initialQueueState?.pending || 0) === 0 && Number(initialQueueState?.failed || 0) === 0) {
+        const currentYear = String(new Date().getFullYear());
         const yearLike = currentYear + "/%";
         const refreshed = await env.CINORA_DB.prepare(
           "UPDATE crawl_queue SET status = 'pending', attempts = 0, error = NULL WHERE status = 'done' AND (rel_path = ? OR rel_path LIKE ?)"
