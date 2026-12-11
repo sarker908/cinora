@@ -453,7 +453,7 @@ export default {
         });
         const metadata = await metadataResponse.json().catch(() => ({}));
         if (!metadataResponse.ok) return json({ ok: false, error: "Google Drive could not read the requested file metadata.", googleStatus: metadataResponse.status }, 502);
-        if (!/\\.strm$/i.test(metadata.name || "") || metadata.mimeType === "application/vnd.google-apps.folder") {
+        if (!/\.strm$/i.test(metadata.name || "") || metadata.mimeType === "application/vnd.google-apps.folder") {
           return json({ ok: false, error: "Only .strm files can be read through this endpoint." }, 400);
         }
         const sizeBytes = Number(metadata.size) || 0;
