@@ -1,30 +1,13 @@
-# Cinora API Worker
+# Legacy Cinora API Worker
 
-This is the private-backend foundation for the Cinora frontend.
+This Worker is retained for legacy/backend functionality and is not part of the new FS Plus scanning or direct-playback path.
 
-## Current endpoints
+## FS Plus media catalogue
 
-- `GET /api/health`: reports which backend bindings are configured.
-- `GET /api/catalog?type=movie|tv|all`: reads published titles from D1.
-- `GET /api/search?q=...`: searches the published local catalog.
-- `GET /api/tmdb/search?q=...&type=movie|tv|multi`: securely proxies TMDB search.
+The active website now loads `data/fsplus.json` from the static site. GitHub Actions runs `scripts/sync_fsplus.py` every 12 hours and updates that file after a successful, validated scan.
 
-## Before deploying
+The frontend no longer calls this Worker for media catalogue browsing, movie/episode lookup, media scanning, or direct FS Plus playback. The Worker source, D1 database, KV namespace, and secrets are intentionally retained until all remaining uses are verified. Do not remove those resources as part of the scanner migration.
 
-1. Create a dedicated D1 database named `cinora-db`.
-2. Replace the placeholder `database_id` in `wrangler.jsonc` with the new database ID.
-3. Apply `schema.sql` to that database.
-4. Set secrets with Wrangler. Never put keys in this repository:
-   - `TMDB_API_READ_ACCESS_TOKEN`
-   - `DOODSTREAM_API_KEY`
-5. Deploy this Worker only after checking the bindings and secrets.
+## Legacy implementation
 
-The existing CineHub Worker is separate and must not be modified for Cinora.
-
-## D1 schema
-
-The schema supports both movies and TV series. Video records can be linked to a movie or to a TV title, with season and episode numbers available for future episode grouping.
-
-## Not implemented yet
-
-The DoodStream folder scanner, safe TMDB matching, scheduled synchronization, title detail endpoint, and playback endpoint will be added after the API behavior and folder structure are confirmed.
+The Worker source and schema remain available for reference and rollback. They may contain older D1-backed catalogue, scheduled scanning, TMDB, and subtitle routes. Those routes are not required by the static FS Plus index integration.

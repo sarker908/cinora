@@ -1,37 +1,27 @@
 # Cinora
 
-A cinematic movie and TV discovery website, built to connect a DoodStream library with TMDB metadata.
+Cinora is a static movie and TV discovery website. The media catalogue and playback links are built from the FS Plus directory index.
 
-## Current stage
+## FS Plus media index
 
-The first commit establishes the responsive frontend foundation:
+- Scanner: `scripts/sync_fsplus.py`
+- Generated index: `data/fsplus.json`
+- Automation: `.github/workflows/fsplus-sync.yml`
+- Runs on GitHub-hosted runners every 12 hours and can also be started manually from **Actions → FS Plus media index → Run workflow**.
+- Uses Python's standard library. It reads directory listings only and never downloads video files.
+- The scanner aborts on directory errors, empty results, safety limits, invalid output, or an unexpectedly large reduction. It writes through a temporary file and only replaces the previous index after validation.
+- The frontend reads the static JSON index. Movie matching uses normalized title and year; TV matching uses show, season, and episode.
+- Playback uses the existing HTML5 player and direct FS Plus URLs. Browser support depends on the video container and codec.
 
-- Responsive landing page and navigation
-- Movie and series discovery sections
-- Demo title cards and client-side category filters
-- Search panel interaction
-- Dark, restrained visual system with a muted red accent
+## Local scanner checks
 
-The titles currently shown are **design/demo data**. They are not connected to a live catalog or playback yet.
+```bash
+python scripts/sync_fsplus.py --self-test
+python scripts/sync_fsplus.py
+```
 
-## Planned architecture
+The scan requires network access to `https://fs.plus.net.bd/`. The scanner's output is committed by GitHub Actions only when the generated JSON changes.
 
-- **Frontend:** static HTML, CSS and JavaScript, hosted on Cloudflare Pages
-- **Backend:** Cloudflare Workers
-- **Database:** Cloudflare D1
-- **Video library:** DoodStream API, accessed only from the backend
-- **Metadata:** TMDB API, accessed through a backend proxy
-- **Automatic catalog sync:** scheduled Worker task, with incremental scanning and safe title matching
-- **Future TV support:** series, seasons and episodes from the beginning
+## Hosting and legacy backend
 
-## Local preview
-
-Open `index.html` in a browser, or run a local static server from this directory.
-
-## Configuration
-
-No API keys are required for this first frontend stage. When backend integration is added, credentials will be stored as Cloudflare Worker secrets, never in browser JavaScript.
-
-## Project status
-
-Early development. The catalog, TMDB integration, DoodStream sync, playback, and deployment are not implemented yet.
+The website remains static and can continue to be hosted with GitHub Pages. The existing `worker/` directory and Cloudflare resources are retained for now; they are not used by the new FS Plus scanning or direct-playback path. Do not delete legacy database or Worker resources until any remaining consumers have been checked.
