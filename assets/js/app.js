@@ -1,5 +1,21 @@
 const API_BASE = "https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
 const TMDB_IMAGE = "https://image.tmdb.org/t/p/";
+const CATALOG_CACHE_PREFIX="cinora:catalog-cache:";
+async function fetchJsonWithCache(url,key){
+  try{
+    const response=await fetch(url);const payload=await response.json();
+    if(!response.ok||!payload.ok)throw new Error(payload.error||"Request failed ("+response.status+").");
+    try{localStorage.setItem(CATALOG_CACHE_PREFIX+key,JSON.stringify({savedAt:Date.now(),payload}));}catch{}
+    return payload;
+  }catch(error){
+    try{const saved=JSON.parse(localStorage.getItem(CATALOG_CACHE_PREFIX+key)||"null");if(saved?.payload?.ok){saved.payload._offlineCache=true;return saved.payload;}}catch{}
+    throw error;
+  }
+}
+function directMediaUrl(value,type){
+  try{const u=new URL(value);const pathOK=type==="tv"?u.pathname.startsWith("/TV-Series/"):u.pathname.startsWith("/Movies/");return u.protocol==="https:"&&u.hostname==="fs.plus.net.bd"&&pathOK?u.href:"";}catch{return "";}
+}
+
 const movieGrid = document.querySelector("#movieGrid");
 const libraryCount = document.querySelector("#libraryCount");
 const loadMoreButton = document.querySelector("#loadMore");
@@ -127,9 +143,7 @@ async function loadShelves() {
   if (!shelves) return;
   shelves.hidden = false; movieGrid.hidden = true; shelves.innerHTML = '<p class="empty-state">Loading your movie shelves…</p>';
   try {
-    const response = await fetch(API_BASE + '/api/catalog/shelves');
-    const payload = await response.json();
-    if (!response.ok || !payload.ok) throw new Error(payload.error || 'Could not load movie shelves.');
+    const payload = await fetchJsonWithCache(API_BASE + "/api/catalog/shelves", "movie-shelves");
     total = Number(payload.total) || 0;
     if (libraryCount) libraryCount.textContent = total.toLocaleString() + ' movies';
     const rows = (payload.shelves || []).filter(shelf => shelf.files?.length);
@@ -149,9 +163,7 @@ async function loadCatalog(append=false) {
     movieGrid.innerHTML = '<p class="empty-state">Loading the movie collection…</p>';
   }
   try {
-    const response = await fetch(`${API_BASE}/api/catalog?page=${page}&limit=${limit}${query ? "&q="+encodeURIComponent(query) : ""}`);
-    const payload = await response.json();
-    if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load the catalogue.");
+    const payload = await fetchJsonWithCache(`${API_BASE}/api/catalog?page=${page}&limit=${limit}${query ? "&q="+encodeURIComponent(query) : ""}`, "movie-page-"+page+"-"+(query||"all"));
     total = Number(payload.total) || 0;
     movies = append ? movies.concat(payload.files || []) : (payload.files || []);
     renderMovies();
@@ -252,7 +264,7 @@ function startPlayer(sourceId,title,fileName,type) {
   moviePlayer.crossOrigin="anonymous";
   // Register media events before loading the source to avoid missing fast loadedmetadata events.
   moviePlayer.addEventListener("loadedmetadata",setupAudioTrackPicker,{once:true});
-  moviePlayer.src=API_BASE+(type==="tv"?"/api/tv/source/":"/api/catalog/source/")+encodeURIComponent(sourceId);
+  const directUrl=directMediaUrl(activePlayerSource?.url,type);moviePlayer.src=directUrl||API_BASE+(type==="tv"?"/api/tv/source/":"/api/catalog/source/")+encodeURIComponent(sourceId);
   playerModal.hidden=false;document.body.classList.add("player-open");
   // Subtitle discovery is independent of video metadata. Run it immediately so it also
   // works when the browser delays or cannot parse the media container's metadata.
@@ -278,9 +290,7 @@ async function openTVDetails(id) {
   delete detailsDownload.dataset.tvSourceId;
   detailsBackdrop.style.backgroundImage="none";
   try {
-    const response=await fetch(API_BASE+"/api/tv/"+encodeURIComponent(id));
-    const payload=await response.json();
-    if(!response.ok||!payload.ok)throw new Error(payload.error||"Could not load TV series.");
+    const payload=await fetchJsonWithCache(API_BASE+"/api/tv/"+encodeURIComponent(id),"tv-detail-"+id);
     if(activeTvId!==id)return;
     const show=payload.series,tmdb=show.tmdb||{},episodes=payload.episodes||[],seasons=payload.seasons||[];
     const title=tmdb.name||show.title;
