@@ -48,4 +48,6 @@ jobs:
           git add data/fsplus.json
           if git diff --cached --quiet; then echo "Index unchanged"; exit 0; fi
           git commit -m "chore: refresh FS Plus media index"
+          git fetch origin main
+          git rebase origin/main
           git push origin HEAD:main
