@@ -122,7 +122,7 @@ def movie(url):
     if not title:title,y=ft,fy
     elif not y and fy:y=fy
     key=norm(title)+":"+str(y or "")
-    return {"id":sid("movie",key),"title":title or ft,"year":y,"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1])}
+    return {"id":sid("movie",key),"title":title or ft,"year":y,"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1]),"addedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z")}
 def episode(url):
     p=parts(url)
     if len(p)<3:return None
@@ -142,7 +142,7 @@ def episode(url):
     
     show,sy=title_year(showparts[-1] if showparts else fn)
     et,_=title_year(fn);et=re.sub(r"(?i)\bS\d{1,2}[\s._-]*E\d{1,3}\b"," ",et);et=NOISE.sub("",et).strip(" -_.")
-    return {"id":sid("episode",norm(show)+":"+str(season)+":"+str(ep)+":"+url),"showId":sid("show",norm(show)+":"+str(sy or "")),"showTitle":show,"showYear":sy,"seasonNumber":season,"episodeNumber":ep,"episodeTitle":et or "Episode "+str(ep),"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1])}
+    return {"id":sid("episode",norm(show)+":"+str(season)+":"+str(ep)+":"+url),"showId":sid("show",norm(show)+":"+str(sy or "")),"showTitle":show,"showYear":sy,"seasonNumber":season,"episodeNumber":ep,"episodeTitle":et or "Episode "+str(ep),"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1]),"addedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z")}
 def git_publish(path):
     subprocess.run(["git","add",str(path)],check=True)
     staged=subprocess.run(["git","diff","--cached","--quiet"])
@@ -166,7 +166,9 @@ def git_publish(path):
 def merge_progress(old,new):
     merged={}
     for row in old.get("movies",[])+old.get("episodes",[])+new.get("movies",[])+new.get("episodes",[]):
-        if "showTitle" in row or keep_movie(row):merged[row["directUrl"]]=row
+        if "showTitle" in row or keep_movie(row):
+            row.setdefault("addedAt","1970-01-01T00:00:00Z")
+            merged[row["directUrl"]]=row
     movies=sorted((x for x in merged.values() if "showTitle" not in x),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold()))
     episodes=sorted((x for x in merged.values() if "showTitle" in x),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold()))
     result=dict(new);result["movies"]=movies;result["episodes"]=episodes
