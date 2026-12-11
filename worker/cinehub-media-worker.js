@@ -1006,6 +1006,20 @@ export default {
         return json(payload);
       }
 
+      if (path === "/api/tmdb/match") {
+        const mediaType = url.searchParams.get("media_type") === "tv" ? "tv" : "movie";
+        const title = String(url.searchParams.get("title") || "").trim().slice(0, 140);
+        const yearValue = String(url.searchParams.get("year") || "").trim();
+        const year = /^(19|20)\d{2}$/.test(yearValue) ? yearValue : "";
+        if (!title) return json({ ok: false, error: "A title is required." }, 400);
+        if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB is not configured." }, 503);
+        const matched = await matchTmdbFile({
+          title: title + (year ? " " + year : ""),
+          folder_path: mediaType === "tv" ? "TV-Series" : ""
+        }, env);
+        return json({ ok: true, media_type: mediaType, tmdb: matched?.tmdb || null });
+      }
+
       if (path === "/api/tmdb/details") {
         const mediaType = url.searchParams.get("media_type") || "";
         const tmdbId = url.searchParams.get("id") || "";
