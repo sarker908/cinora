@@ -440,6 +440,101 @@ export default {
         });
       }
 
+      if (path === "/api/drive/import-test") {
+        if (request.method !== "GET") return json({ ok: false, error: "Use GET for the Drive import test." }, 405);
+        const authorization = request.headers.get("Authorization") || "";
+        const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+        if (!await secureDriveAdminMatch(supplied, env.DRIVE_SYNC_ADMIN_TOKEN)) return json({ ok: false, error: "Unauthorized." }, 401);
+        if (!env.CINORA_PLAYBACK) return json({ ok: false, error: "Cinora KV binding is not connected." }, 503);
+
+        // Deliberately restricted to one known sample folder and five records.
+        // This verifies the storage path without starting a library-wide import.
+        const samplePath = "TV Shows/English/1899 (2022) [tmdb-90669]/Specials";
+        const accessToken = await driveAccessToken(env);
+        const rootFolderId = "15E1WANoOjLcNNhHYACfE-VKjSrtWN5Vn";
+        const segments = samplePath.split("/");
+        const escapeDriveQuery = value => value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        let folderId = rootFolderId;
+
+        for (const segment of segments) {
+          const childQuery = new URLSearchParams({
+            q: "'" + folderId + "' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '" + escapeDriveQuery(segment) + "'",
+            pageSize: "10",
+            supportsAllDrives: "true",
+            includeItemsFromAllDrives: "true",
+            fields: "files(id,name,mimeType)"
+          });
+          const childResponse = await fetch("https://www.googleapis.com/drive/v3/files?" + childQuery.toString(), {
+            headers: { Authorization: "Bearer " + accessToken }
+          });
+          const childListing = await childResponse.json().catch(() => ({}));
+          if (!childResponse.ok) return json({ ok: false, stage: "resolve_folder", googleStatus: childResponse.status }, 502);
+          const selected = (childListing.files || []).find(file => file.name === segment);
+          if (!selected) return json({ ok: false, error: "The fixed sample folder could not be found.", missingFolder: segment }, 404);
+          folderId = selected.id;
+        }
+
+        const query = new URLSearchParams({
+          q: "'" + folderId + "' in parents and trashed = false",
+          pageSize: "100",
+          orderBy: "name",
+          supportsAllDrives: "true",
+          includeItemsFromAllDrives: "true",
+          fields: "files(id,name,mimeType,size,modifiedTime,parents),nextPageToken"
+        });
+        const listResponse = await fetch("https://www.googleapis.com/drive/v3/files?" + query.toString(), {
+          headers: { Authorization: "Bearer " + accessToken }
+        });
+        const listing = await listResponse.json().catch(() => ({}));
+        if (!listResponse.ok) return json({ ok: false, stage: "list_sample_folder", googleStatus: listResponse.status }, 502);
+
+        const candidates = (listing.files || []).filter(file => /\\.strm$/i.test(file.name || "")).slice(0, 5);
+        const stored = [];
+        const rejected = [];
+        for (const file of candidates) {
+          try {
+            const sizeBytes = Number(file.size) || 0;
+            if (sizeBytes > 4096) { rejected.push({ name: file.name, reason: "File exceeds 4 KB." }); continue; }
+            const contentResponse = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(file.id) + "?alt=media&supportsAllDrives=true", {
+              headers: { Authorization: "Bearer " + accessToken }
+            });
+            if (!contentResponse.ok) throw new Error("Google Drive content request returned HTTP " + contentResponse.status);
+            const content = (await contentResponse.text()).trim();
+            if (content.length > 4096) { rejected.push({ name: file.name, reason: "Content exceeds 4 KB." }); continue; }
+            const mediaUrl = new URL(content);
+            if (mediaUrl.protocol !== "https:" || mediaUrl.hostname !== "fs.plus.net.bd" ||
+                !(mediaUrl.pathname.startsWith("/Movies/") || mediaUrl.pathname.startsWith("/TV-Series/"))) {
+              rejected.push({ name: file.name, reason: "URL is outside the approved FSPlus media paths." });
+              continue;
+            }
+            const record = {
+              id: file.id,
+              name: file.name,
+              folderPath: samplePath,
+              url: mediaUrl.toString(),
+              modifiedTime: file.modifiedTime || null,
+              sizeBytes
+            };
+            await env.CINORA_PLAYBACK.put("drive:strm:" + file.id, JSON.stringify(record));
+            stored.push({ id: file.id, name: file.name });
+          } catch (error) {
+            rejected.push({ name: file.name, reason: String(error?.message || error).slice(0, 160) });
+          }
+        }
+        return json({
+          ok: true,
+          mode: "restricted-test",
+          folder: samplePath,
+          foundStrmFilesOnFirstPage: (listing.files || []).filter(file => /\\.strm$/i.test(file.name || "")).length,
+          attempted: candidates.length,
+          stored: stored.length,
+          storedFiles: stored,
+          rejected,
+          hasMoreDrivePages: Boolean(listing.nextPageToken),
+          note: "Only up to five sample records were written. No recursive or library-wide import was started."
+        });
+      }
+
       if (path === "/api/drive/read-strm") {
         if (request.method !== "GET") return json({ ok: false, error: "Use GET to read a STRM file." }, 405);
         const authorization = request.headers.get("Authorization") || "";
