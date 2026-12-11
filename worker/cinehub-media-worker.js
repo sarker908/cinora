@@ -374,7 +374,29 @@ export default {
         const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
         if (!await secureDriveAdminMatch(supplied, env.DRIVE_SYNC_ADMIN_TOKEN)) return json({ ok: false, error: "Unauthorized." }, 401);
         const accessToken = await driveAccessToken(env);
-        const folderId = "15E1WANoOjLcNNhHYACfE-VKjSrtWN5Vn";
+        const rootFolderId = "15E1WANoOjLcNNhHYACfE-VKjSrtWN5Vn";
+        const requestedFolder = url.searchParams.get("folder") || "root";
+        let folderId = rootFolderId;
+        let folderName = "FSPlus-Library";
+        if (requestedFolder !== "root") {
+          if (!["Movies", "TV Shows"].includes(requestedFolder)) return json({ ok: false, error: "Allowed folders: root, Movies, TV Shows." }, 400);
+          const rootQuery = new URLSearchParams({
+            q: "'" + rootFolderId + "' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder'",
+            pageSize: "100",
+            supportsAllDrives: "true",
+            includeItemsFromAllDrives: "true",
+            fields: "files(id,name)"
+          });
+          const rootResponse = await fetch("https://www.googleapis.com/drive/v3/files?" + rootQuery.toString(), {
+            headers: { Authorization: "Bearer " + accessToken }
+          });
+          const rootListing = await rootResponse.json().catch(() => ({}));
+          if (!rootResponse.ok) return json({ ok: false, error: "Google Drive could not inspect the library root.", googleStatus: rootResponse.status }, 502);
+          const selected = (rootListing.files || []).find(file => file.name === requestedFolder);
+          if (!selected) return json({ ok: false, error: "Requested folder was not found in FSPlus-Library." }, 404);
+          folderId = selected.id;
+          folderName = selected.name;
+        }
         const query = new URLSearchParams({
           q: "'" + folderId + "' in parents and trashed = false",
           pageSize: "100",
@@ -393,7 +415,7 @@ export default {
         const strmFiles = files.filter(file => file.mimeType !== "application/vnd.google-apps.folder" && /\\.strm$/i.test(file.name || ""));
         return json({
           ok: true,
-          folder: "FSPlus-Library",
+          folder: folderName,
           inspectedChildren: files.length,
           foldersOnFirstPage: folders.length,
           strmFilesOnFirstPage: strmFiles.length,
