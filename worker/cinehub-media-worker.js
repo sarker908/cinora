@@ -416,8 +416,8 @@ export default {
         if (!response.ok) return json({ ok: false, error: "Google Drive could not inspect the folder contents.", googleStatus: response.status }, 502);
         const files = Array.isArray(listing.files) ? listing.files : [];
         const folders = files.filter(file => file.mimeType === "application/vnd.google-apps.folder");
-        const strmFiles = files.filter(file => file.mimeType !== "application/vnd.google-apps.folder" && /\\.strm$/i.test(file.name || ""));
-        const otherFiles = files.filter(file => file.mimeType !== "application/vnd.google-apps.folder" && !/\\.strm$/i.test(file.name || ""));
+        const strmFiles = files.filter(file => file.mimeType !== "application/vnd.google-apps.folder" && /\.strm$/i.test(file.name || ""));
+        const otherFiles = files.filter(file => file.mimeType !== "application/vnd.google-apps.folder" && !/\.strm$/i.test(file.name || ""));
         const describeFile = file => ({
           id: file.id,
           name: file.name,
@@ -488,7 +488,7 @@ export default {
         const listing = await listResponse.json().catch(() => ({}));
         if (!listResponse.ok) return json({ ok: false, stage: "list_sample_folder", googleStatus: listResponse.status }, 502);
 
-        const candidates = (listing.files || []).filter(file => /\\.strm$/i.test(file.name || "")).slice(0, 5);
+        const candidates = (listing.files || []).filter(file => /\.strm$/i.test(file.name || "")).slice(0, 5);
         const stored = [];
         const rejected = [];
         for (const file of candidates) {
@@ -525,7 +525,7 @@ export default {
           ok: true,
           mode: "restricted-test",
           folder: samplePath,
-          foundStrmFilesOnFirstPage: (listing.files || []).filter(file => /\\.strm$/i.test(file.name || "")).length,
+          foundStrmFilesOnFirstPage: (listing.files || []).filter(file => /\.strm$/i.test(file.name || "")).length,
           attempted: candidates.length,
           stored: stored.length,
           storedFiles: stored,
