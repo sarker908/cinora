@@ -21,11 +21,19 @@ async function getPlaybackCache(env, key) {
   try { return await env.CINORA_PLAYBACK.get(key, "json"); } catch { return null; }
 }
 
-async function putPlaybackCache(env, key, value) {
+async function putPlaybackCache(env, key, value, ttl = 86400) {
   if (!env.CINORA_PLAYBACK || !value) return;
-  try { await env.CINORA_PLAYBACK.put(key, JSON.stringify(value)); } catch (error) {
+  try { await env.CINORA_PLAYBACK.put(key, JSON.stringify(value), { expirationTtl: ttl }); } catch (error) {
     console.warn("Cinora playback cache write failed:", error?.message || error);
   }
+}
+
+async function getCatalogCache(env, key) {
+  return await getPlaybackCache(env, "catalog:v1:" + key);
+}
+
+async function putCatalogCache(env, key, value, ttl = 900) {
+  await putPlaybackCache(env, "catalog:v1:" + key, value, ttl);
 }
 
 async function resolvePlaybackSource(env, mediaType, sourceId) {
@@ -304,10 +312,7 @@ async function enrichCatalogMovie(row, env) {
       folder_path: ""
     }, env);
     const tmdb = matched?.tmdb || null;
-    if (tmdb?.id) {
-      await env.CINORA_DB.prepare("UPDATE movies SET tmdb_json = ? WHERE id = ?")
-        .bind(JSON.stringify(tmdb), row.id).run();
-    }
+    // Keep ordinary catalogue reads read-only. Route responses are cached in KV.
     return { ...row, tmdb };
   } catch (error) {
     console.error("Cinora TMDB match failed:", row.title, error?.message || error);
@@ -811,27 +816,19 @@ export default {
         return json({ok:true,foldersScanned,newSources,existingSources,failedFolders,queue:queue.results||[],totals});
       }
       if(path==="/api/tv/catalog"){
-        if(!env.CINORA_DB)return json({ok:false,error:"Cinora D1 database is not connected."},503);
         const q=(url.searchParams.get("q")||"").trim().slice(0,100),page=Math.max(1,Number(url.searchParams.get("page"))||1),limit=Math.max(1,Math.min(48,Number(url.searchParams.get("limit"))||36));
+        const cacheKey="tv-page:"+page+":"+limit+":"+normalizeTitle(q);
+        const cached=await getCatalogCache(env,cacheKey);
+        if(cached)return json(cached);
+        if(!env.CINORA_DB)return json({ok:false,error:"Cinora D1 database is not connected."},503);
         const where=q?" WHERE title LIKE ? OR CAST(first_air_year AS TEXT) LIKE ?":"",params=q?["%"+q+"%","%"+q+"%"]:[];
         const count=await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM tv_series"+where).bind(...params).first();
         const rows=await env.CINORA_DB.prepare("SELECT id,title,first_air_year,source_count,tmdb_json FROM tv_series"+where+" ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?").bind(...params,limit,(page-1)*limit).all();
         const files=(rows.results||[]).map(row=>{let tmdb=null;try{tmdb=row.tmdb_json?JSON.parse(row.tmdb_json):null;}catch{}return{id:row.id,title:row.title,year:row.first_air_year,source_count:row.source_count,tmdb};});
-        // Backfill network metadata for existing TV records, then persist it.
-        if(env.TMDB_API_READ_ACCESS_TOKEN){
-          const pending=files.filter(item=>item.tmdb?.id&&!Array.isArray(item.tmdb.networks));
-          for(let offset=0;offset<pending.length;offset+=5){
-            await Promise.all(pending.slice(offset,offset+5).map(async item=>{
-              try{
-                const detail=await tmdbRequest("/tv/"+item.tmdb.id,env);
-                item.tmdb.networks=(detail.networks||[]).map(network=>({id:network.id,name:network.name})).filter(network=>network.name);
-                item.tmdb.networks_checked=true;
-                await env.CINORA_DB.prepare("UPDATE tv_series SET tmdb_json=? WHERE id=?").bind(JSON.stringify(item.tmdb),item.id).run();
-              }catch(error){console.warn("TV platform lookup failed:",item.title,error?.message||error);}
-            }));
-          }
-        }
-        return json({ok:true,total:Number(count?.total)||0,page,limit,files});
+        // Keep catalogue browsing read-only. Avoid per-title TMDB calls and D1 writes.
+        const payload={ok:true,total:Number(count?.total)||0,page,limit,files};
+        await putCatalogCache(env,cacheKey,payload,q?300:1800);
+        return json(payload);
       }
       if(path.startsWith("/api/tv/source/")){
         const sourceId=path.slice("/api/tv/source/".length);if(!/^\d{1,12}$/.test(sourceId))return json({ok:false,error:"Invalid source ID."},400);
@@ -863,6 +860,8 @@ export default {
       }
 
       if (path === "/api/catalog/shelves") {
+        const cached=await getCatalogCache(env,"movie-shelves");
+        if(cached)return json(cached);
         if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         const totalRow = await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM movies").first();
         const definitions = [
@@ -881,13 +880,18 @@ export default {
         for (const item of (categories.results || [])) { const category = String(item.category || "").trim(); if (category) definitions.push({ id: "category-" + normalizeTitle(category).replace(/ /g, "-"), title: category.replace(/-/g, " ") + " Movies", sql: "SELECT m.id, m.title, m.year, m.source_count, m.tmdb_json FROM movies m JOIN sources s ON s.movie_id = m.id WHERE s.folder LIKE ? GROUP BY m.id ORDER BY m.title COLLATE NOCASE LIMIT 16", params: [category + "/%"] }); }
         const shelves = [];
         for (const definition of definitions) { const result = await env.CINORA_DB.prepare(definition.sql).bind(...(definition.params || [])).all(); const rows = result.results || []; if (!rows.length) continue; shelves.push({ id: definition.id, title: definition.title, files: rows.map(row => { let tmdb = null; try { tmdb = row.tmdb_json ? JSON.parse(row.tmdb_json) : null; } catch {} return { id: row.id, title: row.title, year: row.year, source_count: row.source_count, tmdb }; }) }); }
-        return json({ ok: true, total: Number(totalRow?.total) || 0, shelves });
+        const payload={ok:true,total:Number(totalRow?.total)||0,shelves};
+        await putCatalogCache(env,"movie-shelves",payload,1800);
+        return json(payload);
       }
       if (path === "/api/catalog") {
-        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         const query = (url.searchParams.get("q") || "").trim().slice(0, 100);
         const page = Math.max(1, Math.min(500, Number(url.searchParams.get("page")) || 1));
         const limit = Math.max(1, Math.min(48, Number(url.searchParams.get("limit")) || 24));
+        const cacheKey="movie-page:"+page+":"+limit+":"+normalizeTitle(query);
+        const cached=await getCatalogCache(env,cacheKey);
+        if(cached)return json(cached);
+        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
         const where = query ? " WHERE title LIKE ? OR CAST(year AS TEXT) LIKE ?" : "";
         const params = query ? ["%" + query + "%", "%" + query + "%"] : [];
         const countRow = await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM movies" + where).bind(...params).first();
@@ -904,16 +908,12 @@ export default {
           }
         });
         await Promise.all(workers);
-        return json({
-          ok: true,
-          total: Number(countRow?.total) || 0,
-          page,
-          limit,
-          files: records.map(row => ({
-            id: row.id, title: row.title, year: row.year,
-            source_count: row.source_count, tmdb: row.tmdb || null
-          }))
-        });
+        const payload={
+          ok:true,total:Number(countRow?.total)||0,page,limit,
+          files:records.map(row=>({id:row.id,title:row.title,year:row.year,source_count:row.source_count,tmdb:row.tmdb||null}))
+        };
+        await putCatalogCache(env,cacheKey,payload,query?300:1800);
+        return json(payload);
       }
 
       if (path === "/api/player/tracks" || path === "/api/player/subtitle") {
