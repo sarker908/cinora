@@ -28,7 +28,7 @@ jobs:
       - name: Scanner self-tests
         run: python scripts/sync_fsplus.py --self-test
       - name: Scan and progressively publish FS Plus directories
-        run: python scripts/sync_fsplus.py --checkpoint-every 100 --git-publish
+        run: python scripts/sync_fsplus.py --checkpoint-every 50 --git-publish
       - name: Validate final generated index
         run: |
           python - <<'PY'
