@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """FS Plus media indexer. Standard library only; never downloads video files."""
 from __future__ import annotations
-import argparse, concurrent.futures, hashlib, html, json, os, posixpath, re, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import argparse, concurrent.futures, hashlib, html, json, os, posixpath, re, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -107,11 +107,40 @@ def episode(url):
     show,sy=title_year(showparts[-1] if showparts else fn)
     et,_=title_year(fn);et=re.sub(r"(?i)\bS\d{1,2}[\s._-]*E\d{1,3}\b"," ",et);et=NOISE.sub("",et).strip(" -_.")
     return {"id":sid("episode",norm(show)+":"+str(season)+":"+str(ep)+":"+url),"showId":sid("show",norm(show)+":"+str(sy or "")),"showTitle":show,"showYear":sy,"seasonNumber":season,"episodeNumber":ep,"episodeTitle":et or "Episode "+str(ep),"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1])}
-def scan():
-    started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ROOTS];seen=set();movies={};episodes={};errors=[]
+def git_publish(path):
+    subprocess.run(["git","add",str(path)],check=True)
+    staged=subprocess.run(["git","diff","--cached","--quiet"])
+    if staged.returncode==0:return
+    if staged.returncode!=1:raise RuntimeError("git diff failed")
+    subprocess.run(["git","config","user.name","github-actions[bot]"],check=True)
+    subprocess.run(["git","config","user.email","41898282+github-actions[bot]@users.noreply.github.com"],check=True)
+    subprocess.run(["git","commit","-m","chore: progressively publish FS Plus index"],check=True)
+    subprocess.run(["git","fetch","origin","main"],check=True)
+    subprocess.run(["git","rebase","origin/main"],check=True)
+    subprocess.run(["git","push","origin","HEAD:main"],check=True)
+
+def merge_progress(old,new):
+    merged={}
+    for row in old.get("movies",[])+old.get("episodes",[])+new.get("movies",[])+new.get("episodes",[]):merged[row["directUrl"]]=row
+    movies=sorted((x for x in merged.values() if "showTitle" not in x),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold()))
+    episodes=sorted((x for x in merged.values() if "showTitle" in x),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold()))
+    result=dict(new);result["movies"]=movies;result["episodes"]=episodes
+    result["stats"]=dict(new["stats"],movieFiles=len(movies),episodeFiles=len(episodes))
+    return result
+
+def scan(checkpoint_every=8, git_publish_enabled=False):
+    started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ROOTS];seen=set();movies={};episodes={};errors=[];last_checkpoint=0
+    def snapshot(complete):
+        data={"schemaVersion":1,"complete":complete,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":len(errors)},"movies":list(movies.values()),"episodes":list(episodes.values()),"scanErrors":errors[:100]}
+        if not complete and OUTPUT.exists():
+            try:data=merge_progress(json.loads(OUTPUT.read_text(encoding="utf-8")),data)
+            except Exception as e:raise RuntimeError("existing index unreadable; refusing progress publish") from e
+        publish(data,OUTPUT)
+        if git_publish_enabled:git_publish(OUTPUT)
+        print(json.dumps({"checkpoint":True,"complete":complete,**data["stats"]}),flush=True)
     while queue:
-        if time.monotonic()-started>MAX_SECONDS:raise RuntimeError("maximum scan duration reached; previous index preserved")
-        if len(seen)>=MAX_DIRS:raise RuntimeError("maximum directory count reached; previous index preserved")
+        if time.monotonic()-started>MAX_SECONDS:raise RuntimeError("maximum scan duration reached; last checkpoint preserved")
+        if len(seen)>=MAX_DIRS:raise RuntimeError("maximum directory count reached; last checkpoint preserved")
         batch=[]
         while queue and len(batch)<WORKERS:
             u=queue.pop(0)
@@ -128,11 +157,14 @@ def scan():
                             if e:episodes[v]=e
                         else:movies[v]=movie(v)
                 except Exception as e:errors.append({"directory":u,"error":str(e)[:400]})
-    if errors:raise RuntimeError(f"{len(errors)} directory listing errors; previous index preserved")
-    ms=sorted(movies.values(),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold()))
-    es=sorted(episodes.values(),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold()))
-    if not ms and not es:raise RuntimeError("zero media files discovered; previous index preserved")
-    return {"schemaVersion":1,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(ms),"episodeFiles":len(es),"errors":0},"movies":ms,"episodes":es,"scanErrors":[]}
+        if len(seen)-last_checkpoint>=checkpoint_every and (movies or episodes):snapshot(False);last_checkpoint=len(seen)
+    if errors:raise RuntimeError(f"{len(errors)} directory listing errors; last checkpoint preserved")
+    if not movies and not episodes:raise RuntimeError("zero media files discovered; last index preserved")
+    data={"schemaVersion":1,"complete":True,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":0},"movies":sorted(movies.values(),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold())),"episodes":sorted(episodes.values(),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold())),"scanErrors":[]}
+    publish(data,OUTPUT)
+    if git_publish_enabled:git_publish(OUTPUT)
+    print(json.dumps({"checkpoint":True,"complete":True,**data["stats"]}),flush=True)
+    return data
 def validate(d):
     if d.get("schemaVersion")!=1 or not isinstance(d.get("movies"),list) or not isinstance(d.get("episodes"),list):raise ValueError("bad index schema")
     urls=set()
@@ -168,8 +200,10 @@ def self_test():
     assert m["title"]=="Inception" and m["year"]==2010 and m["quality"]=="1080p"
     print("FS Plus scanner self-tests passed.")
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--output",type=Path,default=OUTPUT);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--output",type=Path,default=OUTPUT);p.add_argument("--checkpoint-every",type=int,default=8);p.add_argument("--git-publish",action="store_true");a=p.parse_args()
     if a.self_test:self_test();return 0
-    try:d=scan();publish(d,a.output);print(json.dumps(d["stats"]));return 0
+    try:
+        if a.output!=OUTPUT and a.git_publish:raise RuntimeError("--git-publish requires the default output path")
+        scan(max(1,a.checkpoint_every),a.git_publish);return 0
     except Exception as e:print("Scan failed: "+str(e),file=sys.stderr);return 1
 if __name__=="__main__":raise SystemExit(main())
