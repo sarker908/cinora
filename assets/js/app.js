@@ -24,7 +24,7 @@ async function loadMediaIndex(){
     const group=movieMap.get(key);
     if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);
   }
-  mediaMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length}));
+  mediaMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z")})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
   const showMap=new Map();
   for(const ep of data.episodes){
     const key=normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||"");
@@ -168,7 +168,7 @@ async function loadShelves(){
   shelves.hidden=false;movieGrid.hidden=true;
   const groups=new Map();
   for(const movie of mediaMovies){const category=(movie.sources[0]?.sourceDirectory||"Movies").split("/").slice(1,2)[0]||"Movies";if(!groups.has(category))groups.set(category,[]);groups.get(category).push(movie);}
-  const rows=[...groups.entries()];
+  const rows=[...groups.entries()].map(([name,items])=>{items.sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));return [name,items,Math.max(0,...items.map(item=>Date.parse(item.addedAt)||0))];}).sort((a,b)=>b[2]-a[2]);
   shelves.innerHTML=rows.length?rows.map(([name,items])=>'<section class="movie-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+items.length+' titles</span></div><div class="shelf-track">'+items.map(movieCardMarkup).join('')+'</div></section>').join(''):'<p class="empty-state">No movies have been indexed yet.</p>';
   if(libraryCount)libraryCount.textContent=mediaMovies.length.toLocaleString()+" movies"+(mediaIndex?.complete===false?" · scanning…":"");
   if(loadMoreButton)loadMoreButton.hidden=true;
