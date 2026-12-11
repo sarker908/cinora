@@ -375,27 +375,31 @@ export default {
         if (!await secureDriveAdminMatch(supplied, env.DRIVE_SYNC_ADMIN_TOKEN)) return json({ ok: false, error: "Unauthorized." }, 401);
         const accessToken = await driveAccessToken(env);
         const rootFolderId = "15E1WANoOjLcNNhHYACfE-VKjSrtWN5Vn";
-        const requestedFolder = url.searchParams.get("folder") || "root";
+        const requestedPath = url.searchParams.get("path") || url.searchParams.get("folder") || "root";
+        const segments = requestedPath === "root" ? [] : requestedPath.split("/").map(part => part.trim()).filter(Boolean);
+        if (segments.length > 8 || segments.some(part => part === "." || part === ".." || /[\\\\]/.test(part) || part.length > 150)) {
+          return json({ ok: false, error: "Invalid folder path. Use up to 8 normal folder names." }, 400);
+        }
         let folderId = rootFolderId;
         let folderName = "FSPlus-Library";
-        if (requestedFolder !== "root") {
-          if (!["Movies", "TV Shows"].includes(requestedFolder)) return json({ ok: false, error: "Allowed folders: root, Movies, TV Shows." }, 400);
-          const rootQuery = new URLSearchParams({
-            q: "'" + rootFolderId + "' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder'",
-            pageSize: "100",
+        const escapeDriveQuery = value => value.replace(/\\\\/g, "\\\\\\\\").replace(/'/g, "\\\\'");
+        for (const segment of segments) {
+          const childQuery = new URLSearchParams({
+            q: "'" + folderId + "' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '" + escapeDriveQuery(segment) + "'",
+            pageSize: "10",
             supportsAllDrives: "true",
             includeItemsFromAllDrives: "true",
-            fields: "files(id,name)"
+            fields: "files(id,name,mimeType)"
           });
-          const rootResponse = await fetch("https://www.googleapis.com/drive/v3/files?" + rootQuery.toString(), {
+          const childResponse = await fetch("https://www.googleapis.com/drive/v3/files?" + childQuery.toString(), {
             headers: { Authorization: "Bearer " + accessToken }
           });
-          const rootListing = await rootResponse.json().catch(() => ({}));
-          if (!rootResponse.ok) return json({ ok: false, error: "Google Drive could not inspect the library root.", googleStatus: rootResponse.status }, 502);
-          const selected = (rootListing.files || []).find(file => file.name === requestedFolder);
-          if (!selected) return json({ ok: false, error: "Requested folder was not found in FSPlus-Library." }, 404);
+          const childListing = await childResponse.json().catch(() => ({}));
+          if (!childResponse.ok) return json({ ok: false, error: "Google Drive could not resolve a folder path.", googleStatus: childResponse.status }, 502);
+          const selected = (childListing.files || []).find(file => file.name === segment);
+          if (!selected) return json({ ok: false, error: "Folder not found in the requested path.", missingFolder: segment, resolvedPath: folderName }, 404);
           folderId = selected.id;
-          folderName = selected.name;
+          folderName = segments.slice(0, segments.indexOf(segment) + 1).join("/");
         }
         const query = new URLSearchParams({
           q: "'" + folderId + "' in parents and trashed = false",
