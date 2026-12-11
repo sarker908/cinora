@@ -9,6 +9,8 @@ Cinora is a static movie and TV discovery website. The media catalogue and playb
 - Automation: `.github/workflows/fsplus-sync.yml`
 - Runs on GitHub-hosted runners every 12 hours and can also be started manually from **Actions → FS Plus media index → Run workflow**.
 - Uses Python's standard library. It reads directory listings only and never downloads video files.
+- The scanner publishes a validated partial index after each 8-directory batch, then publishes a final complete index after the full scan succeeds. Existing catalogue entries are retained during a partial rescan, and a failed scan leaves the last published checkpoint available.
+- The website checks for index updates every 45 seconds, so new movies and episodes appear while scanning continues. The library count shows a scanning indicator until the scan is complete.
 - The scanner aborts on directory errors, empty results, safety limits, invalid output, or an unexpectedly large reduction. It writes through a temporary file and only replaces the previous index after validation.
 - The frontend reads the static JSON index. Movie matching uses normalized title and year; TV matching uses show, season, and episode.
 - Playback uses the existing HTML5 player and direct FS Plus URLs. Browser support depends on the video container and codec.
