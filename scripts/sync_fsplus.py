@@ -36,7 +36,7 @@ SOUTH_INDIAN_FEATURES = {
     "premam": 2015, "bangaloredays": 2014, "pulimurugan": 2016, "lucifer": 2019,
     "2018": 2023, "manjummelboys": 2024, "aavesham": 2024, "romancham": 2023,
     "bheeshmaparvam": 2022, "kumbalanginights": 2019, "minnalmurali": 2021,
-    "thegoatlife": 2024, "bramayugam": 2024, "kishkindhkaandam": 2024,
+    "thegoatlife": 2024, "aadujeevitham": 2024, "bramayugam": 2024, "kishkindhakaandam": 2024,
     "thallumaala": 2022, "neru": 2023, "premalu": 2024, "777charlie": 2022,
     "garudagamanavrishabhavahana": 2021, "saptasagaradaacheello": 2023,
     "kirikparty": 2016, "dia": 2020, "avanesrimannarayana": 2019,
