@@ -261,10 +261,10 @@ function startPlayer(sourceId,title,fileName,type,sourceUrl) {
   playerTitle.textContent=title+(fileName?" · "+fileName:"");
   // The site and Worker are different origins. Enable CORS mode so browser
   // text tracks are allowed to load from the Worker subtitle endpoint.
-  moviePlayer.crossOrigin="anonymous";
+  
   // Register media events before loading the source to avoid missing fast loadedmetadata events.
   moviePlayer.addEventListener("loadedmetadata",setupAudioTrackPicker,{once:true});
-  const directUrl=directMediaUrl(activePlayerSource?.url,type);moviePlayer.src=directUrl||API_BASE+(type==="tv"?"/api/tv/source/":"/api/catalog/source/")+encodeURIComponent(sourceId);
+  const directUrl=directMediaUrl(activePlayerSource?.url,type);if(directUrl){moviePlayer.removeAttribute("crossorigin");moviePlayer.src=directUrl;}else{moviePlayer.crossOrigin="anonymous";moviePlayer.src=API_BASE+(type==="tv"?"/api/tv/source/":"/api/catalog/source/")+encodeURIComponent(sourceId);}
   playerModal.hidden=false;document.body.classList.add("player-open");
   // Subtitle discovery is independent of video metadata. Run it immediately so it also
   // works when the browser delays or cannot parse the media container's metadata.
