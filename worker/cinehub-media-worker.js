@@ -440,6 +440,33 @@ export default {
         });
       }
 
+      if (path === "/api/drive/read-strm") {
+        if (request.method !== "GET") return json({ ok: false, error: "Use GET to read a STRM file." }, 405);
+        const authorization = request.headers.get("Authorization") || "";
+        const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+        if (!await secureDriveAdminMatch(supplied, env.DRIVE_SYNC_ADMIN_TOKEN)) return json({ ok: false, error: "Unauthorized." }, 401);
+        const fileId = url.searchParams.get("id") || "";
+        if (!/^[A-Za-z0-9_-]{10,100}$/.test(fileId)) return json({ ok: false, error: "A valid Google Drive file ID is required." }, 400);
+        const accessToken = await driveAccessToken(env);
+        const metadataResponse = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?fields=id,name,mimeType,size,parents&supportsAllDrives=true", {
+          headers: { Authorization: "Bearer " + accessToken }
+        });
+        const metadata = await metadataResponse.json().catch(() => ({}));
+        if (!metadataResponse.ok) return json({ ok: false, error: "Google Drive could not read the requested file metadata.", googleStatus: metadataResponse.status }, 502);
+        if (!/\\.strm$/i.test(metadata.name || "") || metadata.mimeType === "application/vnd.google-apps.folder") {
+          return json({ ok: false, error: "Only .strm files can be read through this endpoint." }, 400);
+        }
+        const sizeBytes = Number(metadata.size) || 0;
+        if (sizeBytes > 4096) return json({ ok: false, error: "The STRM file is larger than the 4 KB inspection limit." }, 413);
+        const contentResponse = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media&supportsAllDrives=true", {
+          headers: { Authorization: "Bearer " + accessToken }
+        });
+        if (!contentResponse.ok) return json({ ok: false, error: "Google Drive could not download the STRM file.", googleStatus: contentResponse.status }, 502);
+        const content = await contentResponse.text();
+        if (content.length > 4096) return json({ ok: false, error: "The STRM file content exceeded the inspection limit." }, 413);
+        return json({ ok: true, file: { id: metadata.id, name: metadata.name, mimeType: metadata.mimeType || null, sizeBytes }, content: content.trim() });
+      }
+
       if (path === "/api/d1/usage") {
         const usage = await getD1Usage(env);
         if (!usage.ok) return json({ ok: false, protection: "fail-closed", error: usage.error }, 503);
