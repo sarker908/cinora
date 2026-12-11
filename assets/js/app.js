@@ -6,6 +6,7 @@ function directMediaUrl(value,type){
   try{const u=new URL(value);const root=type==="tv"?"/TV-Series/":"/Movies/";return u.protocol==="https:"&&u.hostname==="fs.plus.net.bd"&&u.pathname.startsWith(root)&&/\.(mp4|mkv|m4v|webm|avi|mov|ts)$/i.test(u.pathname)?u.href:"";}catch{return "";}
 }
 async function loadMediaIndex(){
+  const previousUpdatedAt=mediaIndex?.updatedAt||null;
   const response=await fetch(INDEX_URL+"?v="+Date.now(),{cache:"no-store"});
   if(!response.ok)throw new Error("FS Plus index could not be loaded ("+response.status+").");
   const data=await response.json();
@@ -26,6 +27,7 @@ async function loadMediaIndex(){
     showMap.get(key).episodes.push(ep);
   }
   mediaShows=[...showMap.values()];
+  return data.updatedAt!==previousUpdatedAt;
 }
 const movieGrid = document.querySelector("#movieGrid");
 const libraryCount = document.querySelector("#libraryCount");
@@ -89,7 +91,7 @@ async function loadTVCatalog(value=""){
   const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.hidden=Boolean(value);
   movieGrid.hidden=!value;
   if(value)movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(""):'<p class="empty-state">No matching TV shows found.</p>';else renderTVShelves();
-  if(libraryCount)libraryCount.textContent=tvShows.length.toLocaleString()+" TV shows";
+  if(libraryCount)libraryCount.textContent=tvShows.length.toLocaleString()+" TV shows"+(mediaIndex?.complete===false?" · scanning…":"");
   if(loadMoreButton)loadMoreButton.hidden=true;
 }
 function renderMovies() {
@@ -109,7 +111,7 @@ async function loadShelves(){
   for(const movie of mediaMovies){const category=(movie.sources[0]?.sourceDirectory||"Movies").split("/").slice(1,2)[0]||"Movies";if(!groups.has(category))groups.set(category,[]);groups.get(category).push(movie);}
   const rows=[...groups.entries()];
   shelves.innerHTML=rows.length?rows.map(([name,items])=>'<section class="movie-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+items.length+' titles</span></div><div class="shelf-track">'+items.map(movieCardMarkup).join('')+'</div></section>').join(''):'<p class="empty-state">No movies have been indexed yet.</p>';
-  if(libraryCount)libraryCount.textContent=mediaMovies.length.toLocaleString()+" movies";
+  if(libraryCount)libraryCount.textContent=mediaMovies.length.toLocaleString()+" movies"+(mediaIndex?.complete===false?" · scanning…":"");
   if(loadMoreButton)loadMoreButton.hidden=true;
 }
 async function loadCatalog(){movies=mediaMovies;total=movies.length;renderMovies();}
@@ -249,3 +251,4 @@ document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventL
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
 loadMediaIndex().then(()=>{if(activeMode==='tv')loadTVCatalog();else loadShelves();}).catch(error=>{console.error(error);const shelves=document.querySelector('#shelvesContainer');if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent='Index unavailable';});
+window.setInterval(async()=>{try{const changed=await loadMediaIndex();if(!changed)return;if(activeMode==="tv"){if(query)await runSearch(query);else loadTVCatalog();}else if(query){await runSearch(query);}else loadShelves();}catch(error){console.warn("FS Plus index refresh failed:",error);}},45000);
