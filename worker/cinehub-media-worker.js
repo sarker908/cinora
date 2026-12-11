@@ -85,7 +85,7 @@ async function driveAccessToken(env) {
   const credentials = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON);
   if (!credentials.client_email || !credentials.private_key) throw new Error("Google service account key is incomplete.");
   const encode = value => {
-    const bytes = new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value));
+    const bytes = value instanceof Uint8Array ? value : new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value));
     let binary = "";
     for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
     return btoa(binary).split("+").join("-").split("/").join("_").replace(/=+$/g, "");
