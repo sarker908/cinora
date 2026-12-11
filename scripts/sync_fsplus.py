@@ -56,7 +56,9 @@ def safe_target(href,current):
     if not href or href.startswith(("#","javascript:","mailto:")):return None
     u=urllib.parse.urlsplit(urllib.parse.urljoin(current,href));p=urllib.parse.unquote(u.path)
     if u.scheme!="https" or u.hostname!="fs.plus.net.bd" or u.username or u.password:return None
-    if not any(p.startswith("/"+root) for root in ROOTS):return None
+    if ".." in p.split("/"):return None
+    normalized=posixpath.normpath(p)
+    if not any(normalized.startswith("/"+root.rstrip("/")+"/") for root in ROOTS):return None
     return urllib.parse.urlunsplit((u.scheme,u.netloc,u.path,u.query,""))
 def list_page(url,body):
     parser=Anchors();parser.feed(body);dirs=[];files=[];pages=[]
