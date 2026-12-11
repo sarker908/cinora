@@ -856,7 +856,7 @@ export default {
         }
         const seasons=await env.CINORA_DB.prepare("SELECT id,season_number,name,episode_count FROM tv_seasons WHERE series_id=? ORDER BY season_number").bind(id).all();
         const episodes=await env.CINORA_DB.prepare("SELECT e.id,e.season_number,e.episode_number,e.title,e.source_count,s.id AS source_id,s.quality,s.file_name,s.url AS source_url FROM tv_episodes e LEFT JOIN tv_sources s ON s.episode_id=e.id WHERE e.series_id=? ORDER BY e.season_number,e.episode_number,s.id").bind(id).all();
-        const payload={ok:true,series:{id:series.id,title:series.title,year:series.first_air_year,source_count:series.source_count,tmdb},seasons:seasons.results||[],episodes:(episodes.results||[]).map(({source_url,...episode})=>episode)};
+        const payload={ok:true,series:{id:series.id,title:series.title,year:series.first_air_year,source_count:series.source_count,tmdb},seasons:seasons.results||[],episodes:(episodes.results||[]).map(episode=>({id:episode.id,season_number:episode.season_number,episode_number:episode.episode_number,title:episode.title,source_count:episode.source_count,source_id:episode.source_id,quality:episode.quality,file_name:episode.file_name,source_url:episode.source_url}))};
         await putPlaybackCache(env,"series:"+id,payload);
         for(const episode of (episodes.results||[])){if(episode.source_id&&episode.source_url)await putPlaybackCache(env,"source:tv:"+episode.source_id,{url:episode.source_url,file_name:episode.file_name});}
         return json(payload);
@@ -999,7 +999,7 @@ export default {
             id: movie.id, title: movie.title, year: movie.year,
             source_count: movie.source_count, tmdb: movie.tmdb || null
           },
-          sources: (sourceResult.results || []).map(({url,...source})=>source)
+          sources: (sourceResult.results || []).map(source=>({id:source.id,quality:source.quality,file_name:source.file_name,url:source.url}))
         };
         await putPlaybackCache(env,"movie:"+id,payload);
         for(const source of (sourceResult.results||[])){if(source.id&&source.url)await putPlaybackCache(env,"source:movie:"+source.id,{url:source.url,file_name:source.file_name});}
