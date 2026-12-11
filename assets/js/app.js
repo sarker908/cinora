@@ -109,8 +109,7 @@ async function loadTVCatalog(value="") {
   movieGrid.innerHTML='<p class="empty-state">Loading TV shows…</p>';
   if(!value&&shelves)shelves.innerHTML='<p class="empty-state">Loading streaming platforms…</p>';
   try {
-    const response=await fetch(API_BASE+"/api/tv/catalog?page=1&limit=48"+(value?"&q="+encodeURIComponent(value):""));
-    const payload=await response.json();if(!response.ok||!payload.ok)throw new Error(payload.error||"Could not load TV shows.");
+    const payload=await fetchJsonWithCache(API_BASE+"/api/tv/catalog?page=1&limit=48"+(value?"&q="+encodeURIComponent(value):""),"tv-catalog-"+(value||"home"));
     tvShows=payload.files||[];total=Number(payload.total)||0;
     if(value){movieGrid.hidden=false;movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(""):'<p class="empty-state">No matching TV shows found.</p>';}
     else renderTVShelves();
@@ -185,9 +184,7 @@ async function runSearch(value) {
   }
   try {
     const endpoint = activeMode === "tv" ? "/api/tv/catalog" : "/api/catalog";
-    const response = await fetch(`${API_BASE}${endpoint}?q=${encodeURIComponent(query)}&page=1&limit=10`);
-    const payload = await response.json();
-    if (!response.ok || !payload.ok) throw new Error(payload.error || "Search failed.");
+    const payload = await fetchJsonWithCache(`${API_BASE}${endpoint}?q=${encodeURIComponent(query)}&page=1&limit=10`,"search-"+activeMode+"-"+query.toLowerCase());
     searchMovies = payload.files || [];
     searchResults.innerHTML = searchMovies.length
       ? searchMovies.map(item => `<button class="search-result" type="button" data-search-id="${escapeHtml(item.id)}">${escapeHtml(activeMode === "tv" ? (item.tmdb?.name || item.title) : movieName(item))} ${((activeMode === "tv" ? item.tmdb?.first_air_date?.slice(0,4) || item.year : movieYear(item)) || "") ? "("+escapeHtml(activeMode === "tv" ? (item.tmdb?.first_air_date?.slice(0,4) || item.year) : movieYear(item))+")" : ""}</button>`).join("")
@@ -381,9 +378,7 @@ async function openDetails(id) {
   detailsDownload.hidden = true;
   detailsBackdrop.style.backgroundImage = "none";
   try {
-    const response = await fetch(API_BASE + "/api/catalog/" + encodeURIComponent(id));
-    const payload = await response.json();
-    if (!response.ok || !payload.ok) throw new Error(payload.error || "Could not load this title.");
+    const payload = await fetchJsonWithCache(API_BASE + "/api/catalog/" + encodeURIComponent(id),"movie-detail-"+id);
     if (activeMovieId !== id) return;
     const movie = payload.movie;
     const tmdb = movie.tmdb || {};
