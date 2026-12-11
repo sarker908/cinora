@@ -128,15 +128,15 @@ def merge_progress(old,new):
     result["stats"]=dict(new["stats"],movieFiles=len(movies),episodeFiles=len(episodes))
     return result
 
-def scan(checkpoint_every=8, git_publish_enabled=False):
+def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
     started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ROOTS];seen=set();movies={};episodes={};errors=[];last_checkpoint=0
     def snapshot(complete):
         data={"schemaVersion":1,"complete":complete,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":len(errors)},"movies":list(movies.values()),"episodes":list(episodes.values()),"scanErrors":errors[:100]}
-        if not complete and OUTPUT.exists():
-            try:data=merge_progress(json.loads(OUTPUT.read_text(encoding="utf-8")),data)
+        if not complete and output.exists():
+            try:data=merge_progress(json.loads(output.read_text(encoding="utf-8")),data)
             except Exception as e:raise RuntimeError("existing index unreadable; refusing progress publish") from e
-        publish(data,OUTPUT)
-        if git_publish_enabled:git_publish(OUTPUT)
+        publish(data,output)
+        if git_publish_enabled:git_publish(output)
         print(json.dumps({"checkpoint":True,"complete":complete,**data["stats"]}),flush=True)
     while queue:
         if time.monotonic()-started>MAX_SECONDS:raise RuntimeError("maximum scan duration reached; last checkpoint preserved")
@@ -161,8 +161,8 @@ def scan(checkpoint_every=8, git_publish_enabled=False):
     if errors:raise RuntimeError(f"{len(errors)} directory listing errors; last checkpoint preserved")
     if not movies and not episodes:raise RuntimeError("zero media files discovered; last index preserved")
     data={"schemaVersion":1,"complete":True,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":0},"movies":sorted(movies.values(),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold())),"episodes":sorted(episodes.values(),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold())),"scanErrors":[]}
-    publish(data,OUTPUT)
-    if git_publish_enabled:git_publish(OUTPUT)
+    publish(data,output)
+    if git_publish_enabled:git_publish(output)
     print(json.dumps({"checkpoint":True,"complete":True,**data["stats"]}),flush=True)
     return data
 def validate(d):
@@ -204,6 +204,6 @@ def main():
     if a.self_test:self_test();return 0
     try:
         if a.output!=OUTPUT and a.git_publish:raise RuntimeError("--git-publish requires the default output path")
-        scan(max(1,a.checkpoint_every),a.git_publish);return 0
+        scan(max(1,a.checkpoint_every),a.git_publish,a.output);return 0
     except Exception as e:print("Scan failed: "+str(e),file=sys.stderr);return 1
 if __name__=="__main__":raise SystemExit(main())
