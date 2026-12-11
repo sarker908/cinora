@@ -1,5 +1,10 @@
 name: FS Plus media index
 on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/sync_fsplus.py"
+      - ".github/workflows/fsplus-sync.yml"
   schedule:
     - cron: "0 */12 * * *"
   workflow_dispatch:
