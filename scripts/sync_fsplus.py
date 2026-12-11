@@ -23,7 +23,7 @@ NOISE=re.compile(r"(?i)\b(2160p|4k|1080p|720p|576p|540p|480p|360p|8k|bluray|blu.
 # Keys are normalized folder titles; a null year accepts any year for that title.
 SOUTH_INDIAN_FEATURES = {
     # Action & mass entertainers
-    "rrr": 2022, "baahubalithebeginning": 2015, "baahubali2theconclusion": 2017,
+    "rrr": 2022, "baahubalithebeginning": 2015, "baahubali": 2015, "baahubali2theconclusion": 2017,
     "kgfchapter1": 2018, "kgfchapter2": 2022, "vikram": 2022, "kaithi": 2019,
     "pushpatherise": 2021, "pushpa2therule": 2024, "jailer": 2023, "leo": 2023,
     "salaarpart1ceasefire": 2023, "salaar": 2023, "dasara": 2023, "magadheera": 2009,
