@@ -254,10 +254,10 @@ async function loadPlayerSubtitles() {
     if(preferred){subtitleSelect.value=preferred.name;subtitleSelect.dispatchEvent(new Event("change"));}
   }catch(error){console.warn("Cinora subtitle lookup:",error.message);subtitleControl.hidden=true;}
 }
-function startPlayer(sourceId,title,fileName,type) {
+function startPlayer(sourceId,title,fileName,type,sourceUrl) {
   if(!sourceId||!moviePlayer||!playerModal)return;
   closeDetails();closePlayer();clearPlayerTracks();
-  activePlayerSource={id:String(sourceId),type};
+  activePlayerSource={id:String(sourceId),type,url:directMediaUrl(sourceUrl,type)};
   playerTitle.textContent=title+(fileName?" · "+fileName:"");
   // The site and Worker are different origins. Enable CORS mode so browser
   // text tracks are allowed to load from the Worker subtitle endpoint.
@@ -272,8 +272,8 @@ function startPlayer(sourceId,title,fileName,type) {
   moviePlayer.load();
   const attempt=moviePlayer.play();if(attempt&&attempt.catch)attempt.catch(error=>console.warn("Cinora playback needs a manual play:",error));
 }
-function playSource(sourceId,title,fileName){startPlayer(sourceId,title,fileName,"movie");}
-function playTvSource(sourceId,title,fileName){startPlayer(sourceId,title,fileName,"tv");}
+function playSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"movie",url);}
+function playTvSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"tv",url);}
 async function openTVDetails(id) {
   activeTvId=id;
   detailsModal.hidden=false;
@@ -313,6 +313,7 @@ async function openTVDetails(id) {
     if(firstPlayable){
       detailsDownload.href="#";
       detailsDownload.dataset.tvSourceId=firstPlayable.source_id;
+      detailsDownload.dataset.sourceUrl=firstPlayable.source_url||"";
       detailsDownload.dataset.fileName=firstPlayable.file_name||"";
       detailsDownload.dataset.tvTitle=title+" · S"+String(firstPlayable.season_number).padStart(2,"0")+"E"+String(firstPlayable.episode_number).padStart(2,"0");
       detailsDownload.textContent="▶  Play";
@@ -394,6 +395,7 @@ async function openDetails(id) {
     if (sources[0]?.id) {
       detailsDownload.href = "#";
       detailsDownload.dataset.sourceId = sources[0].id;
+      detailsDownload.dataset.sourceUrl = sources[0].url || "";
       detailsDownload.dataset.movieTitle = tmdb.title || movie.title;
       detailsDownload.hidden = false;
       detailsDownload.textContent = "▶ Play movie";
@@ -437,7 +439,7 @@ async function openDetails(id) {
     }
     const sourceMarkup = sources.length ? sources.map((source,index) => {
       const quality = source.quality === "Unknown" ? "Source " + (index+1) : source.quality.toUpperCase();
-      return `<button class="version-button source-button" type="button" data-source-id="${escapeHtml(source.id)}" data-file-name="${escapeHtml(source.file_name)}" data-movie-title="${escapeHtml(tmdb.title || movie.title)}"><span>${escapeHtml(quality)}</span><small>${escapeHtml(source.file_name)}</small><b>▶</b></button>`;
+      return `<button class="version-button source-button" type="button" data-source-id="${escapeHtml(source.id)}" data-source-url="${escapeHtml(source.url||"")}" data-file-name="${escapeHtml(source.file_name)}" data-movie-title="${escapeHtml(tmdb.title || movie.title)}"><span>${escapeHtml(quality)}</span><small>${escapeHtml(source.file_name)}</small><b>▶</b></button>`;
     }).join("") : '<p class="details-note">No source links are currently listed for this title.</p>';
     detailsLower.innerHTML = `<div class="details-block"><h3>Available sources <span>(${sources.length})</span></h3><div class="version-list source-list">${sourceMarkup}</div></div>${extra}`;
   } catch (error) {
@@ -462,12 +464,12 @@ document.querySelector("#closeDetails")?.addEventListener("click",closeDetails);
 detailsDownload?.addEventListener("click",event=>{
   event.preventDefault();
   if (detailsDownload.dataset.tvSourceId) playTvSource(detailsDownload.dataset.tvSourceId, detailsDownload.dataset.tvTitle, detailsDownload.dataset.fileName);
-  else if (detailsDownload.dataset.sourceId) playSource(detailsDownload.dataset.sourceId, detailsDownload.dataset.movieTitle);
+  else if (detailsDownload.dataset.sourceId) playSource(detailsDownload.dataset.sourceId, detailsDownload.dataset.movieTitle, "", detailsDownload.dataset.sourceUrl);
 });
 detailsLower?.addEventListener("click",event=>{
-  const tvButton=event.target.closest("[data-tv-source-id]"); if(tvButton){playTvSource(tvButton.dataset.tvSourceId,tvButton.dataset.tvTitle,tvButton.dataset.fileName);return;}
+  const tvButton=event.target.closest("[data-tv-source-id]"); if(tvButton){playTvSource(tvButton.dataset.tvSourceId,tvButton.dataset.tvTitle,tvButton.dataset.fileName,tvButton.dataset.sourceUrl);return;}
   const button=event.target.closest("[data-source-id]"); if(!button)return;
-  playSource(button.dataset.sourceId,button.dataset.movieTitle,button.dataset.fileName);
+  playSource(button.dataset.sourceId,button.dataset.movieTitle,button.dataset.fileName,button.dataset.sourceUrl);
 });
 document.querySelector("#closePlayer")?.addEventListener("click",closePlayer);
 audioSelect?.addEventListener("change",()=>{const tracks=moviePlayer?.audioTracks,index=Number(audioSelect.value);if(!tracks||!Number.isInteger(index))return;for(let i=0;i<tracks.length;i++)tracks[i].enabled=i===index;});
