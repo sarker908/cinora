@@ -489,7 +489,30 @@ export default {
         if (!listResponse.ok) return json({ ok: false, stage: "list_sample_folder", googleStatus: listResponse.status }, 502);
 
         const candidates = (listing.files || []).filter(file => /\.strm$/i.test(file.name || "")).slice(0, 5);
+
+        // Build a URL set from the existing 15,019 source records before writing.
+        // This preserves source:movie:* and source:tv:* and skips URL duplicates.
+        const existingUrls = new Set();
+        for (const prefix of ["source:movie:", "source:tv:"]) {
+          let cursor;
+          do {
+            const page = await env.CINORA_PLAYBACK.list({ prefix, cursor, limit: 1000 });
+            const keys = page.keys || [];
+            for (let i = 0; i < keys.length; i += 40) {
+              const batch = keys.slice(i, i + 40);
+              const values = await Promise.all(batch.map(key => env.CINORA_PLAYBACK.get(key.name, "json")));
+              for (const value of values) {
+                if (value?.url) {
+                  try { existingUrls.add(new URL(value.url).toString()); } catch {}
+                }
+              }
+            }
+            cursor = page.list_complete ? undefined : page.cursor;
+          } while (cursor);
+        }
+
         const stored = [];
+        const skippedDuplicates = [];
         const rejected = [];
         for (const file of candidates) {
           try {
@@ -505,6 +528,15 @@ export default {
             if (mediaUrl.protocol !== "https:" || mediaUrl.hostname !== "fs.plus.net.bd" ||
                 !(mediaUrl.pathname.startsWith("/Movies/") || mediaUrl.pathname.startsWith("/TV-Series/"))) {
               rejected.push({ name: file.name, reason: "URL is outside the approved FSPlus media paths." });
+              continue;
+            }
+            const normalizedUrl = mediaUrl.toString();
+            if (existingUrls.has(normalizedUrl)) {
+              skippedDuplicates.push({ id: file.id, name: file.name, reason: "URL already exists in Cinora source records." });
+              continue;
+            }
+            if (await env.CINORA_PLAYBACK.get("drive:strm:" + file.id)) {
+              skippedDuplicates.push({ id: file.id, name: file.name, reason: "Google Drive file was already imported." });
               continue;
             }
             const record = {
@@ -529,6 +561,8 @@ export default {
           attempted: candidates.length,
           stored: stored.length,
           storedFiles: stored,
+          skippedDuplicates,
+          existingSourceUrlsChecked: existingUrls.size,
           rejected,
           hasMoreDrivePages: Boolean(listing.nextPageToken),
           note: "Only up to five sample records were written. No recursive or library-wide import was started."
