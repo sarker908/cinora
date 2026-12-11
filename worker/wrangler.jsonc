@@ -1,8 +1,8 @@
 {
   "$schema": "https://developers.cloudflare.com/workers/wrangler/schema.json",
-  "name": "cinora-api",
-  "main": "src/index.js",
-  "compatibility_date": "2026-12-07",
+  "name": "old-frog-7abbcinehub-streamtape",
+  "main": "cinehub-media-worker.js",
+  "compatibility_date": "2026-12-05",
   "observability": {
     "enabled": true,
     "logs": {
@@ -16,9 +16,15 @@
   },
   "d1_databases": [
     {
-      "binding": "DB",
-      "database_name": "cinora-db",
-      "database_id": "REPLACE_WITH_CINORA_D1_DATABASE_ID"
+      "binding": "CINORA_DB",
+      "database_name": "cinora_catalog",
+      "database_id": "69b78b8b-a60e-4882-a6df-bc8f166d6e72"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CINORA_PLAYBACK",
+      "id": "19da556e73c14d96b8e4dadb46aa79c4"
     }
   ]
 }
