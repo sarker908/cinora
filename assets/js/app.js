@@ -341,7 +341,7 @@ async function openTVDetails(id) {
         const episodeTitle=ep.title||("Episode "+number);
         return '<article class="netflix-episode-card"><div class="netflix-episode-number">'+number+'</div>'+
           '<div class="netflix-episode-copy"><h4>'+escapeHtml(episodeTitle)+'</h4><p>Season '+escapeHtml(ep.season_number)+' · Episode '+escapeHtml(ep.episode_number)+'</p>'+
-          (src?'<button class="netflix-episode-play" type="button" data-tv-source-id="'+escapeHtml(src.source_id)+'" data-file-name="'+escapeHtml(src.file_name)+'" data-tv-title="'+escapeHtml(title+" · S"+String(ep.season_number).padStart(2,"0")+"E"+String(ep.episode_number).padStart(2,"0"))+'">▶ Play episode</button>':'<span class="details-note">Episode source not available yet</span>')+
+          (src?'<button class="netflix-episode-play" type="button" data-tv-source-id="'+escapeHtml(src.source_id)+'" data-source-url="'+escapeHtml(src.source_url||"")+'" data-file-name="'+escapeHtml(src.file_name)+'" data-tv-title="'+escapeHtml(title+" · S"+String(ep.season_number).padStart(2,"0")+"E"+String(ep.episode_number).padStart(2,"0"))+'">▶ Play episode</button>':'<span class="details-note">Episode source not available yet</span>')+
           '</div></article>';
       }).join(""):'<p class="details-note">No episodes have been indexed for this season yet.</p>';
     };
