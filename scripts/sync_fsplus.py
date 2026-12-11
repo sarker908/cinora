@@ -18,6 +18,41 @@ EP_WORD=re.compile(r"(?i)\b(?:season|series)\s*(\d{1,2})\D{0,8}(?:episode|ep)\s*
 QUALITY=re.compile(r"(?i)(2160p|4k|1080p|720p|576p|540p|480p|360p|8k)")
 NOISE=re.compile(r"(?i)\b(2160p|4k|1080p|720p|576p|540p|480p|360p|8k|bluray|blu.?ray|web.?dl|web.?rip|hdtv|hdrip|brrip|dvdrip|x264|x265|h264|h265|hevc|av1|aac|dts|proper|repack|extended|remastered)\b.*$")
 
+
+# Curated South Indian catalogue: recognized box-office hits and viral titles.
+# Keys are normalized folder titles; a null year accepts any year for that title.
+SOUTH_INDIAN_FEATURES = {
+    "baahubalithebeginning": 2015, "baahubali": 2015, "baahubali2theconclusion": 2017,
+    "rrr": 2022, "pushpatherise": 2021, "pushpa2therule": 2024, "kgfchapter1": 2018,
+    "kgfchapter2": 2022, "kantara": 2022, "salaar": 2023, "kalki2898ad": 2024,
+    "devarapart1": 2024, "hanuman": 2024, "magadheera": 2009, "eega": 2012,
+    "rangasthalam": 2018, "alavaikunthapurramuloo": 2020, "arjunreddy": 2017,
+    "sitaramam": 2022, "maharshi": 2019, "sarileruneekevvaru": 2020, "jersey": 2019,
+    "mahanati": 2018, "hinanna": 2023, "dasara": 2023, "vikram": 2022, "master": 2021,
+    "leo": 2023, "jailer": 2023, "2.0": 2018, "enthiran": 2010, "thuppakki": 2012,
+    "ghilli": 2004, "mersal": 2017, "bigil": 2019, "kaithi": 2019,
+    "sooraripottru": 2020, "jaibhim": 2021, "asuran": 2019, "vadachennai": 2018,
+    "96": 2018, "maharaja": 2024, "amaran": 2024, "drishyam": 2013, "drishyam2": 2021,
+    "premam": 2015, "bangaloredays": 2014, "pulimurugan": 2016, "lucifer": 2019,
+    "2018": 2023, "manjummelboys": 2024, "aavesham": 2024, "romancham": 2023,
+    "bheeshmaparvam": 2022, "kumbalanginights": 2019, "minnalmurali": 2021,
+    "thegoatlife": 2024, "bramayugam": 2024, "kishkindh akaandam": 2024,
+    "thallumaala": 2022, "neru": 2023, "premalu": 2024, "777charlie": 2022,
+    "garudagamanavrishabhavahana": 2021, "saptasagaradaacheello": 2023,
+    "kirikparty": 2016, "dia": 2020, "avanesrimannarayana": 2019,
+    "vikramvedha": 2017, "superdeluxe": 2019, "12thfail": 2023,
+    "dragon": 2025, "touristfamily": 2025,
+}
+def is_south_indian(row):
+    return any(norm(part) == "southindian" for part in str(row.get("sourceDirectory", "")).split("/"))
+def keep_south_indian(row):
+    key = norm(row.get("title", ""))
+    allowed_year = SOUTH_INDIAN_FEATURES.get(key, "__missing__")
+    year = row.get("year")
+    return allowed_year is None or (allowed_year != "__missing__" and (year is None or year == allowed_year))
+def keep_movie(row):
+    return not is_south_indian(row) or keep_south_indian(row)
+
 def clean(s):
     s=urllib.parse.unquote(s);s=re.sub(r"\.[a-z0-9]{2,5}$","",s,flags=re.I)
     s=re.sub(r"[\[\](){}]"," ",s);s=re.sub(r"[._]+"," ",s);return re.sub(r"\s+"," ",s).strip(" -_.")
@@ -129,7 +164,8 @@ def git_publish(path):
 
 def merge_progress(old,new):
     merged={}
-    for row in old.get("movies",[])+old.get("episodes",[])+new.get("movies",[])+new.get("episodes",[]):merged[row["directUrl"]]=row
+    for row in old.get("movies",[])+old.get("episodes",[])+new.get("movies",[])+new.get("episodes",[]):
+        if "showTitle" in row or keep_movie(row):merged[row["directUrl"]]=row
     movies=sorted((x for x in merged.values() if "showTitle" not in x),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold()))
     episodes=sorted((x for x in merged.values() if "showTitle" in x),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold()))
     result=dict(new);result["movies"]=movies;result["episodes"]=episodes
@@ -163,12 +199,14 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
                         if "/TV-Series/" in urllib.parse.unquote(urllib.parse.urlsplit(v).path):
                             e=episode(v)
                             if e:episodes[v]=e
-                        else:movies[v]=movie(v)
+                        else:
+                            item=movie(v)
+                            if keep_movie(item):movies[v]=item
                 except Exception as e:errors.append({"directory":u,"error":str(e)[:400]})
         if len(seen)-last_checkpoint>=checkpoint_every and (movies or episodes):snapshot(False);last_checkpoint=len(seen)
     if errors:raise RuntimeError(f"{len(errors)} directory listing errors; last checkpoint preserved")
     if not movies and not episodes:raise RuntimeError("zero media files discovered; last index preserved")
-    data={"schemaVersion":1,"complete":True,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":0},"movies":sorted(movies.values(),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold())),"episodes":sorted(episodes.values(),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold())),"scanErrors":[]}
+    data={"schemaVersion":1,"complete":True,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":0},"movies":sorted((x for x in movies.values() if keep_movie(x)),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold())),"episodes":sorted(episodes.values(),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold())),"scanErrors":[]}
     publish(data,output)
     if git_publish_enabled:git_publish(output)
     print(json.dumps({"checkpoint":True,"complete":True,**data["stats"]}),flush=True)
@@ -206,6 +244,10 @@ def self_test():
     assert special and special["showTitle"]=="1899" and special["showYear"]==2022 and special["seasonNumber"]==0
     m=movie("https://fs.plus.net.bd/Movies/English/Inception%20(2010)/Inception.2010.1080p.mp4")
     assert m["title"]=="Inception" and m["year"]==2010 and m["quality"]=="1080p"
+    hit=movie("https://fs.plus.net.bd/Movies/South-Indian/2022/RRR%20(2022)/RRR.2022.1080p.mkv")
+    ordinary=movie("https://fs.plus.net.bd/Movies/South-Indian/2022/Small%20Film%20(2022)/Small.Film.2022.1080p.mkv")
+    assert keep_movie(hit) and not keep_movie(ordinary)
+    assert keep_movie(movie("https://fs.plus.net.bd/Movies/English/2022/Small%20Film%20(2022)/Small.Film.2022.1080p.mkv"))
     print("FS Plus scanner self-tests passed.")
 def main():
     p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--output",type=Path,default=OUTPUT);p.add_argument("--checkpoint-every",type=int,default=8);p.add_argument("--git-publish",action="store_true");a=p.parse_args()
