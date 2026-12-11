@@ -10,7 +10,7 @@ BASE="https://fs.plus.net.bd/"
 ROOTS=("Movies/","TV-Series/")
 EXTS={".mp4",".mkv",".m4v",".webm",".avi",".mov",".ts"}
 UA="CinoraFSPlusIndexer/1.0 (+https://github.com/sarker908/cinora)"
-TIMEOUT=22; RETRIES=4; WORKERS=8; MAX_SECONDS=6600; MAX_DIRS=30000; MAX_BYTES=8*1024*1024
+TIMEOUT=22; RETRIES=4; WORKERS=1; MAX_SECONDS=6600; MAX_DIRS=30000; MAX_BYTES=8*1024*1024
 OUTPUT=Path(__file__).resolve().parents[1]/"data"/"fsplus.json"
 YEAR=re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 EP=re.compile(r"(?i)(?:^|[\s._\-\[])[Ss](\d{1,2})[\s._\-]*[Ee](\d{1,3})(?!\d)")
@@ -115,9 +115,17 @@ def git_publish(path):
     subprocess.run(["git","config","user.name","github-actions[bot]"],check=True)
     subprocess.run(["git","config","user.email","41898282+github-actions[bot]@users.noreply.github.com"],check=True)
     subprocess.run(["git","commit","-m","chore: progressively publish FS Plus index"],check=True)
-    subprocess.run(["git","fetch","origin","main"],check=True)
-    subprocess.run(["git","rebase","origin/main"],check=True)
-    subprocess.run(["git","push","origin","HEAD:main"],check=True)
+    # Another checkpoint or workflow may update main at the same time.
+    # Retry with a fresh fetch/rebase instead of failing the entire scan.
+    for attempt in range(8):
+        subprocess.run(["git","fetch","origin","main"],check=True)
+        subprocess.run(["git","rebase","origin/main"],check=True)
+        pushed=subprocess.run(["git","push","origin","HEAD:main"])
+        if pushed.returncode==0:
+            return
+        if attempt==7:
+            raise RuntimeError("could not publish checkpoint after 8 push attempts")
+        time.sleep(min(2 ** attempt, 20))
 
 def merge_progress(old,new):
     merged={}
