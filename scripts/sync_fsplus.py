@@ -23,7 +23,7 @@ def clean(s):
     s=re.sub(r"[\[\](){}]"," ",s);s=re.sub(r"[._]+"," ",s);return re.sub(r"\s+"," ",s).strip(" -_.")
 def norm(s): return re.sub(r"[^a-z0-9]+","",clean(s).lower())
 def title_year(s):
-    s=clean(s);s=re.sub(r"(?i)\\s*tmdb[-_ ]?\\d+"," ",s);m=YEAR.search(s);y=int(m.group()) if m else None
+    s=clean(s);s=re.sub(r"(?i)\s*tmdb[-_ ]?\d+"," ",s);m=YEAR.search(s);y=int(m.group()) if m else None
     if m:s=s[:m.start()]+" "+s[m.end():]
     s=NOISE.sub("",s);s=re.sub(r"\s+"," ",s).strip(" -_.")
     return s,y
@@ -85,16 +85,17 @@ def episode(url):
     if ep is None:
         em=re.search(r"(?i)\b(?:episode|ep)\s*0*(\d{1,3})\b",fn)
         sm=next((re.search(r"(?i)\bseason\s*0*(\d{1,2})\b",x) for x in reversed(p[:-1]) if re.search(r"(?i)\bseason\s*0*\d+\b",x)),None)
-        if em and sm:season,ep=int(sm.group(1)),int(em.group(1))
+        special=any(re.search(r"(?i)\bspecials\b",x) for x in p[:-1])
+        if em and (sm or special):season,ep=(int(sm.group(1)) if sm else 0),int(em.group(1))
     if ep is None:return None
     if season is None:
         sm=next((re.search(r"(?i)\bseason\s*0*(\d{1,2})\b",x) for x in reversed(p[:-1]) if re.search(r"(?i)\bseason\s*0*\d+\b",x)),None)
-        season=int(sm.group(1)) if sm else (0 if any(re.search(r"(?i)\\bspecials\\b",x) for x in p[:-1]) else 1)
-    showparts=p[1:-1];idx=next((i for i,x in enumerate(showparts) if re.search(r"(?i)\bseason\s*0*\d+\b",x)),None)
+        season=int(sm.group(1)) if sm else (0 if any(re.search(r"(?i)\bspecials\b",x) for x in p[:-1]) else 1)
+    showparts=p[1:-1];idx=next((i for i,x in enumerate(showparts) if re.search(r"(?i)(?:\bseason\s*0*\d+\b|\bspecials\b)",x)),None)
     if idx is not None:showparts=showparts[:idx]
     
     show,sy=title_year(showparts[-1] if showparts else fn)
-    et,_=title_year(fn);et=re.sub(r"(?i)\\bS\\d{1,2}[\\s._-]*E\\d{1,3}\\b"," ",et);et=NOISE.sub("",et).strip(" -_.")
+    et,_=title_year(fn);et=re.sub(r"(?i)\bS\d{1,2}[\s._-]*E\d{1,3}\b"," ",et);et=NOISE.sub("",et).strip(" -_.")
     return {"id":sid("episode",norm(show)+":"+str(season)+":"+str(ep)+":"+url),"showId":sid("show",norm(show)+":"+str(sy or "")),"showTitle":show,"showYear":sy,"seasonNumber":season,"episodeNumber":ep,"episodeTitle":et or "Episode "+str(ep),"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1])}
 def scan():
     started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ROOTS];seen=set();movies={};episodes={};errors=[]
