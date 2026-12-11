@@ -2,6 +2,8 @@ const INDEX_URL="data/fsplus.json";
 const TMDB_IMAGE="https://image.tmdb.org/t/p/";
 const TMDB_WORKER="https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
 const metadataPromises=new Map();
+const metadataQueue=[];
+let metadataActive=0;
 let metadataObserver=null;
 let mediaIndex=null,mediaMovies=[],mediaShows=[];
 function normalizedTitle(value){return String(value||"").normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"");}
@@ -93,18 +95,29 @@ function refreshMovieCard(movie) {
     }
   });
 }
+function runMetadataQueue() {
+  while(metadataActive<3&&metadataQueue.length){
+    const job=metadataQueue.shift();metadataActive++;
+    job().finally(()=>{metadataActive--;runMetadataQueue();});
+  }
+}
 async function ensureMovieMetadata(movie) {
   if(movie.tmdb)return movie.tmdb;
   const key=String(movie.id);
   if(metadataPromises.has(key))return metadataPromises.get(key);
-  const task=(async()=>{
-    const params=new URLSearchParams({media_type:'movie',title:movie.title||'',year:String(movie.year||'')});
-    const response=await fetch(TMDB_WORKER+'/api/tmdb/match?'+params.toString(),{headers:{Accept:'application/json'}});
-    if(!response.ok)throw new Error('TMDB metadata request failed ('+response.status+').');
-    const data=await response.json();movie.tmdb=data?.tmdb||null;
-    if(movie.tmdb)refreshMovieCard(movie);
-    return movie.tmdb;
-  })().catch(error=>{console.warn('Cinora metadata lookup failed:',movie.title,error);return null;});
+  const task=new Promise(resolve=>{
+    metadataQueue.push(async()=>{
+      try{
+        const params=new URLSearchParams({media_type:'movie',title:movie.title||'',year:String(movie.year||'')});
+        const response=await fetch(TMDB_WORKER+'/api/tmdb/match?'+params.toString(),{headers:{Accept:'application/json'}});
+        if(!response.ok)throw new Error('TMDB metadata request failed ('+response.status+').');
+        const data=await response.json();movie.tmdb=data?.tmdb||null;
+        if(movie.tmdb)refreshMovieCard(movie);
+        resolve(movie.tmdb);
+      }catch(error){console.warn('Cinora metadata lookup failed:',movie.title,error);resolve(null);}
+    });
+    runMetadataQueue();
+  });
   metadataPromises.set(key,task);return task;
 }
 function observeMovieCards(root=document) {
