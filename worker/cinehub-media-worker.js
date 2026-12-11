@@ -331,8 +331,11 @@ export default {
         const authorization = request.headers.get("Authorization") || "";
         const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
         if (!await secureDriveAdminMatch(supplied, env.DRIVE_SYNC_ADMIN_TOKEN)) return json({ ok: false, error: "Unauthorized." }, 401);
+        let stage = "service_account_key";
         try {
+          stage = "google_token_exchange";
           const accessToken = await driveAccessToken(env);
+          stage = "folder_metadata";
           const folderId = "15E1WANoOjLcNNhHYACfE-VKjSrtWN5Vn";
           const folderResponse = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(folderId) + "?fields=id,name,mimeType,driveId,shared,capabilities(canListChildren)", {
             headers: { Authorization: "Bearer " + accessToken }
@@ -340,6 +343,7 @@ export default {
           const folder = await folderResponse.json().catch(() => ({}));
           if (!folderResponse.ok) return json({ ok: false, stage: "folder_lookup", googleStatus: folderResponse.status, error: "Google Drive could not open the shared folder." }, 502);
           if (folder.mimeType !== "application/vnd.google-apps.folder") return json({ ok: false, stage: "folder_lookup", error: "The supplied Drive item is not a folder." }, 400);
+          stage = "folder_children";
           const query = new URLSearchParams({
             q: "'" + folderId + "' in parents and trashed = false",
             pageSize: "1",
@@ -359,8 +363,8 @@ export default {
             hasMoreChildren: Boolean(listing.nextPageToken)
           });
         } catch (error) {
-          console.error("Cinora Drive access test failed:", error?.message || error);
-          return json({ ok: false, error: "Google Drive authentication or access test failed." }, 502);
+          console.error("Cinora Drive access test failed at " + stage + ":", error?.message || error);
+          return json({ ok: false, stage, diagnostic: String(error?.message || "Unknown error").slice(0, 180), error: "Google Drive access test failed." }, 502);
         }
       }
 
