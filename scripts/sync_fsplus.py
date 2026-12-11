@@ -64,13 +64,17 @@ def list_page(url,body):
     parser=Anchors();parser.feed(body);dirs=[];files=[];pages=[]
     for href in parser.items:
         if href in ("../","./"):continue
+        parsed=urllib.parse.urlsplit(href)
+        query=urllib.parse.parse_qs(parsed.query)
+        is_page=any(k.lower() in {"page","p","offset","start"} for k in query)
+        if parsed.query and not is_page:continue
         target=safe_target(href,url)
         if not target:continue
         p=urllib.parse.unquote(urllib.parse.urlsplit(target).path);name=p.rstrip("/").split("/")[-1]
         if not name or name.startswith("."):continue
-        if p.endswith("/"):dirs.append(target)
+        if is_page:pages.append(target)
+        elif p.endswith("/"):dirs.append(target)
         elif Path(name).suffix.lower() in EXTS:files.append(target)
-        elif "page=" in urllib.parse.urlsplit(target).query.lower():pages.append(target)
     return list(dict.fromkeys(dirs)),list(dict.fromkeys(files)),list(dict.fromkeys(pages))
 def parts(url):return [urllib.parse.unquote(x) for x in urllib.parse.urlsplit(url).path.strip("/").split("/") if x]
 def movie(url):
