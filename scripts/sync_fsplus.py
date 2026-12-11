@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""FS Plus media indexer. Standard library only; never downloads video files."""
+from __future__ import annotations
+import argparse, concurrent.futures, hashlib, html, json, os, re, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+
+BASE="https://fs.plus.net.bd/"
+ROOTS=("Movies/","TV-Series/")
+EXTS={".mp4",".mkv",".m4v",".webm",".avi",".mov",".ts"}
+UA="CinoraFSPlusIndexer/1.0 (+https://github.com/sarker908/cinora)"
+TIMEOUT=22; RETRIES=4; WORKERS=8; MAX_SECONDS=6600; MAX_DIRS=30000; MAX_BYTES=8*1024*1024
+OUTPUT=Path(__file__).resolve().parents[1]/"data"/"fsplus.json"
+YEAR=re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+EP=re.compile(r"(?i)(?:^|[\s._\-\[])[Ss](\d{1,2})[\s._\-]*[Ee](\d{1,3})(?!\d)")
+EP_WORD=re.compile(r"(?i)\b(?:season|series)\s*(\d{1,2})\D{0,8}(?:episode|ep)\s*(\d{1,3})\b")
+QUALITY=re.compile(r"(?i)(2160p|4k|1080p|720p|576p|540p|480p|360p|8k)")
+NOISE=re.compile(r"(?i)\b(2160p|4k|1080p|720p|576p|540p|480p|360p|8k|bluray|blu.?ray|web.?dl|web.?rip|hdtv|hdrip|brrip|dvdrip|x264|x265|h264|h265|hevc|av1|aac|dts|proper|repack|extended|remastered)\b.*$")
+
+def clean(s):
+    s=urllib.parse.unquote(s);s=re.sub(r"\.[a-z0-9]{2,5}$","",s,flags=re.I)
+    s=re.sub(r"[\[\](){}]"," ",s);s=re.sub(r"[._]+"," ",s);return re.sub(r"\s+"," ",s).strip(" -_.")
+def norm(s): return re.sub(r"[^a-z0-9]+","",clean(s).lower())
+def title_year(s):
+    s=clean(s);m=YEAR.search(s);y=int(m.group()) if m else None
+    if m:s=s[:m.start()]+" "+s[m.end():]
+    s=NOISE.sub("",s);s=re.sub(r"\s+"," ",s).strip(" -_.")
+    return s,y
+def quality(s):
+    m=QUALITY.search(s);return ("2160p" if m and m.group(1).lower()=="4k" else m.group(1).lower()) if m else None
+def sid(kind,key):return hashlib.sha1((kind+":"+key).encode()).hexdigest()[:16]
+
+class Anchors(HTMLParser):
+    def __init__(self):super().__init__(convert_charrefs=True);self.items=[];self.href=None
+    def handle_starttag(self,tag,attrs):
+        if tag.lower()=="a":self.href=dict(attrs).get("href")
+    def handle_endtag(self,tag):
+        if tag.lower()=="a" and self.href is not None:self.items.append(self.href);self.href=None
+
+def get_html(url):
+    last=None
+    for n in range(RETRIES):
+        try:
+            req=urllib.request.Request(url,headers={"User-Agent":UA,"Accept":"text/html,*/*;q=0.8"})
+            with urllib.request.urlopen(req,timeout=TIMEOUT) as r:
+                if r.status!=200:raise RuntimeError("HTTP "+str(r.status))
+                body=r.read(MAX_BYTES+1)
+                if len(body)>MAX_BYTES:raise RuntimeError("listing too large")
+                return body.decode(r.headers.get_content_charset() or "utf-8","replace")
+        except (urllib.error.URLError,TimeoutError,OSError,RuntimeError) as e:
+            last=e
+            if n+1<RETRIES:time.sleep(min(2**n,12))
+    raise RuntimeError(str(last))
+def safe_target(href,current):
+    if not href or href.startswith(("#","javascript:","mailto:","?")):return None
+    u=urllib.parse.urlsplit(urllib.parse.urljoin(current,href));p=urllib.parse.unquote(u.path)
+    if u.scheme!="https" or u.hostname!="fs.plus.net.bd" or u.username or u.password:return None
+    if not any(p.startswith("/"+root) for root in ROOTS):return None
+    return urllib.parse.urlunsplit((u.scheme,u.netloc,u.path,u.query,""))
+def list_page(url,body):
+    parser=Anchors();parser.feed(body);dirs=[];files=[];pages=[]
+    for href in parser.items:
+        target=safe_target(href,url)
+        if not target:continue
+        p=urllib.parse.unquote(urllib.parse.urlsplit(target).path);name=p.rstrip("/").split("/")[-1]
+        if not name or name.startswith("."):continue
+        if p.endswith("/"):dirs.append(target)
+        elif Path(name).suffix.lower() in EXTS:files.append(target)
+        elif "page=" in urllib.parse.urlsplit(target).query.lower():pages.append(target)
+    return list(dict.fromkeys(dirs)),list(dict.fromkeys(files)),list(dict.fromkeys(pages))
+def parts(url):return [urllib.parse.unquote(x) for x in urllib.parse.urlsplit(url).path.strip("/").split("/") if x]
+def movie(url):
+    p=parts(url);fn=p[-1];folder=p[-2] if len(p)>1 else ""
+    title,y=title_year(folder);ft,fy=title_year(fn)
+    if not title or norm(title) in {"movie","movies","english","hindi","foreign"}:title,y=ft,fy
+    elif not y and fy:y=fy
+    key=norm(title)+":"+str(y or "")
+    return {"id":sid("movie",key),"title":title or ft,"year":y,"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1])}
+def episode(url):
+    p=parts(url)
+    if len(p)<3:return None
+    fn=p[-1];m=EP.search(fn) or EP_WORD.search(fn);season=ep=None
+    if m:season,ep=int(m.group(1)),int(m.group(2))
+    if ep is None:
+        em=re.search(r"(?i)\b(?:episode|ep)\s*0*(\d{1,3})\b",fn)
+        sm=next((re.search(r"(?i)\bseason\s*0*(\d{1,2})\b",x) for x in reversed(p[:-1]) if re.search(r"(?i)\bseason\s*0*\d+\b",x)),None)
+        if em and sm:season,ep=int(sm.group(1)),int(em.group(1))
+    if ep is None:return None
+    if season is None:
+        sm=next((re.search(r"(?i)\bseason\s*0*(\d{1,2})\b",x) for x in reversed(p[:-1]) if re.search(r"(?i)\bseason\s*0*\d+\b",x)),None)
+        season=int(sm.group(1)) if sm else 1
+    showparts=p[1:-1];idx=next((i for i,x in enumerate(showparts) if re.search(r"(?i)\bseason\s*0*\d+\b",x)),None)
+    if idx is not None:showparts=showparts[:idx]
+    elif len(showparts)>1:showparts=showparts[:-1]
+    show,sy=title_year(showparts[-1] if showparts else fn)
+    et,_=title_year(fn);et=EP.sub("",et);et=NOISE.sub("",et).strip(" -_.")
+    return {"id":sid("episode",norm(show)+":"+str(season)+":"+str(ep)+":"+url),"showId":sid("show",norm(show)),"showTitle":show,"showYear":sy,"seasonNumber":season,"episodeNumber":ep,"episodeTitle":et or "Episode "+str(ep),"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1])}
+def scan():
+    started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ROOTS];seen=set();movies={};episodes={};errors=[]
+    while queue:
+        if time.monotonic()-started>MAX_SECONDS:raise RuntimeError("maximum scan duration reached; previous index preserved")
+        if len(seen)>=MAX_DIRS:raise RuntimeError("maximum directory count reached; previous index preserved")
+        batch=[]
+        while queue and len(batch)<WORKERS:
+            u=queue.pop(0)
+            if u not in seen:seen.add(u);batch.append(u)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            fut={pool.submit(get_html,u):u for u in batch}
+            for f in concurrent.futures.as_completed(fut):
+                u=fut[f]
+                try:
+                    ds,fs,ps=list_page(u,f.result());queue.extend(x for x in ds+ps if x not in seen and x not in queue)
+                    for v in fs:
+                        if "/TV-Series/" in urllib.parse.unquote(urllib.parse.urlsplit(v).path):
+                            e=episode(v)
+                            if e:episodes[v]=e
+                        else:movies[v]=movie(v)
+                except Exception as e:errors.append({"directory":u,"error":str(e)[:400]})
+    if errors:raise RuntimeError(f"{len(errors)} directory listing errors; previous index preserved")
+    ms=sorted(movies.values(),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold()))
+    es=sorted(episodes.values(),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold()))
+    if not ms and not es:raise RuntimeError("zero media files discovered; previous index preserved")
+    return {"schemaVersion":1,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(ms),"episodeFiles":len(es),"errors":0},"movies":ms,"episodes":es,"scanErrors":[]}
+def validate(d):
+    if d.get("schemaVersion")!=1 or not isinstance(d.get("movies"),list) or not isinstance(d.get("episodes"),list):raise ValueError("bad index schema")
+    urls=set()
+    for row in d["movies"]+d["episodes"]:
+        u=urllib.parse.urlsplit(row.get("directUrl",""))
+        if u.scheme!="https" or u.hostname!="fs.plus.net.bd":raise ValueError("invalid media URL")
+        if row["directUrl"] in urls:raise ValueError("duplicate URL")
+        urls.add(row["directUrl"])
+    if not urls:raise ValueError("empty index")
+def publish(data,path):
+    validate(data);path.parent.mkdir(parents=True,exist_ok=True)
+    if path.exists():
+        try:old=json.loads(path.read_text(encoding="utf-8"));nold=len(old.get("movies",[]))+len(old.get("episodes",[]));nnew=len(data["movies"])+len(data["episodes"])
+        except Exception as e:raise RuntimeError("existing index unreadable; refusing overwrite") from e
+        if nold>=20 and nnew<max(10,int(nold*.65)):raise RuntimeError(f"unexpected shrink {nold} to {nnew}; previous index preserved")
+    fd,tmp=tempfile.mkstemp(prefix="fsplus-",suffix=".json",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump(data,f,ensure_ascii=False,separators=(",",":"));f.write("\n");f.flush();os.fsync(f.fileno())
+        validate(json.loads(Path(tmp).read_text(encoding="utf-8")));os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+def self_test():
+    assert title_year("The.Dark.Knight [2008].1080p.mkv")==("The Dark Knight",2008)
+    assert title_year("Interstellar (2014)")==("Interstellar",2014)
+    assert quality("Film.2160p.WEB-DL.mkv")=="2160p"
+    e=episode("https://fs.plus.net.bd/TV-Series/English/1899/Season%201/S01.E02.1080p.mkv")
+    assert e and e["showTitle"]=="1899" and e["seasonNumber"]==1 and e["episodeNumber"]==2
+    e=episode("https://fs.plus.net.bd/TV-Series/English/1899/Season%201/Episode%2003.mkv")
+    assert e and e["episodeNumber"]==3
+    m=movie("https://fs.plus.net.bd/Movies/English/Inception%20(2010)/Inception.2010.1080p.mp4")
+    assert m["title"]=="Inception" and m["year"]==2010 and m["quality"]=="1080p"
+    print("FS Plus scanner self-tests passed.")
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--output",type=Path,default=OUTPUT);a=p.parse_args()
+    if a.self_test:self_test();return 0
+    try:d=scan();publish(d,a.output);print(json.dumps(d["stats"]));return 0
+    except Exception as e:print("Scan failed: "+str(e),file=sys.stderr);return 1
+if __name__=="__main__":raise SystemExit(main())

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": null,
+  "source": "https://fs.plus.net.bd/",
+  "stats": {
+    "directoriesScanned": 0,
+    "movieFiles": 0,
+    "episodeFiles": 0,
+    "errors": 0
+  },
+  "movies": [],
+  "episodes": [],
+  "scanErrors": []
+}
