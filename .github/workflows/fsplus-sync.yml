@@ -27,27 +27,18 @@ jobs:
           python-version: "3.12"
       - name: Scanner self-tests
         run: python scripts/sync_fsplus.py --self-test
-      - name: Scan FS Plus directories
-        run: python scripts/sync_fsplus.py
-      - name: Validate generated index
+      - name: Scan and progressively publish FS Plus directories
+        run: python scripts/sync_fsplus.py --checkpoint-every 8 --git-publish
+      - name: Validate final generated index
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
           d=json.loads(Path("data/fsplus.json").read_text(encoding="utf-8"))
-          assert d["schemaVersion"] == 1 and (d["movies"] or d["episodes"])
+          assert d["schemaVersion"] == 1 and d.get("complete") is True
+          assert d["movies"] or d["episodes"]
           assert d["stats"]["errors"] == 0
           urls=[x["directUrl"] for x in d["movies"]+d["episodes"]]
           assert len(urls)==len(set(urls))
           print("Validated:", d["stats"])
           PY
-      - name: Commit only when changed
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/fsplus.json
-          if git diff --cached --quiet; then echo "Index unchanged"; exit 0; fi
-          git commit -m "chore: refresh FS Plus media index"
-          git fetch origin main
-          git rebase origin/main
-          git push origin HEAD:main
