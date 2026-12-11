@@ -79,6 +79,54 @@ async function getD1Usage(env) {
 }
 
 
+
+async function driveAccessToken(env) {
+  if (!env.GOOGLE_SERVICE_ACCOUNT_JSON) throw new Error("Google service account is not configured.");
+  const credentials = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+  if (!credentials.client_email || !credentials.private_key) throw new Error("Google service account key is incomplete.");
+  const encode = value => {
+    const bytes = new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value));
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary).split("+").join("-").split("/").join("_").replace(/=+$/g, "");
+  };
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({
+    iss: credentials.client_email,
+    scope: "https://www.googleapis.com/auth/drive.readonly",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now,
+    exp: now + 3600
+  });
+  const pem = credentials.private_key.replaceAll("-----BEGIN PRIVATE KEY-----", "").replaceAll("-----END PRIVATE KEY-----", "").replaceAll("\n", "").replaceAll("\r", "").replaceAll(" ", "");
+  const binary = atob(pem);
+  const keyBytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", keyBytes, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
+  const assertion = unsigned + "." + encode(new Uint8Array(signature));
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion })
+  });
+  const tokenData = await tokenResponse.json().catch(() => ({}));
+  if (!tokenResponse.ok || !tokenData.access_token) throw new Error("Google authentication failed (HTTP " + tokenResponse.status + ").");
+  return tokenData.access_token;
+}
+
+async function secureDriveAdminMatch(provided, expected) {
+  if (!provided || !expected) return false;
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+    crypto.subtle.digest("SHA-256", encoder.encode(expected))
+  ]);
+  const left = new Uint8Array(a), right = new Uint8Array(b);
+  let mismatch = 0;
+  for (let i = 0; i < left.length; i++) mismatch |= left[i] ^ right[i];
+  return mismatch === 0;
+}
+
 function normalizeTitle(value) {
   return String(value || "").toLowerCase()
     .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
@@ -276,6 +324,45 @@ export default {
     const path = url.pathname;
 
     try {
+
+
+      if (path === "/api/drive/status") {
+        if (request.method !== "GET") return json({ ok: false, error: "Use GET for Drive status." }, 405);
+        const authorization = request.headers.get("Authorization") || "";
+        const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+        if (!await secureDriveAdminMatch(supplied, env.DRIVE_SYNC_ADMIN_TOKEN)) return json({ ok: false, error: "Unauthorized." }, 401);
+        try {
+          const accessToken = await driveAccessToken(env);
+          const folderId = "15E1WANoOjLcNNhHYACfE-VKjSrtWN5Vn";
+          const folderResponse = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(folderId) + "?fields=id,name,mimeType,driveId,shared,capabilities(canListChildren)", {
+            headers: { Authorization: "Bearer " + accessToken }
+          });
+          const folder = await folderResponse.json().catch(() => ({}));
+          if (!folderResponse.ok) return json({ ok: false, stage: "folder_lookup", googleStatus: folderResponse.status, error: "Google Drive could not open the shared folder." }, 502);
+          if (folder.mimeType !== "application/vnd.google-apps.folder") return json({ ok: false, stage: "folder_lookup", error: "The supplied Drive item is not a folder." }, 400);
+          const query = new URLSearchParams({
+            q: "'" + folderId + "' in parents and trashed = false",
+            pageSize: "1",
+            fields: "files(id,mimeType),nextPageToken"
+          });
+          const listResponse = await fetch("https://www.googleapis.com/drive/v3/files?" + query.toString(), {
+            headers: { Authorization: "Bearer " + accessToken }
+          });
+          const listing = await listResponse.json().catch(() => ({}));
+          if (!listResponse.ok) return json({ ok: false, stage: "list_children", googleStatus: listResponse.status, error: "Google Drive folder access was found, but its contents could not be listed." }, 502);
+          return json({
+            ok: true,
+            authenticated: true,
+            folder: { name: folder.name, mimeType: folder.mimeType, canListChildren: folder.capabilities?.canListChildren === true },
+            childAccess: true,
+            hasChildren: Array.isArray(listing.files) && listing.files.length > 0,
+            hasMoreChildren: Boolean(listing.nextPageToken)
+          });
+        } catch (error) {
+          console.error("Cinora Drive access test failed:", error?.message || error);
+          return json({ ok: false, error: "Google Drive authentication or access test failed." }, 502);
+        }
+      }
 
       if (path === "/api/d1/usage") {
         const usage = await getD1Usage(env);
