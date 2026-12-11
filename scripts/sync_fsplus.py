@@ -22,26 +22,27 @@ NOISE=re.compile(r"(?i)\b(2160p|4k|1080p|720p|576p|540p|480p|360p|8k|bluray|blu.
 # Curated South Indian catalogue: recognized box-office hits and viral titles.
 # Keys are normalized folder titles; a null year accepts any year for that title.
 SOUTH_INDIAN_FEATURES = {
-    "baahubalithebeginning": 2015, "baahubali": 2015, "baahubali2theconclusion": 2017,
-    "rrr": 2022, "pushpatherise": 2021, "pushpa2therule": 2024, "kgfchapter1": 2018,
-    "kgfchapter2": 2022, "kantara": 2022, "salaar": 2023, "kalki2898ad": 2024,
-    "devarapart1": 2024, "hanuman": 2024, "magadheera": 2009, "eega": 2012,
-    "rangasthalam": 2018, "alavaikunthapurramuloo": 2020, "arjunreddy": 2017,
-    "sitaramam": 2022, "maharshi": 2019, "sarileruneekevvaru": 2020, "jersey": 2019,
-    "mahanati": 2018, "hinanna": 2023, "dasara": 2023, "vikram": 2022, "master": 2021,
-    "leo": 2023, "jailer": 2023, "20": 2018, "enthiran": 2010, "thuppakki": 2012,
-    "ghilli": 2004, "mersal": 2017, "bigil": 2019, "kaithi": 2019,
-    "sooraripottru": 2020, "jaibhim": 2021, "asuran": 2019, "vadachennai": 2018,
-    "96": 2018, "maharaja": 2024, "amaran": 2024, "drishyam": 2013, "drishyam2": 2021,
-    "premam": 2015, "bangaloredays": 2014, "pulimurugan": 2016, "lucifer": 2019,
-    "2018": 2023, "manjummelboys": 2024, "aavesham": 2024, "romancham": 2023,
-    "bheeshmaparvam": 2022, "kumbalanginights": 2019, "minnalmurali": 2021,
-    "thegoatlife": 2024, "aadujeevitham": 2024, "bramayugam": 2024, "kishkindhakaandam": 2024,
-    "thallumaala": 2022, "neru": 2023, "premalu": 2024, "777charlie": 2022,
-    "garudagamanavrishabhavahana": 2021, "saptasagaradaacheello": 2023,
-    "kirikparty": 2016, "dia": 2020, "avanesrimannarayana": 2019,
-    "vikramvedha": 2017, "superdeluxe": 2019, "12thfail": 2023,
-    "dragon": 2025, "touristfamily": 2025,
+    # Action & mass entertainers
+    "rrr": 2022, "baahubalithebeginning": 2015, "baahubali2theconclusion": 2017,
+    "kgfchapter1": 2018, "kgfchapter2": 2022, "vikram": 2022, "kaithi": 2019,
+    "pushpatherise": 2021, "pushpa2therule": 2024, "jailer": 2023, "leo": 2023,
+    "salaarpart1ceasefire": 2023, "salaar": 2023, "dasara": 2023, "magadheera": 2009,
+    "baasha": 1995,
+    # Crime, mystery & thrillers
+    "drishyam": 2013, "drishyam2": 2021, "vikramvedha": 2017, "ratsasan": 2018,
+    "maharaja": 2024, "vadachennai": 2018, "dhuruvangalpathinaaru": 2016,
+    "thanioruvan": 2015, "theeranadhigaramondru": 2017, "porthozhil": 2023,
+    "iratta": 2023, "nayattu": 2021, "goodachari": 2018, "athadu": 2005, "lucia": 2013,
+    # Acclaimed dramas & social commentary
+    "kumbalanginights": 2019, "superdeluxe": 2019, "asuran": 2019, "jaibhim": 2021,
+    "sooraripottru": 2020, "thegreatindiankitchen": 2021, "pariyerumperumal": 2018,
+    "visaranai": 2015, "cokancharapalem": 2018, "mahanati": 2018, "jersey": 2019,
+    "rangasthalam": 2018,
+    # Romance, feel-good & comedy
+    "96": 2018, "premam": 2015, "bangaloredays": 2014, "ustadhotel": 2012,
+    "aavesham": 2024,
+    # Folklore, fantasy & sci-fi
+    "kantara": 2022, "minnalmurali": 2021, "kalki2898ad": 2024,
 }
 def is_south_indian(row):
     return any(norm(part) == "southindian" for part in str(row.get("sourceDirectory", "")).split("/"))
