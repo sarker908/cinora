@@ -145,6 +145,7 @@ function renderMovies() {
   if (shelves) shelves.hidden = Boolean(query);
   movieGrid.hidden = !query;
   movieGrid.innerHTML = movies.length ? movies.map(movieCardMarkup).join('') : '<p class="empty-state">No matching titles found.</p>';
+  observeMovieCards(movieGrid);
   if (libraryCount) libraryCount.textContent = query ? `${total.toLocaleString()} results` : `${total.toLocaleString()} movies`;
   if (loadMoreButton) loadMoreButton.hidden = !query || movies.length >= total;
 }
@@ -249,7 +250,8 @@ async function openDetails(id){
   detailsLower.innerHTML='<div class="details-block"><h3>Available FS Plus files <span>('+sources.length+')</span></h3><div class="version-list source-list">'+markup+'</div></div>';
   detailsOverview.textContent='Loading movie information…';
   ensureMovieMetadata(movie).then(tmdb=>{
-    if(!tmdb||String(activeMovieId)!==String(movie.id))return;
+    if(String(activeMovieId)!==String(movie.id))return;
+    if(!tmdb){detailsOverview.textContent='Movie details are temporarily unavailable. You can still play the FS Plus files below.';return;}
     detailsTitle.textContent=tmdb.title||movie.title;
     const year=tmdb.release_date?.slice(0,4)||movie.year||'';
     const rating=tmdb.vote_average?'★ '+Number(tmdb.vote_average).toFixed(1):'';
