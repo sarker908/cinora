@@ -417,17 +417,26 @@ export default {
         const files = Array.isArray(listing.files) ? listing.files : [];
         const folders = files.filter(file => file.mimeType === "application/vnd.google-apps.folder");
         const strmFiles = files.filter(file => file.mimeType !== "application/vnd.google-apps.folder" && /\\.strm$/i.test(file.name || ""));
+        const otherFiles = files.filter(file => file.mimeType !== "application/vnd.google-apps.folder" && !/\\.strm$/i.test(file.name || ""));
+        const describeFile = file => ({
+          id: file.id,
+          name: file.name,
+          mimeType: file.mimeType || null,
+          sizeBytes: file.size ? Number(file.size) : null,
+          modifiedTime: file.modifiedTime || null
+        });
         return json({
           ok: true,
           folder: folderName,
           inspectedChildren: files.length,
           foldersOnFirstPage: folders.length,
           strmFilesOnFirstPage: strmFiles.length,
-          otherFilesOnFirstPage: files.length - folders.length - strmFiles.length,
+          otherFilesOnFirstPage: otherFiles.length,
           hasMoreChildren: Boolean(listing.nextPageToken),
           incompleteSearch: listing.incompleteSearch === true,
           sampleFolders: folders.slice(0, 12).map(file => file.name),
-          sampleStrmFiles: strmFiles.slice(0, 12).map(file => file.name)
+          sampleStrmFiles: strmFiles.slice(0, 12).map(describeFile),
+          sampleOtherFiles: otherFiles.slice(0, 20).map(describeFile)
         });
       }
 
