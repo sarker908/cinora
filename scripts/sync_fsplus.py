@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """FS Plus media indexer. Standard library only; never downloads video files."""
 from __future__ import annotations
-import argparse, concurrent.futures, hashlib, html, json, os, re, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import argparse, concurrent.futures, hashlib, html, json, os, posixpath, re, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -61,6 +61,7 @@ def safe_target(href,current):
 def list_page(url,body):
     parser=Anchors();parser.feed(body);dirs=[];files=[];pages=[]
     for href in parser.items:
+        if href in ("../","./"):continue
         target=safe_target(href,url)
         if not target:continue
         p=urllib.parse.unquote(urllib.parse.urlsplit(target).path);name=p.rstrip("/").split("/")[-1]
@@ -71,9 +72,12 @@ def list_page(url,body):
     return list(dict.fromkeys(dirs)),list(dict.fromkeys(files)),list(dict.fromkeys(pages))
 def parts(url):return [urllib.parse.unquote(x) for x in urllib.parse.urlsplit(url).path.strip("/").split("/") if x]
 def movie(url):
-    p=parts(url);fn=p[-1];folder=p[-2] if len(p)>1 else ""
-    title,y=title_year(folder);ft,fy=title_year(fn)
-    if not title or norm(title) in {"movie","movies","english","hindi","foreign"}:title,y=ft,fy
+    p=parts(url);fn=p[-1];ft,fy=title_year(fn)
+    generic={"movies","movie","english","hindi","foreign","asian","south indian","indian bangla","extras","featurettes","samples","sample","trailers","trailer","bonus"}
+    candidates=[x for x in reversed(p[1:-1]) if norm(x) not in generic and not re.fullmatch(r"\d{4}[-_]\d{4}",x)]
+    folder=candidates[0] if candidates else ""
+    title,y=title_year(folder)
+    if not title:title,y=ft,fy
     elif not y and fy:y=fy
     key=norm(title)+":"+str(y or "")
     return {"id":sid("movie",key),"title":title or ft,"year":y,"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1])}
