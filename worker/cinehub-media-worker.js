@@ -368,6 +368,43 @@ export default {
         }
       }
 
+      if (path === "/api/drive/inspect") {
+        if (request.method !== "GET") return json({ ok: false, error: "Use GET for Drive inspection." }, 405);
+        const authorization = request.headers.get("Authorization") || "";
+        const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+        if (!await secureDriveAdminMatch(supplied, env.DRIVE_SYNC_ADMIN_TOKEN)) return json({ ok: false, error: "Unauthorized." }, 401);
+        const accessToken = await driveAccessToken(env);
+        const folderId = "15E1WANoOjLcNNhHYACfE-VKjSrtWN5Vn";
+        const query = new URLSearchParams({
+          q: "'" + folderId + "' in parents and trashed = false",
+          pageSize: "100",
+          orderBy: "name",
+          supportsAllDrives: "true",
+          includeItemsFromAllDrives: "true",
+          fields: "files(id,name,mimeType,parents,modifiedTime,size),nextPageToken,incompleteSearch"
+        });
+        const response = await fetch("https://www.googleapis.com/drive/v3/files?" + query.toString(), {
+          headers: { Authorization: "Bearer " + accessToken }
+        });
+        const listing = await response.json().catch(() => ({}));
+        if (!response.ok) return json({ ok: false, error: "Google Drive could not inspect the folder contents.", googleStatus: response.status }, 502);
+        const files = Array.isArray(listing.files) ? listing.files : [];
+        const folders = files.filter(file => file.mimeType === "application/vnd.google-apps.folder");
+        const strmFiles = files.filter(file => file.mimeType !== "application/vnd.google-apps.folder" && /\\.strm$/i.test(file.name || ""));
+        return json({
+          ok: true,
+          folder: "FSPlus-Library",
+          inspectedChildren: files.length,
+          foldersOnFirstPage: folders.length,
+          strmFilesOnFirstPage: strmFiles.length,
+          otherFilesOnFirstPage: files.length - folders.length - strmFiles.length,
+          hasMoreChildren: Boolean(listing.nextPageToken),
+          incompleteSearch: listing.incompleteSearch === true,
+          sampleFolders: folders.slice(0, 12).map(file => file.name),
+          sampleStrmFiles: strmFiles.slice(0, 12).map(file => file.name)
+        });
+      }
+
       if (path === "/api/d1/usage") {
         const usage = await getD1Usage(env);
         if (!usage.ok) return json({ ok: false, protection: "fail-closed", error: usage.error }, 503);
