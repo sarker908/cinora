@@ -53,7 +53,7 @@ def get_html(url):
             if n+1<RETRIES:time.sleep(min(2**n,12))
     raise RuntimeError(str(last))
 def safe_target(href,current):
-    if not href or href.startswith(("#","javascript:","mailto:","?")):return None
+    if not href or href.startswith(("#","javascript:","mailto:")):return None
     u=urllib.parse.urlsplit(urllib.parse.urljoin(current,href));p=urllib.parse.unquote(u.path)
     if u.scheme!="https" or u.hostname!="fs.plus.net.bd" or u.username or u.password:return None
     if not any(p.startswith("/"+root) for root in ROOTS):return None
@@ -92,10 +92,10 @@ def episode(url):
         season=int(sm.group(1)) if sm else 1
     showparts=p[1:-1];idx=next((i for i,x in enumerate(showparts) if re.search(r"(?i)\bseason\s*0*\d+\b",x)),None)
     if idx is not None:showparts=showparts[:idx]
-    elif len(showparts)>1:showparts=showparts[:-1]
+    
     show,sy=title_year(showparts[-1] if showparts else fn)
     et,_=title_year(fn);et=EP.sub("",et);et=NOISE.sub("",et).strip(" -_.")
-    return {"id":sid("episode",norm(show)+":"+str(season)+":"+str(ep)+":"+url),"showId":sid("show",norm(show)),"showTitle":show,"showYear":sy,"seasonNumber":season,"episodeNumber":ep,"episodeTitle":et or "Episode "+str(ep),"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1])}
+    return {"id":sid("episode",norm(show)+":"+str(season)+":"+str(ep)+":"+url),"showId":sid("show",norm(show)+":"+str(sy or "")),"showTitle":show,"showYear":sy,"seasonNumber":season,"episodeNumber":ep,"episodeTitle":et or "Episode "+str(ep),"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1])}
 def scan():
     started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ROOTS];seen=set();movies={};episodes={};errors=[]
     while queue:

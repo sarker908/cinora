@@ -21,7 +21,7 @@ async function loadMediaIndex(){
   mediaMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length}));
   const showMap=new Map();
   for(const ep of data.episodes){
-    const key=normalizedTitle(ep.showTitle);
+    const key=normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||"");
     if(!showMap.has(key))showMap.set(key,{id:ep.showId||key,title:ep.showTitle,year:ep.showYear||"",episodes:[]});
     showMap.get(key).episodes.push(ep);
   }
