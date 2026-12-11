@@ -314,6 +314,7 @@ async function openTVDetails(id) {
       detailsDownload.href="#";
       detailsDownload.dataset.tvSourceId=firstPlayable.source_id;
       detailsDownload.dataset.sourceUrl=firstPlayable.source_url||"";
+      detailsDownload.dataset.sourceUrl=firstPlayable.source_url||"";
       detailsDownload.dataset.fileName=firstPlayable.file_name||"";
       detailsDownload.dataset.tvTitle=title+" · S"+String(firstPlayable.season_number).padStart(2,"0")+"E"+String(firstPlayable.episode_number).padStart(2,"0");
       detailsDownload.textContent="▶  Play";
@@ -463,7 +464,7 @@ document.addEventListener("keydown",event=>{
 document.querySelector("#closeDetails")?.addEventListener("click",closeDetails);
 detailsDownload?.addEventListener("click",event=>{
   event.preventDefault();
-  if (detailsDownload.dataset.tvSourceId) playTvSource(detailsDownload.dataset.tvSourceId, detailsDownload.dataset.tvTitle, detailsDownload.dataset.fileName);
+  if (detailsDownload.dataset.tvSourceId) playTvSource(detailsDownload.dataset.tvSourceId, detailsDownload.dataset.tvTitle, detailsDownload.dataset.fileName, detailsDownload.dataset.sourceUrl);
   else if (detailsDownload.dataset.sourceId) playSource(detailsDownload.dataset.sourceId, detailsDownload.dataset.movieTitle, "", detailsDownload.dataset.sourceUrl);
 });
 detailsLower?.addEventListener("click",event=>{
