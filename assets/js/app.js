@@ -188,17 +188,21 @@ function observeTVPosters(root=document){
   root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>tvMetadataObserver.observe(card));
 }
 function tvPlatform(show){
+  // Trust an OTT name only when it is a directory between the content
+  // category and the series folder. Never infer a platform from a series title.
   const paths=(show.episodes||[]).map(ep=>String(ep.sourceDirectory||"").split("/").filter(Boolean));
-  const parts=paths.flatMap(p=>p.slice(1));
   const aliases=[
-    ["Netflix",/netflix/i],["Amazon Prime Video",/amazon.?prime|prime.?video/i],["Disney+",/disney.?plus|disney\+/i],
-    ["Apple TV+",/apple.?tv/i],["HBO / Max",/\b(hbo|max)\b/i],["Hulu",/hulu/i],["Paramount+",/paramount/i],
+    ["Netflix",/netflix/i],["Amazon Prime Video",/amazon.?prime|prime.?video/i],["Disney+",/disney.?plus|disney\\+/i],
+    ["Apple TV+",/apple.?tv/i],["HBO / Max",/\\b(hbo|max)\\b/i],["Hulu",/hulu/i],["Paramount+",/paramount/i],
     ["Peacock",/peacock/i],["JioHotstar",/jio.?hotstar|hotstar/i],["Sony LIV",/sony.?liv/i],["ZEE5",/zee.?5/i],
-    ["Viki",/viki/i],["Crunchyroll",/crunchyroll/i],["YouTube",/youtube/i]
+    ["Viki",/viki/i],["Crunchyroll",/crunchyroll/i],["YouTube",/youtube/i],["Hoichoi",/hoichoi/i],
+    ["Chorki",/chorki/i],["Bongo",/bongo/i],["Aha",/^aha$/i],["MUBI",/mubi/i]
   ];
-  for(const [name,re] of aliases){const hit=parts.find(p=>re.test(p));if(hit)return name;}
-  const folder=parts.find(p=>!/^(season\s*\d+|s\d+|complete|all seasons?)$/i.test(p));
-  return folder?folder.replace(/[_-]+/g," ").replace(/\b\w/g,c=>c.toUpperCase()):"Other sources";
+  for(const path of paths){
+    const folders=path.slice(2,-1).filter(p=>!/^(season\\s*\\d+|s\\d+|complete|all seasons?)$/i.test(p));
+    for(const [name,re] of aliases)if(folders.some(folder=>re.test(folder)))return name;
+  }
+  return "Platform not specified";
 }
 function tvCardMarkup(show) {
   const title=show.tmdb?.name||show.title||"Untitled series",year=show.tmdb?.first_air_date?.slice(0,4)||show.year||"",poster=tvPosterUrl(show);
@@ -209,8 +213,13 @@ function renderTVShelves(){
   shelves.hidden=false;movieGrid.hidden=true;
   const groups=new Map();
   for(const show of mediaShows){const platform=tvPlatform(show);if(!groups.has(platform))groups.set(platform,[]);groups.get(platform).push(show);}
-  const rows=[...groups.entries()].sort((a,b)=>a[0]==="Other sources"?1:b[0]==="Other sources"?-1:a[0].localeCompare(b[0]));
-  shelves.innerHTML=rows.length?rows.map(([name,shows])=>'<section class="movie-shelf tv-platform-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+shows.length+' series</span></div><div class="shelf-track">'+shows.map(tvCardMarkup).join("")+'</div></section>').join(""):'<p class="empty-state">No TV episodes have been indexed yet.</p>';
+  const rows=[...groups.entries()].sort((a,b)=>a[0]==="Platform not specified"?1:b[0]==="Platform not specified"?-1:a[0].localeCompare(b[0]));
+  for(const [,shows] of rows)shows.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
+  const markup=rows.map(([name,shows])=>{
+    const note=name==="Platform not specified"?"The source folders do not identify an OTT provider for these series.":"";
+    return '<section class="movie-shelf tv-platform-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+shows.length.toLocaleString()+' series</span></div>'+(note?'<p class="platform-note">'+note+'</p>':'')+'<div class="shelf-track">'+shows.map(tvCardMarkup).join("")+'</div></section>';
+  }).join("");
+  shelves.innerHTML=markup||'<p class="empty-state">No TV episodes have been indexed yet.</p>';
   observeTVPosters(shelves);
 }
 async function loadTVCatalog(value=""){
