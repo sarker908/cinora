@@ -279,9 +279,9 @@ function isTrustedTVMetadata(show,tmdb){
   return !(sourceYear&&releaseYear&&Math.abs(sourceYear-releaseYear)>1);
 }
 function ensureTVMetadata(show){
-  if(show.tmdb&&isTrustedTVMetadata(show,show.tmdb)){refreshTVCard(show);return Promise.resolve(show.tmdb);}
+  if(show.tmdb&&isTrustedTVMetadata(show,show.tmdb)){refreshTVCard(show);if(activeMode==="tv"&&!query)scheduleTVShelvesRefresh();return Promise.resolve(show.tmdb);}
   const cached=readTVMetaCache(show.id);
-  if(cached&&isTrustedTVMetadata(show,cached)){show.tmdb=cached;refreshTVCard(show);return Promise.resolve(cached);}
+  if(cached&&isTrustedTVMetadata(show,cached)){show.tmdb=cached;refreshTVCard(show);if(activeMode==="tv"&&!query)scheduleTVShelvesRefresh();return Promise.resolve(cached);}
   const key=String(show.id);if(tvMetadataPromises.has(key))return tvMetadataPromises.get(key);
   const task=new Promise(resolve=>{
     metadataQueue.push(async()=>{
