@@ -389,13 +389,21 @@ function renderTVShelves(){
   const shelves=document.querySelector("#shelvesContainer");if(!shelves)return;
   shelves.hidden=false;movieGrid.hidden=true;
   const sortNewest=shows=>shows.sort((a,b)=>(Date.parse(b.addedAt||"")||Date.parse(tvReleaseDate(b))||0)-(Date.parse(a.addedAt||"")||Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
-  const genres=new Map();
-  for(const show of mediaShows){for(const genre of tvGenreNames(show)){if(!genres.has(genre))genres.set(genre,[]);genres.get(genre).push(show);}}
+  const genres=new Map(),unmatched=[];
+  for(const show of mediaShows){
+    const names=tvGenreNames(show);
+    if(!names.length)unmatched.push(show);
+    for(const genre of names){if(!genres.has(genre))genres.set(genre,[]);genres.get(genre).push(show);}
+  }
   const genreMarkup=[...genres.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([name,shows])=>{
     sortNewest(shows);
     return '<section class="movie-shelf tv-genre-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+shows.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" data-tv-genre-name="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+shows.slice(0,10).map(tvCardMarkup).join("")+'</div></section>';
   }).join("");
-  shelves.innerHTML=genreMarkup||'<p class="empty-state">TV show genres are loading from TMDB. Shows will appear here as their metadata is matched.</p>';
+  // Render available TV entries immediately, just like the movie catalogue.
+  // Metadata fills genre shelves progressively in the background; unmatched
+  // entries remain visible instead of leaving the entire TV page blank.
+  const pendingMarkup=unmatched.length?'<section class="movie-shelf tv-genre-shelf tv-pending-shelf"><div class="shelf-heading"><h3>Recently Added</h3><span>'+unmatched.length.toLocaleString()+' titles</span></div><div class="shelf-track">'+sortNewest(unmatched).slice(0,10).map(tvCardMarkup).join("")+'</div></section>':"";
+  shelves.innerHTML=genreMarkup+pendingMarkup||'<p class="empty-state">No TV shows are available in the index yet.</p>';
   observeTVPosters(shelves);
   if(activeTVGenreName)openTVGenreModal(activeTVGenreName);
 }
