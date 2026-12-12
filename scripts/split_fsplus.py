@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse, json
 from pathlib import Path
 
-TARGET_BYTES = 8 * 1024 * 1024
+TARGET_BYTES = 10 * 1024 * 1024  # 10 MiB maximum per uploaded JSON chunk
 
 def encode(value):
     return (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
