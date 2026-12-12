@@ -425,3 +425,23 @@ body.player-open{overflow:hidden}
 .tv-platform-shelf .shelf-heading h3{font-size:20px}
 .tv-platform-shelf .shelf-heading h3:after{content:"";display:inline-block;width:5px;height:5px;margin:0 0 3px 8px;border-radius:50%;background:var(--red)}
 @media(max-width:620px){.tv-platform-shelf .shelf-heading h3{font-size:17px}}
+
+/* Full catalogue overlay for genre shelves */
+.shelf-actions{display:flex;align-items:center;gap:14px}
+.shelf-see-all{border:1px solid #45464b;background:#17191d;color:#eee;padding:7px 13px;font-size:10px;cursor:pointer;transition:background .2s,border-color .2s}
+.shelf-see-all:hover{background:#292126;border-color:#9b5555}
+.genre-modal{position:fixed;inset:0;z-index:1050;background:rgba(0,0,0,.94);overflow-y:auto;padding:0}
+.genre-modal[hidden]{display:none!important}
+.genre-dialog{min-height:100vh;max-width:1440px;margin:0 auto;padding:34px 5% 60px;background:#0c0d0f}
+.genre-modal-header{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:10px 0 24px;background:linear-gradient(#0c0d0f 78%,rgba(12,13,15,0))}
+.genre-modal-header .section-kicker{margin:0 0 8px}
+.genre-modal-header h2{font:800 clamp(27px,4vw,40px) var(--display);letter-spacing:-1.2px;margin:0 0 5px}
+.genre-modal-header span{font-size:11px;color:#999}
+.genre-modal-close{flex:0 0 42px;width:42px;height:42px;border:1px solid #555;border-radius:50%;background:#17191d;color:#fff;font-size:18px;cursor:pointer}
+.genre-modal-close:hover{background:#a63f3f;border-color:#a63f3f}
+.genre-modal-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:25px 16px}
+.genre-modal-grid .movie-card{min-width:0}
+.genre-modal-grid .movie-card:hover{transform:translateY(-4px)}
+body.genre-open{overflow:hidden}
+@media(max-width:1000px){.genre-modal-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:620px){.genre-dialog{padding:20px 14px 38px}.genre-modal-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 12px}.genre-modal-grid .movie-card{min-width:0}.shelf-actions{gap:8px}.shelf-see-all{padding:6px 9px;font-size:9px}}
