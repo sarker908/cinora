@@ -54,6 +54,12 @@ def main():
         raise RuntimeError("Chunk verification failed; original index preserved.")
     if any((args.output_dir / name).stat().st_size >= 25 * 1024 * 1024 for name in movie_files + episode_files):
         raise RuntimeError("A generated chunk exceeds Cloudflare's 25 MiB asset limit.")
+    # Remove obsolete chunks only after the new manifest and every new chunk verify.
+    keep = set(movie_files + episode_files)
+    for pattern in ("fsplus-movies-*.json", "fsplus-episodes-*.json"):
+        for stale in args.output_dir.glob(pattern):
+            if stale.name not in keep:
+                stale.unlink()
     args.input.unlink()
     print(json.dumps({"manifest": str(manifest_path), "movieChunks": len(movie_files),
                       "episodeChunks": len(episode_files), "movieRows": movie_count,
