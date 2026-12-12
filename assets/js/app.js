@@ -214,7 +214,7 @@ function writeTVOTTCached(id,data){try{localStorage.setItem(TV_OTT_CACHE_PREFIX+
 async function ensureTVOTT(show){
   const id=show.tmdb?.id;if(!id)return null;
   if(show.ott?.providers?.length)return show.ott;
-  const cached=readTVOTTCached(id);if(cached){show.ott=cached;return cached;}
+  const cached=readTVOTTCached(id);if(cached){show.ott=cached;if(activeMode==="tv"&&!query)renderTVShelves();return cached;}
   if(tvOttPromises.has(String(id)))return tvOttPromises.get(String(id));
   const task=(async()=>{try{
     const response=await fetch(TMDB_WORKER+"/api/tmdb/ott?media_type=tv&id="+encodeURIComponent(id),{headers:{Accept:"application/json"}});
