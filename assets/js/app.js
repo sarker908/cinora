@@ -134,15 +134,74 @@ function movieCardMarkup(movie) {
   const rating = movie.tmdb?.vote_average ? '★ ' + Number(movie.tmdb.vote_average).toFixed(1) : (movie.source_count || 0) + ' sources';
   return `<article class="movie-card" data-movie-id="${escapeHtml(movie.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">` : '<div class="poster-fallback">CINORA</div>'}<span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></article>`;
 }
-function tvCardMarkup(show) {
-  const title=show.title||"Untitled series",year=show.year||"";
-  return '<article class="movie-card" data-tv-id="'+escapeHtml(show.id)+'" tabindex="0" role="button" aria-label="View details for '+escapeHtml(title)+'"><div class="poster-wrap"><div class="poster-fallback">CINORA</div><span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">'+escapeHtml(title)+'</h3><div class="card-sub"><span>'+escapeHtml(year)+'</span><span class="card-rating">'+show.episodes.length+' episodes</span></div></div></article>';
+const tvMetadataPromises=new Map();
+let tvMetadataObserver=null;
+function tvPosterUrl(show){return show.tmdb?.poster_path?TMDB_IMAGE+"w500"+show.tmdb.poster_path:"";}
+function refreshTVCard(show){
+  const url=tvPosterUrl(show);if(!url)return;
+  document.querySelectorAll("[data-tv-id]").forEach(card=>{
+    if(String(card.dataset.tvId)!==String(show.id))return;
+    const wrap=card.querySelector(".poster-wrap");
+    if(wrap&&!wrap.querySelector("img")){
+      const img=document.createElement("img");img.src=url;img.alt=(show.tmdb?.name||show.title)+" poster";img.loading="lazy";
+      img.onerror=()=>img.remove();wrap.insertBefore(img,wrap.firstChild);wrap.querySelector(".poster-fallback")?.remove();
+    }
+    const title=card.querySelector(".card-title");if(title&&show.tmdb?.name)title.textContent=show.tmdb.name;
+    const meta=card.querySelector(".card-sub > span:first-child");if(meta&&show.tmdb?.first_air_date)meta.textContent=show.tmdb.first_air_date.slice(0,4);
+  });
 }
-
+function ensureTVMetadata(show){
+  if(show.tmdb)return Promise.resolve(show.tmdb);
+  const key=String(show.id);if(tvMetadataPromises.has(key))return tvMetadataPromises.get(key);
+  const task=new Promise(resolve=>{
+    metadataQueue.push(async()=>{
+      try{
+        const params=new URLSearchParams({media_type:"tv",title:show.title||"",year:String(show.year||"")});
+        const response=await fetch(TMDB_WORKER+"/api/tmdb/match?"+params.toString(),{headers:{Accept:"application/json"}});
+        if(!response.ok)throw new Error("TV metadata request failed ("+response.status+").");
+        const data=await response.json();show.tmdb=data?.tmdb||null;
+        if(show.tmdb)refreshTVCard(show);
+        resolve(show.tmdb);
+      }catch(error){console.warn("Cinora TV poster lookup failed:",show.title,error);resolve(null);}
+    });
+    runMetadataQueue();
+  });
+  tvMetadataPromises.set(key,task);return task;
+}
+function observeTVPosters(root=document){
+  if(!("IntersectionObserver" in window)){root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>{const show=mediaShows.find(x=>String(x.id)===String(card.dataset.tvId));if(show)ensureTVMetadata(show);});return;}
+  if(!tvMetadataObserver)tvMetadataObserver=new IntersectionObserver(entries=>{
+    for(const entry of entries){if(!entry.isIntersecting)continue;tvMetadataObserver.unobserve(entry.target);
+      const show=mediaShows.find(x=>String(x.id)===String(entry.target.dataset.tvId));if(show)ensureTVMetadata(show);
+    }
+  },{rootMargin:"650px"});
+  root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>tvMetadataObserver.observe(card));
+}
+function tvPlatform(show){
+  const paths=(show.episodes||[]).map(ep=>String(ep.sourceDirectory||"").split("/").filter(Boolean));
+  const parts=paths.flatMap(p=>p.slice(1));
+  const aliases=[
+    ["Netflix",/netflix/i],["Amazon Prime Video",/amazon.?prime|prime.?video/i],["Disney+",/disney.?plus|disney\+/i],
+    ["Apple TV+",/apple.?tv/i],["HBO / Max",/\b(hbo|max)\b/i],["Hulu",/hulu/i],["Paramount+",/paramount/i],
+    ["Peacock",/peacock/i],["JioHotstar",/jio.?hotstar|hotstar/i],["Sony LIV",/sony.?liv/i],["ZEE5",/zee.?5/i],
+    ["Viki",/viki/i],["Crunchyroll",/crunchyroll/i],["YouTube",/youtube/i]
+  ];
+  for(const [name,re] of aliases){const hit=parts.find(p=>re.test(p));if(hit)return name;}
+  const folder=parts.find(p=>!/^(season\s*\d+|s\d+|complete|all seasons?)$/i.test(p));
+  return folder?folder.replace(/[_-]+/g," ").replace(/\b\w/g,c=>c.toUpperCase()):"Other sources";
+}
+function tvCardMarkup(show) {
+  const title=show.tmdb?.name||show.title||"Untitled series",year=show.tmdb?.first_air_date?.slice(0,4)||show.year||"",poster=tvPosterUrl(show);
+  return '<article class="movie-card" data-tv-id="'+escapeHtml(show.id)+'" tabindex="0" role="button" aria-label="View details for '+escapeHtml(title)+'"><div class="poster-wrap">'+(poster?'<img src="'+escapeHtml(poster)+'" alt="'+escapeHtml(title)+' poster" loading="lazy">':'<div class="poster-fallback">CINORA</div>')+'<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">'+escapeHtml(title)+'</h3><div class="card-sub"><span>'+escapeHtml(year)+'</span><span class="card-rating">'+show.episodes.length+' episodes</span></div></div></article>';
+}
 function renderTVShelves(){
   const shelves=document.querySelector("#shelvesContainer");if(!shelves)return;
   shelves.hidden=false;movieGrid.hidden=true;
-  shelves.innerHTML=mediaShows.length?'<section class="movie-shelf tv-platform-shelf"><div class="shelf-heading"><h3>TV Shows</h3><span>'+mediaShows.length+' series</span></div><div class="shelf-track">'+mediaShows.map(tvCardMarkup).join("")+'</div></section>':'<p class="empty-state">No TV episodes have been indexed yet.</p>';
+  const groups=new Map();
+  for(const show of mediaShows){const platform=tvPlatform(show);if(!groups.has(platform))groups.set(platform,[]);groups.get(platform).push(show);}
+  const rows=[...groups.entries()].sort((a,b)=>a[0]==="Other sources"?1:b[0]==="Other sources"?-1:a[0].localeCompare(b[0]));
+  shelves.innerHTML=rows.length?rows.map(([name,shows])=>'<section class="movie-shelf tv-platform-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+shows.length+' series</span></div><div class="shelf-track">'+shows.map(tvCardMarkup).join("")+'</div></section>').join(""):'<p class="empty-state">No TV episodes have been indexed yet.</p>';
+  observeTVPosters(shelves);
 }
 async function loadTVCatalog(value=""){
   const q=normalizedTitle(value);tvShows=mediaShows.filter(show=>!q||normalizedTitle(show.title).includes(q));
