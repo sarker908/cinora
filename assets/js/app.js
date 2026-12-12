@@ -244,11 +244,18 @@ const tvOttPromises=new Map();
 let tvShelfRefreshTimer=null;
 function scheduleTVShelvesRefresh(){
   if(activeMode!=="tv"||query||tvShelfRefreshTimer!==null)return;
-  // Use a bounded batch window: continuous OTT responses must not keep postponing the redraw.
+  // Never replace card nodes while the pointer is over the shelf or a details
+  // layer is open. That was causing the hovered TV card to flicker.
   tvShelfRefreshTimer=setTimeout(()=>{
     tvShelfRefreshTimer=null;
-    if(activeMode==="tv"&&!query)renderTVShelves();
-  },250);
+    const shelves=document.querySelector("#shelvesContainer");
+    if(activeMode!=="tv"||query)return;
+    if((shelves&&shelves.matches(":hover"))||(detailsModal&&!detailsModal.hidden)){
+      scheduleTVShelvesRefresh();
+      return;
+    }
+    renderTVShelves();
+  },400);
 }
 function readTVOTTCached(id){try{const value=JSON.parse(localStorage.getItem(TV_OTT_CACHE_PREFIX+String(id))||"null");return value&&value.expiresAt>Date.now()?value.data:null;}catch{return null;}}
 function writeTVOTTCached(id,data){try{localStorage.setItem(TV_OTT_CACHE_PREFIX+String(id),JSON.stringify({data,expiresAt:Date.now()+6*60*60*1000}));}catch{}}
@@ -468,7 +475,8 @@ async function loadPlayerSubtitles(){if(subtitleControl)subtitleControl.hidden=t
 function startPlayer(sourceId,title,fileName,type,sourceUrl){
   if(!moviePlayer||!playerModal)return;
   const direct=directMediaUrl(sourceUrl,type);
-  closeDetails();closePlayer();clearPlayerTracks();
+  // Keep the selected title's details layer mounted underneath the player.
+  closePlayer();clearPlayerTracks();
   if(!direct){const note=document.querySelector("#playerError");if(note){note.hidden=false;note.textContent="This media link is invalid or outside the FS Plus media folders.";}playerModal.hidden=false;document.body.classList.add("player-open");return;}
   activePlayerSource={id:String(sourceId||direct),type,url:direct};playerTitle.textContent=title+(fileName?" · "+fileName:"");
   const note=document.querySelector("#playerError");if(note){note.hidden=true;note.textContent="Playback failed. This format may not be supported by your browser, or the FS Plus file may be unavailable.";}
@@ -501,6 +509,7 @@ function closeDetails() {
   document.body.classList.remove("details-open");
   activeMovieId = null;
   activeTvId = null;
+  if(activeMode==="tv"&&!query)scheduleTVShelvesRefresh();
 }
 
 async function openDetails(id){
@@ -549,7 +558,13 @@ playerModal?.addEventListener("click",event=>{if(event.target===playerModal)clos
 moviePlayer?.addEventListener("error",()=>{const note=document.querySelector("#playerError");if(note){note.hidden=false;note.textContent="Playback failed. This format may not be supported by your browser, or the FS Plus file may be unavailable.";}});
 moviePlayer?.addEventListener("playing",()=>{ const note=document.querySelector("#playerError"); if(note) note.hidden=true; });
 detailsModal?.addEventListener("click",event=>{if(event.target===detailsModal)closeDetails();});
-document.addEventListener("keydown",event=>{if(event.key==="Escape"){closePlayer();closeDetails();closeGenreModal();document.querySelector(".main-nav")?.classList.remove("open");}});
+document.addEventListener("keydown",event=>{
+  if(event.key!=="Escape")return;
+  if(playerModal&&!playerModal.hidden){closePlayer();return;}
+  if(detailsModal&&!detailsModal.hidden){closeDetails();return;}
+  closeGenreModal();
+  document.querySelector(".main-nav")?.classList.remove("open");
+});
 document.querySelector("#searchToggle")?.addEventListener("click",()=>{searchPanel.hidden=false;searchInput.focus();});
 document.querySelector("#closeSearch")?.addEventListener("click",()=>{searchPanel.hidden=true;searchInput.value="";query="";searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';loadShelves();});
 searchInput?.addEventListener("input",()=>{
