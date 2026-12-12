@@ -1015,7 +1015,9 @@ export default {
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB is not configured." }, 503);
         const matched = await matchTmdbFile({
           title: title + (year ? " " + year : ""),
-          folder_path: mediaType === "tv" ? "TV-Series" : ""
+          // Include the actual series name as the final folder component.
+          // A generic "TV-Series" folder made the matcher search the wrong title.
+          folder_path: mediaType === "tv" ? "TV-Series/" + title : ""
         }, env);
         return json({ ok: true, media_type: mediaType, tmdb: matched?.tmdb || null });
       }
