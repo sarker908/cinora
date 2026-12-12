@@ -92,8 +92,10 @@ async function loadMediaIndex({background=false}={}){
   const showMap=new Map();
   for(const ep of data.episodes){
     const key=normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||"");
-    if(!showMap.has(key))showMap.set(key,{id:ep.showId||key,title:ep.showTitle,year:ep.showYear||"",episodes:[],addedAt:""});
+    if(!showMap.has(key))showMap.set(key,{id:ep.showId||key,title:ep.showTitle,year:ep.showYear||"",episodes:[],addedAt:"",tmdbId:""});
     const groupedShow=showMap.get(key);
+    const tmdbFolderId=String(ep.sourceDirectory||ep.directUrl||"").match(/\\[tmdb-(\\d+)\\]/i)?.[1]||"";
+    if(!groupedShow.tmdbId&&tmdbFolderId)groupedShow.tmdbId=tmdbFolderId;
     groupedShow.episodes.push(ep);
     if(Date.parse(ep.addedAt||"")>(Date.parse(groupedShow.addedAt||"")||0))groupedShow.addedAt=ep.addedAt;
   }
@@ -318,10 +320,19 @@ function ensureTVMetadata(show){
   const task=new Promise(resolve=>{
     metadataQueue.push(async()=>{
       try{
-        const params=new URLSearchParams({media_type:"tv",title:show.title||"",year:String(show.year||"")});
-        const response=await fetch(TMDB_WORKER+"/api/tmdb/match?"+params.toString(),{headers:{Accept:"application/json"}});
-        if(!response.ok)throw new Error("TV metadata request failed ("+response.status+").");
-        const data=await response.json(),candidate=data?.tmdb||null;
+        let candidate=null;
+        // FS Plus folders often carry the exact TMDB ID. Prefer that stable
+        // identifier over title matching, which can fail on punctuation or aliases.
+        if(show.tmdbId){
+          const detailResponse=await fetch(TMDB_WORKER+"/api/tmdb/details?media_type=tv&id="+encodeURIComponent(show.tmdbId),{headers:{Accept:"application/json"}});
+          if(detailResponse.ok)candidate=(await detailResponse.json())?.details||null;
+        }
+        if(!candidate){
+          const params=new URLSearchParams({media_type:"tv",title:show.title||"",year:String(show.year||"")});
+          const response=await fetch(TMDB_WORKER+"/api/tmdb/match?"+params.toString(),{headers:{Accept:"application/json"}});
+          if(!response.ok)throw new Error("TV metadata request failed ("+response.status+").");
+          candidate=(await response.json())?.tmdb||null;
+        }
         show.tmdb=isTrustedTVMetadata(show,candidate)?candidate:null;
         if(show.tmdb){
           writeTVMetaCache(show.id,show.tmdb);
