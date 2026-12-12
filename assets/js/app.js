@@ -94,7 +94,7 @@ async function loadMediaIndex({background=false}={}){
     const key=normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||"");
     if(!showMap.has(key))showMap.set(key,{id:ep.showId||key,title:ep.showTitle,year:ep.showYear||"",episodes:[],addedAt:"",tmdbId:""});
     const groupedShow=showMap.get(key);
-    const tmdbFolderId=String(ep.sourceDirectory||ep.directUrl||"").match(/\\[tmdb-(\\d+)\\]/i)?.[1]||"";
+    const tmdbFolderId=String(ep.sourceDirectory||ep.directUrl||"").match(/\[tmdb-(\d+)\]/i)?.[1]||"";
     if(!groupedShow.tmdbId&&tmdbFolderId)groupedShow.tmdbId=tmdbFolderId;
     groupedShow.episodes.push(ep);
     if(Date.parse(ep.addedAt||"")>(Date.parse(groupedShow.addedAt||"")||0))groupedShow.addedAt=ep.addedAt;
