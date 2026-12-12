@@ -1,4 +1,4 @@
-const INDEX_URL="data/fsplus.json";
+const INDEX_URL="data/fsplus-manifest.json";
 const TMDB_IMAGE="https://image.tmdb.org/t/p/";
 const TMDB_WORKER="https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
 const metadataPromises=new Map();
@@ -52,10 +52,23 @@ function directMediaUrl(value,type){
 }
 async function loadMediaIndex(){
   const previousUpdatedAt=mediaIndex?.updatedAt||null;
-  const response=await fetch(INDEX_URL+"?v="+Date.now(),{cache:"no-store"});
-  if(!response.ok)throw new Error("FS Plus index could not be loaded ("+response.status+").");
-  const data=await response.json();
-  if(data.schemaVersion!==1||!Array.isArray(data.movies)||!Array.isArray(data.episodes))throw new Error("FS Plus index has an unsupported format.");
+  const cacheKey=Date.now();
+  const response=await fetch(INDEX_URL+"?v="+cacheKey,{cache:"no-store"});
+  if(!response.ok)throw new Error("FS Plus index manifest could not be loaded ("+response.status+").");
+  const manifest=await response.json();
+  if(manifest.schemaVersion!==1||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!Array.isArray(manifest.chunks.episodes))throw new Error("FS Plus index manifest has an unsupported format.");
+  const data={...manifest,movies:[],episodes:[]};
+  // Fetch one catalogue chunk at a time to keep network and parsing work bounded.
+  for(const [kind,target] of [["movies",data.movies],["episodes",data.episodes]]){
+    for(const file of manifest.chunks[kind]){
+      const chunkResponse=await fetch("data/"+encodeURIComponent(file)+"?v="+cacheKey,{cache:"no-store"});
+      if(!chunkResponse.ok)throw new Error("FS Plus "+kind+" chunk could not be loaded ("+chunkResponse.status+"): "+file);
+      const rows=await chunkResponse.json();
+      if(!Array.isArray(rows))throw new Error("Invalid FS Plus chunk: "+file);
+      target.push(...rows);
+    }
+  }
+  if(!data.movies.length&&!data.episodes.length)throw new Error("FS Plus catalogue is empty.");
   mediaIndex=data;
   const movieMap=new Map();
   for(const item of data.movies){
