@@ -1021,37 +1021,39 @@ export default {
       }
 
       if (path === "/api/tmdb/ott") {
+        const mediaType = url.searchParams.get("media_type") === "tv" ? "tv" : "movie";
         const tmdbId = url.searchParams.get("id") || "";
-        if (!/^\d{1,12}$/.test(tmdbId)) return json({ ok: false, error: "A valid TMDB id is required." }, 400);
+        if (!/^\\d{1,12}$/.test(tmdbId)) return json({ ok: false, error: "A valid TMDB id is required." }, 400);
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB is not configured." }, 503);
-        const cacheKey = "ott:" + tmdbId;
+        const cacheKey = "ott:" + mediaType + ":" + tmdbId;
         const cached = tmdbDetailCache.get(cacheKey);
-        if (cached && cached.expiresAt > Date.now()) return json({ ok: true, ott: cached.ott });
-        const [providerData, releaseData] = await Promise.all([
-          tmdbRequest("/movie/" + tmdbId + "/watch/providers", env),
-          tmdbRequest("/movie/" + tmdbId + "/release_dates", env)
-        ]);
+        if (cached && cached.expiresAt > Date.now()) return json({ ok: true, media_type: mediaType, ott: cached.ott });
+        const providerData = await tmdbRequest("/" + mediaType + "/" + tmdbId + "/watch/providers", env);
         const providerMap = new Map();
         for (const [country, availability] of Object.entries(providerData.results || {})) {
           const providers = [...(availability.flatrate || []), ...(availability.free || []), ...(availability.ads || [])];
           for (const provider of providers) {
             const key = String(provider.provider_id);
-            if (!providerMap.has(key)) providerMap.set(key, { id: provider.provider_id, name: provider.provider_name, countries: [] });
+            if (!providerMap.has(key)) providerMap.set(key, { id: provider.provider_id, name: provider.provider_name, priority: Number(provider.display_priority) || 9999, countries: [] });
             providerMap.get(key).countries.push(country);
           }
         }
-        const digitalDates = (releaseData.results || []).flatMap(country =>
-          (country.release_dates || []).filter(item => item.type === 4 && item.release_date)
-            .map(item => item.release_date.slice(0, 10))
-        ).filter(date => date && Date.parse(date) <= Date.now()).sort();
+        let digitalReleaseDate = "";
+        if (mediaType === "movie") {
+          const releaseData = await tmdbRequest("/movie/" + tmdbId + "/release_dates", env);
+          const dates = (releaseData.results || []).flatMap(country =>
+            (country.release_dates || []).filter(item => item.type === 4 && item.release_date)
+              .map(item => item.release_date.slice(0, 10))
+          ).filter(date => date && Date.parse(date) <= Date.now()).sort();
+          digitalReleaseDate = dates[0] || "";
+        }
         const ott = {
-          providers: [...providerMap.values()].map(provider => ({ ...provider, countries: [...new Set(provider.countries)] })).sort((a, b) => a.name.localeCompare(b.name)),
-          digitalReleaseDate: digitalDates[0] || ""
+          providers: [...providerMap.values()].map(provider => ({ ...provider, countries: [...new Set(provider.countries)] })).sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name)),
+          digitalReleaseDate
         };
-        const filtered = { ...ott, providers: ott.providers.filter(provider => provider.name) };
-        tmdbDetailCache.set(cacheKey, { ott: filtered, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
-        if (tmdbDetailCache.size > 400) tmdbDetailCache.delete(tmdbDetailCache.keys().next().value);
-        return json({ ok: true, ott: filtered });
+        tmdbDetailCache.set(cacheKey, { ott, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
+        if (tmdbDetailCache.size > 500) tmdbDetailCache.delete(tmdbDetailCache.keys().next().value);
+        return json({ ok: true, media_type: mediaType, ott });
       }
 
       if (path === "/api/tmdb/details") {
