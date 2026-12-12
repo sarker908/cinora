@@ -3,6 +3,43 @@ const TMDB_IMAGE="https://image.tmdb.org/t/p/";
 const TMDB_WORKER="https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
 const metadataPromises=new Map();
 const MOVIE_META_CACHE_PREFIX="cinora:movie-meta:v2:";
+const MOVIE_OTT_CACHE_PREFIX="cinora:movie-ott:v1:";
+const movieOttPromises=new Map();
+function readMovieOTTCache(id){try{const value=JSON.parse(localStorage.getItem(MOVIE_OTT_CACHE_PREFIX+String(id))||"null");return value&&value.expiresAt>Date.now()?value.data:null;}catch{return null;}}
+function writeMovieOTTCache(id,data){try{localStorage.setItem(MOVIE_OTT_CACHE_PREFIX+String(id),JSON.stringify({data,expiresAt:Date.now()+6*60*60*1000}));}catch{}}
+async function ensureMovieOTT(movie){
+  const id=movie.tmdb?.id;if(!id)return null;
+  const cached=readMovieOTTCache(id);if(cached)return cached;
+  if(movieOttPromises.has(String(id)))return movieOttPromises.get(String(id));
+  const task=(async()=>{try{
+    const response=await fetch(TMDB_WORKER+"/api/tmdb/ott?id="+encodeURIComponent(id),{headers:{Accept:"application/json"}});
+    if(!response.ok)throw new Error("OTT lookup failed ("+response.status+").");
+    const data=await response.json();const result=data?.ott||null;if(result)writeMovieOTTCache(id,result);return result;
+  }catch(error){console.warn("Cinora OTT lookup failed:",movie.title,error);return null;}})();
+  movieOttPromises.set(String(id),task);return task;
+}
+function latestOTTDate(movie){return movie.ott?.digitalReleaseDate||movie.tmdb?.release_date||"";}
+function renderLatestOTTShelf(items){
+  const track=document.querySelector("#latestOttTrack");if(!track)return;
+  const sorted=items.filter(movie=>movie.ott?.providers?.length).sort((a,b)=>(Date.parse(latestOTTDate(b))||0)-(Date.parse(latestOTTDate(a))||0)).slice(0,10);
+  track.innerHTML=sorted.length?sorted.map(movie=>{
+    const markup=movieCardMarkup(movie);
+    const providers=movie.ott.providers.slice(0,3).map(item=>item.name).join(" · ");
+    const badge='<div class="ott-provider-label">'+escapeHtml(providers)+'</div>';
+    return markup.replace('<div class="card-info">','<div class="card-info">'+badge);
+  }).join(""):'<p class="empty-state">No confirmed streaming releases found yet.</p>';
+  observeMovieCards(track);
+}
+async function refreshLatestOTTShelf(releasedMovies){
+  const candidates=releasedMovies.slice().sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0)).slice(0,120);
+  const found=[];let cursor=0;
+  async function worker(){while(cursor<candidates.length){
+    const movie=candidates[cursor++];if(!movie.tmdb)await ensureMovieMetadata(movie);if(!movie.tmdb)continue;
+    movie.ott=await ensureMovieOTT(movie);if(movie.ott?.providers?.length){found.push(movie);renderLatestOTTShelf(found);}
+  }}
+  await Promise.all(Array.from({length:4},worker));renderLatestOTTShelf(found);
+}
+
 let genreRefreshCount=0;
 let activeGenreName=null;
 const metadataQueue=[];
@@ -273,16 +310,16 @@ async function loadShelves(){
   const shelves=document.querySelector('#shelvesContainer');if(!shelves)return;
   shelves.hidden=false;movieGrid.hidden=true;
   const releasedMovies=mediaMovies.filter(isReleasedMovie);
-  const latest=releasedMovies.slice().sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0)).slice(0,10);
   const groups=new Map();
   for(const movie of releasedMovies){for(const genre of movieGenreNames(movie)){if(!groups.has(genre))groups.set(genre,[]);groups.get(genre).push(movie);}}
   const genreRows=[...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0]));
-  const latestShelf='<section class="movie-shelf latest-releases-shelf"><div class="shelf-heading"><h3>Latest Releases</h3><span>10 latest released movies</span></div><div class="shelf-track">'+latest.map(movieCardMarkup).join('')+'</div></section>';
+  const latestShelf='<section class="movie-shelf latest-releases-shelf"><div class="shelf-heading"><h3>Latest Releases</h3><span>Latest OTT arrivals · worldwide</span></div><div class="shelf-track" id="latestOttTrack"><p class="empty-state">Checking streaming availability…</p></div></section>';
   const genreShelves=genreRows.map(([name,items])=>{items.sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));return '<section class="movie-shelf genre-movie-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+items.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" data-genre-name="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+items.slice(0,10).map(movieCardMarkup).join('')+'</div></section>';}).join('');
   shelves.innerHTML=latestShelf+(genreShelves||'<p class="empty-state genre-loading">Loading movie genres and posters…</p>');
   if(libraryCount)libraryCount.textContent=mediaMovies.length.toLocaleString()+" movies"+(mediaIndex?.complete===false?" · scanning…":"");
   if(loadMoreButton)loadMoreButton.hidden=true;
   observeMovieCards(shelves);
+  refreshLatestOTTShelf(releasedMovies);
   if(activeGenreName)openGenreModal(activeGenreName);
 }
 function primeMovieGenreMetadata(){mediaMovies.forEach(movie=>{if(!movie.tmdb)ensureMovieMetadata(movie);});}
