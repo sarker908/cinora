@@ -74,10 +74,14 @@ async function loadMediaIndex({background=false}={}){
       if(!Array.isArray(rows))throw new Error("Invalid FS Plus chunk: "+file);
       return rows;
     };
-    for(const kind of ["movies","episodes"]){
-      const parts=await Promise.all(manifest.chunks[kind].map(file=>loadChunk(kind,file)));
-      for(const rows of parts)for(const row of rows)data[kind].push(row);
-    }
+    // Load both catalogues concurrently. The episode index is much larger
+    // than the movie index, so serial loading unnecessarily delays TV Shows.
+    const [movieParts,episodeParts]=await Promise.all([
+      Promise.all(manifest.chunks.movies.map(file=>loadChunk("movies",file))),
+      Promise.all(manifest.chunks.episodes.map(file=>loadChunk("episodes",file)))
+    ]);
+    for(const rows of movieParts)for(const row of rows)data.movies.push(row);
+    for(const rows of episodeParts)for(const row of rows)data.episodes.push(row);
   }else{
     throw new Error("FS Plus index manifest could not be loaded ("+response.status+").");
   }
@@ -439,7 +443,8 @@ async function loadTVCatalog(value=""){
   if(value){movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(""):'<p class="empty-state">No matching TV shows found.</p>';observeTVPosters(movieGrid);}else renderTVShelves();
   if(libraryCount)libraryCount.textContent=tvShows.length.toLocaleString()+" TV shows"+(mediaIndex?.complete===false?" · scanning…":"");
   if(loadMoreButton)loadMoreButton.hidden=true;
-  if(!value)primeTVMetadata();
+  // Visible TV cards request metadata through IntersectionObserver.
+  // Do not enqueue lookups for the entire 10k+ show catalogue at once.
 }
 function renderMovies() {
   if (!movieGrid) return;
