@@ -59,6 +59,9 @@ async function loadMediaIndex({background=false}={}){
   if(response.ok){
     const manifest=await response.json();
     if(manifest.schemaVersion!==1||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!Array.isArray(manifest.chunks.episodes))throw new Error("FS Plus index manifest has an unsupported format.");
+    // Most background checks find no new scan. Compare the tiny manifest first
+    // so we do not download every catalogue chunk every 45 seconds.
+    if(background&&manifest.updatedAt===previousUpdatedAt){mediaIndex=manifest;return false;}
     data={...manifest,movies:[],episodes:[]};
     // Fetch one catalogue chunk at a time to keep network and parsing work bounded.
     for(const [kind,target] of [["movies",data.movies],["episodes",data.episodes]]){
@@ -86,7 +89,6 @@ async function loadMediaIndex({background=false}={}){
     if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);
   }
   const previousMovieMetadata=new Map(mediaMovies.map(movie=>[String(movie.id),movie.tmdb]));
-  mediaMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdb:(()=>{const cached=readMovieMetaCache(m.id),previous=previousMovieMetadata.get(String(m.id));return isTrustedMovieMetadata(m,cached)?cached:isTrustedMovieMetadata(m,previous)?previous:null;})()})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
   const showMap=new Map();
   for(const ep of data.episodes){
     const key=normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||"");
