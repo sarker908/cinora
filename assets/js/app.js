@@ -192,14 +192,14 @@ function tvPlatform(show){
   // category and the series folder. Never infer a platform from a series title.
   const paths=(show.episodes||[]).map(ep=>String(ep.sourceDirectory||"").split("/").filter(Boolean));
   const aliases=[
-    ["Netflix",/netflix/i],["Amazon Prime Video",/amazon.?prime|prime.?video/i],["Disney+",/disney.?plus|disney\\+/i],
-    ["Apple TV+",/apple.?tv/i],["HBO / Max",/\\b(hbo|max)\\b/i],["Hulu",/hulu/i],["Paramount+",/paramount/i],
+    ["Netflix",/netflix/i],["Amazon Prime Video",/amazon.?prime|prime.?video/i],["Disney+",/disney.?plus|disney\+/i],
+    ["Apple TV+",/apple.?tv/i],["HBO / Max",/\b(hbo|max)\b/i],["Hulu",/hulu/i],["Paramount+",/paramount/i],
     ["Peacock",/peacock/i],["JioHotstar",/jio.?hotstar|hotstar/i],["Sony LIV",/sony.?liv/i],["ZEE5",/zee.?5/i],
     ["Viki",/viki/i],["Crunchyroll",/crunchyroll/i],["YouTube",/youtube/i],["Hoichoi",/hoichoi/i],
     ["Chorki",/chorki/i],["Bongo",/bongo/i],["Aha",/^aha$/i],["MUBI",/mubi/i]
   ];
   for(const path of paths){
-    const folders=path.slice(2,-1).filter(p=>!/^(season\\s*\\d+|s\\d+|complete|all seasons?)$/i.test(p));
+    const folders=path.slice(2,-1).filter(p=>!/^(season\s*\d+|s\d+|complete|all seasons?)$/i.test(p));
     for(const [name,re] of aliases)if(folders.some(folder=>re.test(folder)))return name;
   }
   return "Platform not specified";
