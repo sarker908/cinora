@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - "scripts/sync_fsplus.py"
+      - "scripts/split_fsplus.py"
       - ".github/workflows/fsplus-sync.yml"
   schedule:
     - cron: "0 */12 * * *"
@@ -51,18 +52,22 @@ jobs:
           from pathlib import Path
           root=Path("data")
           manifest=json.loads((root/"fsplus-manifest.json").read_text(encoding="utf-8"))
-          assert manifest["schemaVersion"] == 1 and manifest.get("complete") is True
-          for kind in ("movies","episodes"):
-              total=0
-              for name in manifest["chunks"][kind]:
+          assert manifest["schemaVersion"] == 2 and manifest.get("complete") is True
+          shows=json.loads((root/manifest["tvShows"]).read_text(encoding="utf-8"))
+          assert len(shows) == manifest["chunkStats"]["showRows"]
+          assert sum(s["episodeCount"] for s in shows) == manifest["chunkStats"]["episodeRows"]
+          for name in manifest["chunks"]["movies"]:
+              path=root/name
+              assert path.is_file() and path.stat().st_size <= 2*1024*1024
+              assert isinstance(json.loads(path.read_text(encoding="utf-8")),list)
+          for show_id,files in manifest["showChunks"].items():
+              assert files
+              for name in files:
                   path=root/name
-                  assert path.is_file() and path.stat().st_size <= 10*1024*1024, f"Chunk exceeds 10 MiB: {name}"
-                  rows=json.loads(path.read_text(encoding="utf-8"))
-                  assert isinstance(rows,list)
-                  total += len(rows)
-              assert total == manifest["chunkStats"][kind[:-1]+"Rows"]
+                  assert path.is_file() and path.stat().st_size <= 2*1024*1024
+                  assert show_id in json.loads(path.read_text(encoding="utf-8"))
           assert not (root/"fsplus.json").exists()
-          print("Validated chunked catalogue:", manifest["chunkStats"])
+          print("Validated lazy TV chunks:", manifest["chunkStats"])
           PY
       - name: Publish completed chunked index once
         run: |
