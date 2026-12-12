@@ -353,15 +353,6 @@ function tvCardMarkup(show) {
   return '<article class="movie-card" data-tv-id="'+escapeHtml(show.id)+'" tabindex="0" role="button" aria-label="View details for '+escapeHtml(title)+'"><div class="poster-wrap">'+(poster?'<img src="'+escapeHtml(poster)+'" alt="'+escapeHtml(title)+' poster" loading="lazy">':'<div class="poster-fallback">CINORA</div>')+'<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">'+escapeHtml(title)+'</h3><div class="card-sub"><span>'+escapeHtml(year)+'</span><span class="card-rating">'+(show.episodeCount||0)+' episodes</span></div></div></article>';
 }
 function tvReleaseDate(show){return show.tmdb?.first_air_date||show.tmdb?.release_date||(show.year&&String(show.year).match(/^\d{4}$/)?String(show.year)+"-01-01":"");}
-let tvMetadataPrimed=false;
-function primeTVMetadata(){
-  // Start one controlled background pass so genre shelves are populated even
-  // for shows whose cards have not entered the viewport yet.
-  if(tvMetadataPrimed)return;
-  tvMetadataPrimed=true;
-  const candidates=mediaShows.slice().sort((a,b)=>(Date.parse(b.addedAt||"")||0)-(Date.parse(a.addedAt||"")||0)||(Number(b.year)||0)-(Number(a.year)||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
-  candidates.forEach(show=>ensureTVMetadata(show));
-}
 const TV_GENRES={10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics"};
 let activeTVGenreName=null;
 function tvGenreNames(show){
@@ -629,12 +620,12 @@ searchResults?.addEventListener("click",event=>{
 loadMoreButton?.addEventListener("click",()=>{page+=1;loadCatalog(true);});
 document.querySelector("#menuToggle")?.addEventListener("click",()=>document.querySelector(".main-nav")?.classList.toggle("open"));
 document.querySelectorAll(".main-nav a").forEach(link=>link.addEventListener("click",()=>document.querySelector(".main-nav")?.classList.remove("open")));
-document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventListener("click",event=>{event.preventDefault();activeMode=link.dataset.mode;document.querySelectorAll(".main-nav a[data-mode]").forEach(item=>item.classList.toggle("active",item===link));searchInput.placeholder=activeMode==="tv"?"Search TV shows…":"Search movies by title or year…";query="";searchInput.value="";searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';if(activeMode==="tv"){loadTVCatalog();primeTVMetadata();}else loadShelves();}));
+document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventListener("click",event=>{event.preventDefault();activeMode=link.dataset.mode;document.querySelectorAll(".main-nav a[data-mode]").forEach(item=>item.classList.toggle("active",item===link));searchInput.placeholder=activeMode==="tv"?"Search TV shows…":"Search movies by title or year…";query="";searchInput.value="";searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';if(activeMode==="tv"){loadTVCatalog();}else loadShelves();}));
 
 
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
-loadMediaIndex().then(()=>{if(activeMode==='tv'){loadTVCatalog();primeTVMetadata();}else{loadShelves();primeMovieGenreMetadata();}}).catch(error=>{console.error(error);const shelves=document.querySelector('#shelvesContainer');if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent='Index unavailable';});
+loadMediaIndex().then(()=>{if(activeMode==='tv'){loadTVCatalog();}else{loadShelves();primeMovieGenreMetadata();}}).catch(error=>{console.error(error);const shelves=document.querySelector('#shelvesContainer');if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent='Index unavailable';});
 window.setInterval(async()=>{try{
   // Background catalogue updates are merged into memory only. Never redraw the
   // active shelves or search results while someone is browsing or watching.
