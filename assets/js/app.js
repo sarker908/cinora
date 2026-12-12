@@ -54,21 +54,28 @@ async function loadMediaIndex(){
   const previousUpdatedAt=mediaIndex?.updatedAt||null;
   const cacheKey=Date.now();
   const response=await fetch(INDEX_URL+"?v="+cacheKey,{cache:"no-store"});
-  if(!response.ok)throw new Error("FS Plus index manifest could not be loaded ("+response.status+").");
-  const manifest=await response.json();
-  if(manifest.schemaVersion!==1||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!Array.isArray(manifest.chunks.episodes))throw new Error("FS Plus index manifest has an unsupported format.");
-  const data={...manifest,movies:[],episodes:[]};
-  // Fetch one catalogue chunk at a time to keep network and parsing work bounded.
-  for(const [kind,target] of [["movies",data.movies],["episodes",data.episodes]]){
-    for(const file of manifest.chunks[kind]){
-      const chunkResponse=await fetch("data/"+encodeURIComponent(file)+"?v="+cacheKey,{cache:"no-store"});
-      if(!chunkResponse.ok)throw new Error("FS Plus "+kind+" chunk could not be loaded ("+chunkResponse.status+"): "+file);
-      const rows=await chunkResponse.json();
-      if(!Array.isArray(rows))throw new Error("Invalid FS Plus chunk: "+file);
-      target.push(...rows);
+  let data;
+  if(response.ok){
+    const manifest=await response.json();
+    if(manifest.schemaVersion!==1||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!Array.isArray(manifest.chunks.episodes))throw new Error("FS Plus index manifest has an unsupported format.");
+    data={...manifest,movies:[],episodes:[]};
+    // Fetch one catalogue chunk at a time to keep network and parsing work bounded.
+    for(const [kind,target] of [["movies",data.movies],["episodes",data.episodes]]){
+      for(const file of manifest.chunks[kind]){
+        const chunkResponse=await fetch("data/"+encodeURIComponent(file)+"?v="+cacheKey,{cache:"no-store"});
+        if(!chunkResponse.ok)throw new Error("FS Plus "+kind+" chunk could not be loaded ("+chunkResponse.status+"): "+file);
+        const rows=await chunkResponse.json();
+        if(!Array.isArray(rows))throw new Error("Invalid FS Plus chunk: "+file);
+        target.push(...rows);
+      }
     }
+  }else{
+    // Keep the live site working during the one-time migration from the old monolithic index.
+    const legacy=await fetch("data/fsplus.json?v="+cacheKey,{cache:"no-store"});
+    if(!legacy.ok)throw new Error("FS Plus catalogue could not be loaded ("+legacy.status+").");
+    data=await legacy.json();
   }
-  if(!data.movies.length&&!data.episodes.length)throw new Error("FS Plus catalogue is empty.");
+  if(data.schemaVersion!==1||!Array.isArray(data.movies)||!Array.isArray(data.episodes)||(!data.movies.length&&!data.episodes.length))throw new Error("FS Plus catalogue has an unsupported or empty format.");
   mediaIndex=data;
   const movieMap=new Map();
   for(const item of data.movies){
