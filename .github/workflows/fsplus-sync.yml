@@ -42,15 +42,37 @@ jobs:
           assert len(urls)==len(set(urls))
           print("Validated:", d["stats"])
           PY
-      - name: Publish completed index once
+      - name: Split catalogue into queued static chunks
+        run: python scripts/split_fsplus.py
+      - name: Validate chunk manifest and asset limits
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path("data")
+          manifest=json.loads((root/"fsplus-manifest.json").read_text(encoding="utf-8"))
+          assert manifest["schemaVersion"] == 1 and manifest.get("complete") is True
+          for kind in ("movies","episodes"):
+              total=0
+              for name in manifest["chunks"][kind]:
+                  path=root/name
+                  assert path.is_file() and path.stat().st_size < 25*1024*1024
+                  rows=json.loads(path.read_text(encoding="utf-8"))
+                  assert isinstance(rows,list)
+                  total += len(rows)
+              assert total == manifest["chunkStats"][kind[:-1]+"Rows"]
+          assert not (root/"fsplus.json").exists()
+          print("Validated chunked catalogue:", manifest["chunkStats"])
+          PY
+      - name: Publish completed chunked index once
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/fsplus.json
+          git add -A data/
           if git diff --cached --quiet; then
             echo "No index changes to publish."
           else
-            git commit -m "chore: publish completed FS Plus index"
+            git commit -m "chore: publish chunked FS Plus index"
             git push origin HEAD:main
           fi
 # Restart scanner: 2026-12-12
