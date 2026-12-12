@@ -254,7 +254,7 @@ function refreshTVCard(show){
     const wrap=card.querySelector(".poster-wrap");
     if(wrap&&!wrap.querySelector("img")){
       const img=document.createElement("img");img.src=url;img.alt=(show.tmdb?.name||show.title)+" poster";img.loading="lazy";
-      img.onerror=()=>img.remove();wrap.insertBefore(img,wrap.firstChild);wrap.querySelector(".poster-fallback")?.remove();
+      img.onerror=()=>{img.remove();if(!wrap.querySelector(".poster-fallback")){const fallback=document.createElement("div");fallback.className="poster-fallback";fallback.textContent="CINORA";wrap.insertBefore(fallback,wrap.firstChild);}};wrap.insertBefore(img,wrap.firstChild);wrap.querySelector(".poster-fallback")?.remove();
     }
     const resolvedTitle=show.tmdb?.name||show.tmdb?.title;
     const resolvedDate=show.tmdb?.first_air_date||show.tmdb?.release_date;
@@ -270,9 +270,9 @@ function isTrustedTVMetadata(show,tmdb){
   return !(sourceYear&&releaseYear&&Math.abs(sourceYear-releaseYear)>1);
 }
 function ensureTVMetadata(show){
-  if(show.tmdb&&isTrustedTVMetadata(show,show.tmdb))return Promise.resolve(show.tmdb);
+  if(show.tmdb&&isTrustedTVMetadata(show,show.tmdb)){refreshTVCard(show);return Promise.resolve(show.tmdb);}
   const cached=readTVMetaCache(show.id);
-  if(cached&&isTrustedTVMetadata(show,cached)){show.tmdb=cached;return Promise.resolve(cached);}
+  if(cached&&isTrustedTVMetadata(show,cached)){show.tmdb=cached;refreshTVCard(show);return Promise.resolve(cached);}
   const key=String(show.id);if(tvMetadataPromises.has(key))return tvMetadataPromises.get(key);
   const task=new Promise(resolve=>{
     metadataQueue.push(async()=>{
@@ -292,7 +292,7 @@ function ensureTVMetadata(show){
     });
     runMetadataQueue();
   });
-  tvMetadataPromises.set(key,task);return task;
+  tvMetadataPromises.set(key,task);task.finally(()=>tvMetadataPromises.delete(key));return task;
 }
 function observeTVPosters(root=document){
   if(!("IntersectionObserver" in window)){root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>{const show=mediaShows.find(x=>String(x.id)===String(card.dataset.tvId));if(show)ensureTVMetadata(show).then(()=>ensureTVOTT(show));});return;}
