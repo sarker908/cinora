@@ -186,6 +186,25 @@ const TV_META_CACHE_PREFIX="cinora:tv-meta:v1:";
 let tvMetadataObserver=null;
 function readTVMetaCache(id){try{const raw=localStorage.getItem(TV_META_CACHE_PREFIX+String(id));return raw?JSON.parse(raw):null;}catch{return null;}}
 function writeTVMetaCache(id,tmdb){if(!tmdb)return;try{localStorage.setItem(TV_META_CACHE_PREFIX+String(id),JSON.stringify(tmdb));}catch(error){console.warn("TV metadata cache is full:",error);}}
+
+const TV_OTT_CACHE_PREFIX="cinora:tv-ott:v1:";
+const tvOttPromises=new Map();
+function readTVOTTCached(id){try{const value=JSON.parse(localStorage.getItem(TV_OTT_CACHE_PREFIX+String(id))||"null");return value&&value.expiresAt>Date.now()?value.data:null;}catch{return null;}}
+function writeTVOTTCached(id,data){try{localStorage.setItem(TV_OTT_CACHE_PREFIX+String(id),JSON.stringify({data,expiresAt:Date.now()+6*60*60*1000}));}catch{}}
+async function ensureTVOTT(show){
+  const id=show.tmdb?.id;if(!id)return null;
+  if(show.ott?.providers?.length)return show.ott;
+  const cached=readTVOTTCached(id);if(cached){show.ott=cached;return cached;}
+  if(tvOttPromises.has(String(id)))return tvOttPromises.get(String(id));
+  const task=(async()=>{try{
+    const response=await fetch(TMDB_WORKER+"/api/tmdb/ott?media_type=tv&id="+encodeURIComponent(id),{headers:{Accept:"application/json"}});
+    if(!response.ok)throw new Error("TV streaming lookup failed ("+response.status+").");
+    const data=await response.json(),ott=data?.ott||null;
+    if(ott){show.ott=ott;writeTVOTTCached(id,ott);if(activeMode==="tv"&&!query)renderTVShelves();}
+    return ott;
+  }catch(error){console.warn("Cinora TV streaming lookup failed:",show.title,error);return null;}})();
+  tvOttPromises.set(String(id),task);return task;
+}
 function tvPosterUrl(show){return show.tmdb?.poster_path?TMDB_IMAGE+"w500"+show.tmdb.poster_path:"";}
 function refreshTVCard(show){
   const url=tvPosterUrl(show);if(!url)return;
@@ -235,46 +254,37 @@ function ensureTVMetadata(show){
   tvMetadataPromises.set(key,task);return task;
 }
 function observeTVPosters(root=document){
-  if(!("IntersectionObserver" in window)){root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>{const show=mediaShows.find(x=>String(x.id)===String(card.dataset.tvId));if(show)ensureTVMetadata(show);});return;}
+  if(!("IntersectionObserver" in window)){root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>{const show=mediaShows.find(x=>String(x.id)===String(card.dataset.tvId));if(show)ensureTVMetadata(show).then(()=>ensureTVOTT(show));});return;}
   if(!tvMetadataObserver)tvMetadataObserver=new IntersectionObserver(entries=>{
     for(const entry of entries){if(!entry.isIntersecting)continue;tvMetadataObserver.unobserve(entry.target);
-      const show=mediaShows.find(x=>String(x.id)===String(entry.target.dataset.tvId));if(show)ensureTVMetadata(show);
+      const show=mediaShows.find(x=>String(x.id)===String(entry.target.dataset.tvId));if(show)ensureTVMetadata(show).then(()=>ensureTVOTT(show));
     }
   },{rootMargin:"650px"});
   root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>tvMetadataObserver.observe(card));
 }
-function tvPlatform(show){
-  // Prefer a verified OTT directory, then a TMDB network when it names a
-  // recognised streaming service. Do not mistake language folders for OTTs.
-  const paths=(show.episodes||[]).map(ep=>String(ep.sourceDirectory||"").split("/").filter(Boolean));
-  const folders=paths.flatMap(path=>path.slice(1)).filter(p=>!/^(season\s*\d+|s\d+|complete|all seasons?)$/i.test(p));
-  const networks=(show.tmdb?.networks||[]).map(network=>String(network?.name||""));
-  const candidates=[...folders,...networks];
-  const aliases=[
-    ["Netflix",/netflix/i],["Amazon Prime Video",/amazon.?prime|prime.?video/i],["Disney+",/disney.?plus|disney\+/i],
-    ["Apple TV+",/apple.?tv/i],["HBO / Max",/\b(hbo|max)\b/i],["Hulu",/hulu/i],["Paramount+",/paramount/i],
-    ["Peacock",/peacock/i],["JioHotstar",/jio.?hotstar|hotstar/i],["Sony LIV",/sony.?liv/i],["ZEE5",/zee.?5/i],
-    ["Viki",/viki/i],["Crunchyroll",/crunchyroll/i],["YouTube",/youtube/i],["Hoichoi",/hoichoi/i],
-    ["Chorki",/chorki/i],["Bongo",/bongo/i],["Aha",/^aha$/i],["MUBI",/mubi/i]
-  ];
-  for(const [name,re] of aliases)if(candidates.some(value=>re.test(value)))return name;
-  return "Platform not specified";
+function tvPlatformNames(show){
+  const providers=Array.isArray(show.ott?.providers)?show.ott.providers:[];
+  const names=providers.map(provider=>String(provider?.name||"").trim()).filter(Boolean);
+  return names.length?[...new Set(names)].slice(0,6):["Platform not specified"];
 }
 function tvCardMarkup(show) {
   const title=show.tmdb?.name||show.tmdb?.title||show.title||"Untitled series",year=(show.tmdb?.first_air_date||show.tmdb?.release_date||"").slice(0,4)||show.year||"",poster=tvPosterUrl(show);
   return '<article class="movie-card" data-tv-id="'+escapeHtml(show.id)+'" tabindex="0" role="button" aria-label="View details for '+escapeHtml(title)+'"><div class="poster-wrap">'+(poster?'<img src="'+escapeHtml(poster)+'" alt="'+escapeHtml(title)+' poster" loading="lazy">':'<div class="poster-fallback">CINORA</div>')+'<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">'+escapeHtml(title)+'</h3><div class="card-sub"><span>'+escapeHtml(year)+'</span><span class="card-rating">'+show.episodes.length+' episodes</span></div></div></article>';
 }
 function tvReleaseDate(show){return show.tmdb?.first_air_date||show.tmdb?.release_date||(show.year&&String(show.year).match(/^\d{4}$/)?String(show.year)+"-01-01":"");}
-function primeTVMetadata(){mediaShows.forEach(show=>{if(!show.tmdb)ensureTVMetadata(show);});}
+function primeTVMetadata(){
+  const candidates=mediaShows.slice().sort((a,b)=>(Number(b.year)||0)-(Number(a.year)||0)).slice(0,160);
+  candidates.forEach(show=>ensureTVMetadata(show).then(()=>ensureTVOTT(show)));
+}
 function renderTVShelves(){
   const shelves=document.querySelector("#shelvesContainer");if(!shelves)return;
   shelves.hidden=false;movieGrid.hidden=true;
   const groups=new Map();
-  for(const show of mediaShows){const platform=tvPlatform(show);if(!groups.has(platform))groups.set(platform,[]);groups.get(platform).push(show);}
+  for(const show of mediaShows){for(const platform of tvPlatformNames(show)){if(!groups.has(platform))groups.set(platform,[]);groups.get(platform).push(show);}}
   const rows=[...groups.entries()].sort((a,b)=>a[0]==="Platform not specified"?1:b[0]==="Platform not specified"?-1:a[0].localeCompare(b[0]));
   for(const [,shows] of rows)shows.sort((a,b)=>(Date.parse(tvReleaseDate(b))||0)-(Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
   const markup=rows.map(([name,shows])=>{
-    const note=name==="Platform not specified"?"The source folders do not identify an OTT provider for these series.":"";
+    const note=name==="Platform not specified"?"No confirmed worldwide streaming provider is listed for these series yet.":"";
     return '<section class="movie-shelf tv-platform-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+shows.length.toLocaleString()+' series</span></div>'+(note?'<p class="platform-note">'+note+'</p>':'')+'<div class="shelf-track">'+shows.map(tvCardMarkup).join("")+'</div></section>';
   }).join("");
   shelves.innerHTML=markup||'<p class="empty-state">No TV episodes have been indexed yet.</p>';
