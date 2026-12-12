@@ -55,17 +55,21 @@ async function loadMediaIndex({background=false}={}) {
   const response=await fetch(INDEX_URL+"?v="+cacheKey,{cache:"no-store"});
   if(!response.ok)throw new Error("FS Plus index manifest could not be loaded ("+response.status+").");
   const manifest=await response.json();
-  if(manifest.schemaVersion!==2||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!manifest.tvShows)throw new Error("FS Plus index manifest has an unsupported format.");
+  const legacyManifest=manifest.schemaVersion===1;
+  if((!legacyManifest&&manifest.schemaVersion!==2)||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||(legacyManifest?!Array.isArray(manifest.chunks.episodes):!manifest.tvShows))throw new Error("FS Plus index manifest has an unsupported format.");
   if(background&&manifest.updatedAt===previousUpdatedAt){mediaIndex=manifest;return false;}
   const version=encodeURIComponent(manifest.updatedAt||cacheKey);
   const loadJSON=async(file,label)=>{const r=await fetch("data/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("FS Plus "+label+" failed ("+r.status+"): "+file);return r.json();};
-  const [movieParts,showRows]=await Promise.all([Promise.all(manifest.chunks.movies.map(file=>loadJSON(file,"movie chunk"))),loadJSON(manifest.tvShows,"TV show index")]);
+  const moviePartsPromise=Promise.all(manifest.chunks.movies.map(file=>loadJSON(file,"movie chunk")));
+  const [movieParts,showRows]=legacyManifest?await Promise.all([moviePartsPromise,Promise.all(manifest.chunks.episodes.map(file=>loadJSON(file,"episode chunk"))).then(parts=>{
+    const grouped=new Map();for(const ep of parts.flat()){const id=String(ep.showId||normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||""));if(!grouped.has(id))grouped.set(id,{id,title:ep.showTitle,year:ep.showYear||"",episodes:[],episodeCount:0,seasonNumbers:[],addedAt:"",tmdbId:""});const show=grouped.get(id);show.episodes.push(ep);show.episodeCount++;const season=Number(ep.seasonNumber);if(!show.seasonNumbers.includes(season))show.seasonNumbers.push(season);if(Date.parse(ep.addedAt||"")>(Date.parse(show.addedAt||"")||0))show.addedAt=ep.addedAt;const tmdb=String(ep.sourceDirectory||ep.directUrl||"").match(/\\[tmdb-(\\d+)\\]/i)?.[1]||"";if(!show.tmdbId&&tmdb)show.tmdbId=tmdb;}return [...grouped.values()].map(show=>({...show,episodesLoaded:true,seasonNumbers:show.seasonNumbers.sort((a,b)=>a-b)}));
+  })]):await Promise.all([moviePartsPromise,loadJSON(manifest.tvShows,"TV show index")]);
   const movieRows=movieParts.flat();if(!Array.isArray(movieRows)||!Array.isArray(showRows)||(!movieRows.length&&!showRows.length))throw new Error("FS Plus catalogue is empty or invalid.");
   mediaIndex=manifest;const movieMap=new Map();
   for(const item of movieRows){const key=normalizedTitle(item.title)+"|"+String(item.year||"");if(!movieMap.has(key))movieMap.set(key,{id:item.id||key,title:item.title,year:item.year||"",source_count:0,sources:[]});const group=movieMap.get(key);if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);}
   const previousMovieMetadata=new Map(previousMovies.map(movie=>[String(movie.id),movie.tmdb]));
   const incomingMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdb:(()=>{const cached=readMovieMetaCache(m.id),previous=previousMovieMetadata.get(String(m.id));return isTrustedMovieMetadata(m,cached)?cached:isTrustedMovieMetadata(m,previous)?previous:null;})()})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
-  const incomingShows=showRows.map(row=>({...row,episodes:[],episodesLoaded:false,tmdb:null,tmdbId:row.tmdbId||"",episodeChunks:manifest.showChunks?.[String(row.id)]||[]}));
+  const incomingShows=showRows.map(row=>({...row,episodes:row.episodes||[],episodesLoaded:row.episodesLoaded===true,tmdb:null,tmdbId:row.tmdbId||"",episodeChunks:manifest.showChunks?.[String(row.id)]||[]}));
   if(background){const existingMovies=new Map(previousMovies.map(movie=>[String(movie.id),movie]));mediaMovies=previousMovies.slice();
     for(const incoming of incomingMovies){const existing=existingMovies.get(String(incoming.id));if(existing){existing.sources=incoming.sources;existing.source_count=incoming.source_count;if(!existing.tmdb&&incoming.tmdb)existing.tmdb=incoming.tmdb;}else mediaMovies.push(incoming);}
     const existingShows=new Map(previousShows.map(show=>[String(show.id),show]));mediaShows=previousShows.slice();
