@@ -244,7 +244,7 @@ function ensureTVMetadata(show){
         if(show.tmdb){
           writeTVMetaCache(show.id,show.tmdb);
           refreshTVCard(show);
-          if(activeMode==="tv"&&!query&&tvPlatform(show)!=="Platform not specified")renderTVShelves();
+          if(activeMode==="tv"&&!query)ensureTVOTT(show);
         }
         resolve(show.tmdb);
       }catch(error){console.warn("Cinora TV metadata lookup failed:",show.title,error);resolve(null);}
