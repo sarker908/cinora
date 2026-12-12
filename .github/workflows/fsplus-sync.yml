@@ -45,29 +45,72 @@ jobs:
           PY
       - name: Split catalogue into queued static chunks
         run: python scripts/split_fsplus.py
-      - name: Validate chunk manifest and asset limits
+      - name: Validate chunk manifest and lazy TV episode assets
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
-          root=Path("data")
-          manifest=json.loads((root/"fsplus-manifest.json").read_text(encoding="utf-8"))
-          assert manifest["schemaVersion"] == 2 and manifest.get("complete") is True
-          shows=json.loads((root/manifest["tvShows"]).read_text(encoding="utf-8"))
-          assert len(shows) == manifest["chunkStats"]["showRows"]
-          assert sum(s["episodeCount"] for s in shows) == manifest["chunkStats"]["episodeRows"]
-          for name in manifest["chunks"]["movies"]:
-              path=root/name
-              assert path.is_file() and path.stat().st_size <= 2*1024*1024
-              assert isinstance(json.loads(path.read_text(encoding="utf-8")),list)
-          for show_id,files in manifest["showChunks"].items():
-              assert files
-              for name in files:
-                  path=root/name
-                  assert path.is_file() and path.stat().st_size <= 2*1024*1024
-                  assert show_id in json.loads(path.read_text(encoding="utf-8"))
-          assert not (root/"fsplus.json").exists()
-          print("Validated lazy TV chunks:", manifest["chunkStats"])
+
+          root = Path("data")
+          max_bytes = 2 * 1024 * 1024
+          manifest = json.loads((root / "fsplus-manifest.json").read_text(encoding="utf-8"))
+          assert manifest.get("schemaVersion") == 2, "Expected schemaVersion 2"
+          assert manifest.get("complete") is True, "Manifest is not complete"
+
+          stats = manifest.get("chunkStats", {})
+          movie_files = manifest["chunks"]["movies"]
+          episode_files = sorted({name for names in manifest["showChunks"].values() for name in names})
+          assert len(movie_files) == stats["movieFiles"], "Movie chunk count mismatch"
+          assert len(episode_files) == stats["episodeFiles"], "Episode chunk count mismatch"
+
+          shows = json.loads((root / manifest["tvShows"]).read_text(encoding="utf-8"))
+          assert isinstance(shows, list) and shows, "TV show index is empty"
+          assert len(shows) == stats["showRows"], "TV show count mismatch"
+          show_by_id = {str(show["id"]): show for show in shows}
+          assert len(show_by_id) == len(shows), "Duplicate TV show IDs"
+          assert set(manifest["showChunks"]) == set(show_by_id), "showChunks does not cover the TV index exactly"
+
+          for name in movie_files:
+              path = root / name
+              assert path.is_file(), f"Missing movie chunk: {name}"
+              assert path.stat().st_size <= max_bytes, f"Movie chunk exceeds 2 MiB: {name}"
+              rows = json.loads(path.read_text(encoding="utf-8"))
+              assert isinstance(rows, list), f"Movie chunk is not a JSON array: {name}"
+
+          actual_counts = {show_id: 0 for show_id in show_by_id}
+          referenced_chunks = set()
+          for show_id, names in manifest["showChunks"].items():
+              assert names and len(names) == len(set(names)), f"Missing or duplicate chunk refs for show {show_id}"
+              for name in names:
+                  assert name in episode_files, f"Unlisted episode chunk reference: {name}"
+                  path = root / name
+                  assert path.is_file(), f"Missing episode chunk: {name}"
+                  assert path.stat().st_size <= max_bytes, f"Episode chunk exceeds 2 MiB: {name}"
+                  payload = json.loads(path.read_text(encoding="utf-8"))
+                  assert isinstance(payload, dict), f"Episode chunk is not an object: {name}"
+                  assert show_id in payload, f"Show {show_id} is absent from referenced chunk {name}"
+                  assert isinstance(payload[show_id], list), f"Episode rows are not an array for show {show_id}"
+                  actual_counts[show_id] += len(payload[show_id])
+                  referenced_chunks.add(name)
+
+          assert referenced_chunks == set(episode_files), "An episode chunk is not referenced by any show"
+          for show_id, show in show_by_id.items():
+              expected = int(show.get("episodeCount", 0))
+              assert expected > 0, f"Show {show_id} has no indexed episodes"
+              assert actual_counts[show_id] == expected, (
+                  f"Episode count mismatch for show {show_id}: "
+                  f"expected {expected}, found {actual_counts[show_id]}"
+              )
+
+          total_episodes = sum(actual_counts.values())
+          assert total_episodes == stats["episodeRows"], "Total episode count mismatch"
+          assert not (root / "fsplus.json").exists(), "Legacy monolithic index still exists"
+          print("Validated lazy TV assets:", {
+              "shows": len(shows),
+              "episodes": total_episodes,
+              "episodeChunks": len(episode_files),
+              "movieChunks": len(movie_files),
+          })
           PY
       - name: Publish completed chunked index once
         run: |
