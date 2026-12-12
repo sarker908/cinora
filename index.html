@@ -57,6 +57,15 @@
       <section class="details-lower" id="detailsLower"><p class="details-loading">Loading available sources…</p></section>
     </div>
   </div>
+  <div class="genre-modal" id="genreModal" hidden aria-hidden="true">
+    <section class="genre-dialog" role="dialog" aria-modal="true" aria-labelledby="genreModalTitle">
+      <header class="genre-modal-header">
+        <div><p class="section-kicker">BROWSE THE COLLECTION</p><h2 id="genreModalTitle">Genre</h2><span id="genreModalCount">All movies</span></div>
+        <button class="genre-modal-close" id="closeGenreModal" type="button" aria-label="Close genre list">✕</button>
+      </header>
+      <div class="genre-modal-grid" id="genreModalGrid"></div>
+    </section>
+  </div>
   <div class="player-modal" id="playerModal" hidden>
     <div class="player-dialog" role="dialog" aria-modal="true" aria-label="Cinora video player">
       <div class="player-toolbar"><h2 id="playerTitle">Now playing</h2><div class="player-actions"><label class="player-track-control" id="audioControl" hidden>Audio <select id="audioSelect" aria-label="Audio track"></select></label><label class="player-track-control" id="subtitleControl" hidden>Subtitles <select id="subtitleSelect" aria-label="Subtitles"><option value="">Off</option></select></label><button class="player-close" id="closePlayer" type="button" aria-label="Close player">✕</button></div></div>
