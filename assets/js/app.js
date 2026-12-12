@@ -71,7 +71,7 @@ async function loadMediaIndex(){
     }
   }else{
     // Keep the live site working during the one-time migration from the old monolithic index.
-    const legacy=await fetch("data/fsplus.json?v="+cacheKey,{cache:"no-store"});
+    const legacy=await fetch("https://sarker908.github.io/cinora/data/fsplus.json?v="+cacheKey,{cache:"no-store"});
     if(!legacy.ok)throw new Error("FS Plus catalogue could not be loaded ("+legacy.status+").");
     data=await legacy.json();
   }
