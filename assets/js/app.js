@@ -28,7 +28,7 @@ async function loadMediaIndex(){
     if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);
   }
   const previousMovieMetadata=new Map(mediaMovies.map(movie=>[String(movie.id),movie.tmdb]));
-  mediaMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdb:readMovieMetaCache(m.id)||previousMovieMetadata.get(String(m.id))||null})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
+  mediaMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdb:(()=>{const cached=readMovieMetaCache(m.id),previous=previousMovieMetadata.get(String(m.id));return isTrustedMovieMetadata(m,cached)?cached:isTrustedMovieMetadata(m,previous)?previous:null;})()})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
   const showMap=new Map();
   for(const ep of data.episodes){
     const key=normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||"");
