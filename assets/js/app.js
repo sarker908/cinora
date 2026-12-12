@@ -50,84 +50,36 @@ function normalizedTitle(value){return String(value||"").normalize("NFKD").toLow
 function directMediaUrl(value,type){
   try{const u=new URL(value);const root=type==="tv"?"/TV-Series/":"/Movies/";return u.protocol==="https:"&&u.hostname==="fs.plus.net.bd"&&u.pathname.startsWith(root)&&/\.(mp4|mkv|m4v|webm|avi|mov|ts)$/i.test(u.pathname)?u.href:"";}catch{return "";}
 }
-async function loadMediaIndex({background=false}={}){
-  const previousUpdatedAt=mediaIndex?.updatedAt||null;
-  const previousMovies=mediaMovies,previousShows=mediaShows;
-  const cacheKey=Date.now();
+async function loadMediaIndex({background=false}={}) {
+  const previousUpdatedAt=mediaIndex?.updatedAt||null,previousMovies=mediaMovies,previousShows=mediaShows,cacheKey=Date.now();
   const response=await fetch(INDEX_URL+"?v="+cacheKey,{cache:"no-store"});
-  let data;
-  if(response.ok){
-    const manifest=await response.json();
-    if(manifest.schemaVersion!==1||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!Array.isArray(manifest.chunks.episodes))throw new Error("FS Plus index manifest has an unsupported format.");
-    // Most background checks find no new scan. Compare the tiny manifest first
-    // so we do not download every catalogue chunk every 45 seconds.
-    if(background&&manifest.updatedAt===previousUpdatedAt){mediaIndex=manifest;return false;}
-    data={...manifest,movies:[],episodes:[]};
-    // Chunks are keyed by the manifest's updatedAt, so repeat visits reuse the
-    // browser cache and only re-download after a new scan is published. Chunks
-    // of one kind load in parallel; row order is preserved by chunk order.
-    const chunkVersion=encodeURIComponent(manifest.updatedAt||cacheKey);
-    const loadChunk=async(kind,file)=>{
-      const chunkResponse=await fetch("data/"+encodeURIComponent(file)+"?v="+chunkVersion);
-      if(!chunkResponse.ok)throw new Error("FS Plus "+kind+" chunk could not be loaded ("+chunkResponse.status+"): "+file);
-      const rows=await chunkResponse.json();
-      if(!Array.isArray(rows))throw new Error("Invalid FS Plus chunk: "+file);
-      return rows;
-    };
-    // Load both catalogues concurrently. The episode index is much larger
-    // than the movie index, so serial loading unnecessarily delays TV Shows.
-    const [movieParts,episodeParts]=await Promise.all([
-      Promise.all(manifest.chunks.movies.map(file=>loadChunk("movies",file))),
-      Promise.all(manifest.chunks.episodes.map(file=>loadChunk("episodes",file)))
-    ]);
-    for(const rows of movieParts)for(const row of rows)data.movies.push(row);
-    for(const rows of episodeParts)for(const row of rows)data.episodes.push(row);
-  }else{
-    throw new Error("FS Plus index manifest could not be loaded ("+response.status+").");
-  }
-  if(data.schemaVersion!==1||!Array.isArray(data.movies)||!Array.isArray(data.episodes)||(!data.movies.length&&!data.episodes.length))throw new Error("FS Plus catalogue has an unsupported or empty format.");
-  mediaIndex=data;
-  const movieMap=new Map();
-  for(const item of data.movies){
-    const key=normalizedTitle(item.title)+"|"+String(item.year||"");
-    if(!movieMap.has(key))movieMap.set(key,{id:item.id||key,title:item.title,year:item.year||"",source_count:0,sources:[]});
-    const group=movieMap.get(key);
-    if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);
-  }
-  const previousMovieMetadata=new Map(mediaMovies.map(movie=>[String(movie.id),movie.tmdb]));
-  const showMap=new Map();
-  for(const ep of data.episodes){
-    const key=normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||"");
-    if(!showMap.has(key))showMap.set(key,{id:ep.showId||key,title:ep.showTitle,year:ep.showYear||"",episodes:[],addedAt:"",tmdbId:""});
-    const groupedShow=showMap.get(key);
-    const tmdbFolderId=String(ep.sourceDirectory||ep.directUrl||"").match(/\[tmdb-(\d+)\]/i)?.[1]||"";
-    if(!groupedShow.tmdbId&&tmdbFolderId)groupedShow.tmdbId=tmdbFolderId;
-    groupedShow.episodes.push(ep);
-    if(Date.parse(ep.addedAt||"")>(Date.parse(groupedShow.addedAt||"")||0))groupedShow.addedAt=ep.addedAt;
-  }
+  if(!response.ok)throw new Error("FS Plus index manifest could not be loaded ("+response.status+").");
+  const manifest=await response.json();
+  if(manifest.schemaVersion!==2||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!manifest.tvShows)throw new Error("FS Plus index manifest has an unsupported format.");
+  if(background&&manifest.updatedAt===previousUpdatedAt){mediaIndex=manifest;return false;}
+  const version=encodeURIComponent(manifest.updatedAt||cacheKey);
+  const loadJSON=async(file,label)=>{const r=await fetch("data/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("FS Plus "+label+" failed ("+r.status+"): "+file);return r.json();};
+  const [movieParts,showRows]=await Promise.all([Promise.all(manifest.chunks.movies.map(file=>loadJSON(file,"movie chunk"))),loadJSON(manifest.tvShows,"TV show index")]);
+  const movieRows=movieParts.flat();if(!Array.isArray(movieRows)||!Array.isArray(showRows)||(!movieRows.length&&!showRows.length))throw new Error("FS Plus catalogue is empty or invalid.");
+  mediaIndex=manifest;const movieMap=new Map();
+  for(const item of movieRows){const key=normalizedTitle(item.title)+"|"+String(item.year||"");if(!movieMap.has(key))movieMap.set(key,{id:item.id||key,title:item.title,year:item.year||"",source_count:0,sources:[]});const group=movieMap.get(key);if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);}
+  const previousMovieMetadata=new Map(previousMovies.map(movie=>[String(movie.id),movie.tmdb]));
   const incomingMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdb:(()=>{const cached=readMovieMetaCache(m.id),previous=previousMovieMetadata.get(String(m.id));return isTrustedMovieMetadata(m,cached)?cached:isTrustedMovieMetadata(m,previous)?previous:null;})()})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
-  if(background){
-    const existingMovies=new Map(previousMovies.map(movie=>[String(movie.id),movie]));
-    mediaMovies=previousMovies.slice();
-    for(const incoming of incomingMovies){
-      const existing=existingMovies.get(String(incoming.id));
-      if(existing){existing.sources=incoming.sources;existing.source_count=incoming.source_count;if(!existing.tmdb&&incoming.tmdb)existing.tmdb=incoming.tmdb;}
-      else mediaMovies.push(incoming);
-    }
-    const existingShows=new Map(previousShows.map(show=>[String(show.id),show]));
-    mediaShows=previousShows.slice();
-    for(const incoming of showMap.values()){
-      const existing=existingShows.get(String(incoming.id));
-      if(existing){
-        const known=new Set(existing.episodes.map(ep=>ep.directUrl));
-        for(const ep of incoming.episodes)if(!known.has(ep.directUrl))existing.episodes.push(ep);
-      }else mediaShows.push(incoming);
-    }
-  }else{
-    mediaMovies=incomingMovies;
-    mediaShows=[...showMap.values()];
-  }
-  return data.updatedAt!==previousUpdatedAt;
+  const incomingShows=showRows.map(row=>({...row,episodes:[],episodesLoaded:false,tmdb:null,tmdbId:row.tmdbId||"",episodeChunks:manifest.showChunks?.[String(row.id)]||[]}));
+  if(background){const existingMovies=new Map(previousMovies.map(movie=>[String(movie.id),movie]));mediaMovies=previousMovies.slice();
+    for(const incoming of incomingMovies){const existing=existingMovies.get(String(incoming.id));if(existing){existing.sources=incoming.sources;existing.source_count=incoming.source_count;if(!existing.tmdb&&incoming.tmdb)existing.tmdb=incoming.tmdb;}else mediaMovies.push(incoming);}
+    const existingShows=new Map(previousShows.map(show=>[String(show.id),show]));mediaShows=previousShows.slice();
+    for(const incoming of incomingShows){const existing=existingShows.get(String(incoming.id));if(existing){existing.episodeCount=incoming.episodeCount;existing.seasonNumbers=incoming.seasonNumbers;existing.addedAt=incoming.addedAt;existing.episodeChunks=incoming.episodeChunks;}else mediaShows.push(incoming);}
+  }else{mediaMovies=incomingMovies;mediaShows=incomingShows;}
+  return manifest.updatedAt!==previousUpdatedAt;
+}
+const episodeChunkCache=new Map();
+async function loadTVShowEpisodes(show){
+  if(show.episodesLoaded)return show.episodes;if(show.episodesPromise)return show.episodesPromise;
+  show.episodesPromise=(async()=>{const files=show.episodeChunks||[];if(!files.length)throw new Error("No episode chunks are listed for this TV show.");const version=encodeURIComponent(mediaIndex?.updatedAt||"");
+    const parts=await Promise.all(files.map(async file=>{if(episodeChunkCache.has(file))return episodeChunkCache.get(file);const task=(async()=>{const r=await fetch("data/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("Episode data failed ("+r.status+"): "+file);const payload=await r.json();if(!payload||!Array.isArray(payload[String(show.id)]))throw new Error("Invalid episode chunk: "+file);return payload[String(show.id)];})();episodeChunkCache.set(file,task);try{return await task;}catch(error){episodeChunkCache.delete(file);throw error;}}));
+    show.episodes=parts.flat().sort((a,b)=>Number(a.seasonNumber)-Number(b.seasonNumber)||Number(a.episodeNumber)-Number(b.episodeNumber));show.episodesLoaded=true;return show.episodes;})();
+  try{return await show.episodesPromise;}finally{show.episodesPromise=null;}
 }
 const movieGrid = document.querySelector("#movieGrid");
 const libraryCount = document.querySelector("#libraryCount");
@@ -542,16 +494,19 @@ async function openTVDetails(id){
   activeTvId=id;const show=mediaShows.find(x=>String(x.id)===String(id));if(!show)return;
   detailsModal.hidden=false;detailsModal.setAttribute("aria-hidden","false");document.body.classList.add("details-open");
   const eyebrow=document.querySelector("#detailsEyebrow");if(eyebrow)eyebrow.textContent="TV SERIES";
-  detailsTitle.textContent=show.tmdb?.name||show.title;detailsMeta.textContent=[show.year,show.episodes.length+" episodes",new Set(show.episodes.map(ep=>Number(ep.seasonNumber))).size+" seasons"].join(" · ");
+  detailsTitle.textContent=show.tmdb?.name||show.title;detailsMeta.textContent=[show.year,(show.episodeCount||0)+" episodes",(show.seasonNumbers||[]).length+" seasons"].join(" · ");
   detailsOverview.textContent=show.tmdb?.overview||"Loading series information…";detailsBackdrop.style.backgroundImage=show.tmdb?.backdrop_path?'url("'+TMDB_IMAGE+'w1280'+show.tmdb.backdrop_path+'")':"none";
   detailsDownload.hidden=true;delete detailsDownload.dataset.sourceId;delete detailsDownload.dataset.tvSourceId;
-  const seasons=[...new Set(show.episodes.map(ep=>Number(ep.seasonNumber)))].sort((a,b)=>a-b),options=seasons.map(n=>'<option value="'+n+'">Season '+n+'</option>').join("");
-  detailsLower.innerHTML='<div class="tv-details-content"><div id="tvExtraDetails"><p class="details-loading">Loading series details…</p></div><div class="tv-episodes-heading"><div><span class="tv-section-kicker">FS PLUS LIBRARY</span><h3>Episodes</h3></div><label class="tv-season-picker"><span>Season</span><select id="tvSeasonSelect">'+options+'</select></label></div><div class="tv-episode-list" id="tvEpisodeList"></div></div>';
-  const renderSeason=n=>{const list=document.querySelector("#tvEpisodeList");if(!list)return;const items=show.episodes.filter(ep=>Number(ep.seasonNumber)===Number(n)).sort((a,b)=>a.episodeNumber-b.episodeNumber);list.innerHTML=items.map(ep=>'<article class="netflix-episode-card"><div class="netflix-episode-number">'+String(ep.episodeNumber).padStart(2,"0")+'</div><div class="netflix-episode-copy"><h4>'+escapeHtml(ep.episodeTitle||("Episode "+ep.episodeNumber))+'</h4><p>Season '+ep.seasonNumber+' · Episode '+ep.episodeNumber+(ep.quality?' · '+escapeHtml(ep.quality):'')+'</p><button class="netflix-episode-play" type="button" data-tv-source-id="'+escapeHtml(ep.id)+'" data-source-url="'+escapeHtml(ep.directUrl)+'" data-file-name="'+escapeHtml(ep.fileName)+'" data-tv-title="'+escapeHtml(show.title+" · S"+String(ep.seasonNumber).padStart(2,"0")+"E"+String(ep.episodeNumber).padStart(2,"0"))+'">▶ Play episode</button></div></article>').join("")||'<p class="details-note">No episodes found for this season.</p>';};
-  const select=document.querySelector("#tvSeasonSelect");select?.addEventListener("change",()=>renderSeason(select.value));if(select)renderSeason(select.value);
-  const tmdb=await ensureTVMetadata(show);if(String(activeTvId)!==String(show.id))return;if(!tmdb)return;
-  const d=await fetchTMDBDetails(tmdb,"tv");if(String(activeTvId)!==String(show.id))return;if(!d)return;
-  detailsTitle.textContent=d.name||tmdb.name||show.title;detailsMeta.textContent=[(d.first_air_date||show.year||"").slice(0,4),d.vote_average?'★ '+Number(d.vote_average).toFixed(1):"",d.status,show.episodes.length+" FS Plus episodes"].filter(Boolean).join(" · ");
+  detailsLower.innerHTML='<div class="tv-details-content"><div id="tvExtraDetails"><p class="details-loading">Loading series details…</p></div><div class="tv-episodes-heading"><div><span class="tv-section-kicker">FS PLUS LIBRARY</span><h3>Episodes</h3></div><label class="tv-season-picker"><span>Season</span><select id="tvSeasonSelect" disabled><option>Loading…</option></select></label></div><div class="tv-episode-list" id="tvEpisodeList"><p class="details-loading">Loading episodes for this series…</p></div></div>';
+  const tmdbTask=ensureTVMetadata(show);
+  try{await loadTVShowEpisodes(show);if(String(activeTvId)!==String(show.id))return;
+    const seasons=[...new Set(show.episodes.map(ep=>Number(ep.seasonNumber)))].sort((a,b)=>a-b),select=document.querySelector("#tvSeasonSelect");
+    if(select){select.innerHTML=seasons.map(n=>'<option value="'+n+'">Season '+n+'</option>').join("");select.disabled=false;}
+    const renderSeason=n=>{const list=document.querySelector("#tvEpisodeList");if(!list)return;const items=show.episodes.filter(ep=>Number(ep.seasonNumber)===Number(n)).sort((a,b)=>a.episodeNumber-b.episodeNumber);list.innerHTML=items.map(ep=>'<article class="netflix-episode-card"><div class="netflix-episode-number">'+String(ep.episodeNumber).padStart(2,"0")+'</div><div class="netflix-episode-copy"><h4>'+escapeHtml(ep.episodeTitle||("Episode "+ep.episodeNumber))+'</h4><p>Season '+ep.seasonNumber+' · Episode '+ep.episodeNumber+(ep.quality?' · '+escapeHtml(ep.quality):'')+'</p><button class="netflix-episode-play" type="button" data-tv-source-id="'+escapeHtml(ep.id)+'" data-source-url="'+escapeHtml(ep.directUrl)+'" data-file-name="'+escapeHtml(ep.fileName)+'" data-tv-title="'+escapeHtml(show.title+" · S"+String(ep.seasonNumber).padStart(2,"0")+"E"+String(ep.episodeNumber).padStart(2,"0"))+'">▶ Play episode</button></div></article>').join("")||'<p class="details-note">No episodes found for this season.</p>';};
+    select?.addEventListener("change",()=>renderSeason(select.value));if(select&&seasons.length)renderSeason(select.value);else if(!seasons.length){const list=document.querySelector("#tvEpisodeList");if(list)list.innerHTML='<p class="details-note">No episodes found for this series.</p>';}
+  }catch(error){if(String(activeTvId)===String(show.id)){const list=document.querySelector("#tvEpisodeList");if(list)list.innerHTML='<p class="details-note">'+escapeHtml(error.message)+'</p>';}}
+  const tmdb=await tmdbTask;if(String(activeTvId)!==String(show.id)||!tmdb)return;const d=await fetchTMDBDetails(tmdb,"tv");if(String(activeTvId)!==String(show.id)||!d)return;
+  detailsTitle.textContent=d.name||tmdb.name||show.title;detailsMeta.textContent=[(d.first_air_date||show.year||"").slice(0,4),d.vote_average?'★ '+Number(d.vote_average).toFixed(1):"",d.status,(show.episodeCount||show.episodes.length)+" FS Plus episodes"].filter(Boolean).join(" · ");
   detailsOverview.textContent=d.overview||tmdb.overview||"No synopsis is available for this series.";if(d.backdrop_path)detailsBackdrop.style.backgroundImage='url("'+TMDB_IMAGE+'w1280'+d.backdrop_path+'")';
   const extra=document.querySelector("#tvExtraDetails");if(extra)extra.innerHTML=(d.tagline?'<p class="details-tagline">“'+escapeHtml(d.tagline)+'”</p>':"")+detailGenres(d,"tv")+detailFactsMarkup(d,"tv",show)+detailCastMarkup(d,"tv");
 }
