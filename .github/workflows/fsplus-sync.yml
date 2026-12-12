@@ -28,7 +28,7 @@ jobs:
       - name: Scanner self-tests
         run: python scripts/sync_fsplus.py --self-test
       - name: Scan and progressively publish FS Plus directories
-        run: python scripts/sync_fsplus.py --checkpoint-every 50 --git-publish
+        run: python scripts/sync_fsplus.py --checkpoint-every 50
       - name: Validate final generated index
         run: |
           python - <<'PY'
@@ -42,4 +42,15 @@ jobs:
           assert len(urls)==len(set(urls))
           print("Validated:", d["stats"])
           PY
+      - name: Publish completed index once
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/fsplus.json
+          if git diff --cached --quiet; then
+            echo "No index changes to publish."
+          else
+            git commit -m "chore: publish completed FS Plus index"
+            git push origin HEAD:main
+          fi
 # Restart scanner: 2026-12-12
