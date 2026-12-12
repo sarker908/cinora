@@ -324,7 +324,8 @@ function renderTVShelves(){
   shelves.hidden=false;movieGrid.hidden=true;
   const groups=new Map();
   for(const show of mediaShows){for(const platform of tvPlatformNames(show)){if(!groups.has(platform))groups.set(platform,[]);groups.get(platform).push(show);}}
-  const rows=[...groups.entries()].sort((a,b)=>a[0]==="Platform not specified"?1:b[0]==="Platform not specified"?-1:a[0].localeCompare(b[0]));
+  const isPendingPlatform=name=>name==="Checking OTT availability"||name==="No confirmed OTT listing";
+  const rows=[...groups.entries()].sort((a,b)=>Number(isPendingPlatform(a[0]))-Number(isPendingPlatform(b[0]))||a[0].localeCompare(b[0]));
   for(const [,shows] of rows)shows.sort((a,b)=>(Date.parse(tvReleaseDate(b))||0)-(Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
   const markup=rows.map(([name,shows])=>{
     const note=name==="Checking OTT availability"?"Streaming providers are still being checked for these series.":name==="No confirmed OTT listing"?"TMDB currently has no confirmed worldwide streaming provider for these series.":"";
