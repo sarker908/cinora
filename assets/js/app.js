@@ -378,7 +378,7 @@ playerModal?.addEventListener("click",event=>{if(event.target===playerModal)clos
 moviePlayer?.addEventListener("error",()=>{const note=document.querySelector("#playerError");if(note){note.hidden=false;note.textContent="Playback failed. This format may not be supported by your browser, or the FS Plus file may be unavailable.";}});
 moviePlayer?.addEventListener("playing",()=>{ const note=document.querySelector("#playerError"); if(note) note.hidden=true; });
 detailsModal?.addEventListener("click",event=>{if(event.target===detailsModal)closeDetails();});
-document.addEventListener("keydown",event=>{if(event.key==="Escape"){closePlayer();closeDetails();document.querySelector(".main-nav")?.classList.remove("open");}});
+document.addEventListener("keydown",event=>{if(event.key==="Escape"){closePlayer();closeDetails();closeGenreModal();document.querySelector(".main-nav")?.classList.remove("open");}});
 document.querySelector("#searchToggle")?.addEventListener("click",()=>{searchPanel.hidden=false;searchInput.focus();});
 document.querySelector("#closeSearch")?.addEventListener("click",()=>{searchPanel.hidden=true;searchInput.value="";query="";searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';loadShelves();});
 searchInput?.addEventListener("input",()=>{
