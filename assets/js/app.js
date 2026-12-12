@@ -89,8 +89,10 @@ async function loadMediaIndex(){
   const showMap=new Map();
   for(const ep of data.episodes){
     const key=normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||"");
-    if(!showMap.has(key))showMap.set(key,{id:ep.showId||key,title:ep.showTitle,year:ep.showYear||"",episodes:[]});
-    showMap.get(key).episodes.push(ep);
+    if(!showMap.has(key))showMap.set(key,{id:ep.showId||key,title:ep.showTitle,year:ep.showYear||"",episodes:[],addedAt:""});
+    const groupedShow=showMap.get(key);
+    groupedShow.episodes.push(ep);
+    if(Date.parse(ep.addedAt||"")>(Date.parse(groupedShow.addedAt||"")||0))groupedShow.addedAt=ep.addedAt;
   }
   mediaShows=[...showMap.values()];
   return data.updatedAt!==previousUpdatedAt;
@@ -226,25 +228,26 @@ async function ensureTVOTT(show){
   if(show.ott?.providers?.length){show.tvOttLookupDone=true;return show.ott;}
   const key=String(id);
   const cached=readTVOTTCached(id);if(cached){show.ott=cached;show.tvOttLookupDone=true;scheduleTVShelvesRefresh();return cached;}
-  if(tvOttPromises.has(key))return tvOttPromises.get(key);
+  if(tvOttPromises.has(key)){
+    const shared=await tvOttPromises.get(key);
+    show.ott=shared||null;show.tvOttLookupDone=true;scheduleTVShelvesRefresh();return shared;
+  }
   if((tvOttRetryAfter.get(key)||0)>Date.now()){show.tvOttLookupDone=true;return null;}
   const task=(async()=>{try{
     const response=await fetch(TMDB_WORKER+"/api/tmdb/ott?media_type=tv&id="+encodeURIComponent(id),{headers:{Accept:"application/json"}});
     if(!response.ok)throw new Error("TV streaming lookup failed ("+response.status+").");
     const data=await response.json(),ott=data?.ott||null;
-    show.tvOttLookupDone=true;
-    if(ott){show.ott=ott;writeTVOTTCached(id,ott);}
+    if(ott)writeTVOTTCached(id,ott);
     else tvOttRetryAfter.set(key,Date.now()+60*1000);
-    scheduleTVShelvesRefresh();
     return ott;
   }catch(error){
-    show.tvOttLookupDone=true;scheduleTVShelvesRefresh();
     tvOttRetryAfter.set(key,Date.now()+60*1000);
     console.warn("Cinora TV streaming lookup failed:",show.title,error);return null;
   }finally{
     tvOttPromises.delete(key);
   }})();
-  tvOttPromises.set(key,task);return task;
+  tvOttPromises.set(key,task);
+  const ott=await task;show.ott=ott||null;show.tvOttLookupDone=true;scheduleTVShelvesRefresh();return ott;
 }
 function tvPosterUrl(show){return show.tmdb?.poster_path?TMDB_IMAGE+"w500"+show.tmdb.poster_path:"";}
 function refreshTVCard(show){
@@ -326,7 +329,9 @@ function renderTVShelves(){
   for(const show of mediaShows){for(const platform of tvPlatformNames(show)){if(!groups.has(platform))groups.set(platform,[]);groups.get(platform).push(show);}}
   const isPendingPlatform=name=>name==="Checking OTT availability"||name==="No confirmed OTT listing";
   const rows=[...groups.entries()].sort((a,b)=>Number(isPendingPlatform(a[0]))-Number(isPendingPlatform(b[0]))||a[0].localeCompare(b[0]));
-  for(const [,shows] of rows)shows.sort((a,b)=>(Date.parse(tvReleaseDate(b))||0)-(Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
+  // Prioritize the newest additions to the indexed library, not the show's original premiere year.
+  // Fall back to the verified TMDB first-air date when the source has no addedAt timestamp.
+  for(const [,shows] of rows)shows.sort((a,b)=>(Date.parse(b.addedAt||"")||Date.parse(tvReleaseDate(b))||0)-(Date.parse(a.addedAt||"")||Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
   const markup=rows.map(([name,shows])=>{
     const note=name==="Checking OTT availability"?"Streaming providers are still being checked for these series.":name==="No confirmed OTT listing"?"TMDB currently has no confirmed worldwide streaming provider for these series.":"";
     return '<section class="movie-shelf tv-platform-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+shows.length.toLocaleString()+' series</span></div>'+(note?'<p class="platform-note">'+note+'</p>':'')+'<div class="shelf-track">'+shows.map(tvCardMarkup).join("")+'</div></section>';
