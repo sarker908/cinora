@@ -222,20 +222,23 @@ function readTVOTTCached(id){try{const value=JSON.parse(localStorage.getItem(TV_
 function writeTVOTTCached(id,data){try{localStorage.setItem(TV_OTT_CACHE_PREFIX+String(id),JSON.stringify({data,expiresAt:Date.now()+6*60*60*1000}));}catch{}}
 const tvOttRetryAfter=new Map();
 async function ensureTVOTT(show){
-  const id=show.tmdb?.id;if(!id)return null;
-  if(show.ott?.providers?.length)return show.ott;
+  const id=show.tmdb?.id;if(!id){show.tvOttLookupDone=true;scheduleTVShelvesRefresh();return null;}
+  if(show.ott?.providers?.length){show.tvOttLookupDone=true;return show.ott;}
   const key=String(id);
-  const cached=readTVOTTCached(id);if(cached){show.ott=cached;scheduleTVShelvesRefresh();return cached;}
+  const cached=readTVOTTCached(id);if(cached){show.ott=cached;show.tvOttLookupDone=true;scheduleTVShelvesRefresh();return cached;}
   if(tvOttPromises.has(key))return tvOttPromises.get(key);
-  if((tvOttRetryAfter.get(key)||0)>Date.now())return null;
+  if((tvOttRetryAfter.get(key)||0)>Date.now()){show.tvOttLookupDone=true;return null;}
   const task=(async()=>{try{
     const response=await fetch(TMDB_WORKER+"/api/tmdb/ott?media_type=tv&id="+encodeURIComponent(id),{headers:{Accept:"application/json"}});
     if(!response.ok)throw new Error("TV streaming lookup failed ("+response.status+").");
     const data=await response.json(),ott=data?.ott||null;
-    if(ott){show.ott=ott;writeTVOTTCached(id,ott);scheduleTVShelvesRefresh();}
+    show.tvOttLookupDone=true;
+    if(ott){show.ott=ott;writeTVOTTCached(id,ott);}
     else tvOttRetryAfter.set(key,Date.now()+60*1000);
+    scheduleTVShelvesRefresh();
     return ott;
   }catch(error){
+    show.tvOttLookupDone=true;scheduleTVShelvesRefresh();
     tvOttRetryAfter.set(key,Date.now()+60*1000);
     console.warn("Cinora TV streaming lookup failed:",show.title,error);return null;
   }finally{
@@ -303,7 +306,7 @@ function observeTVPosters(root=document){
 function tvPlatformNames(show){
   const providers=Array.isArray(show.ott?.providers)?show.ott.providers:[];
   const names=providers.map(provider=>String(provider?.name||"").trim()).filter(Boolean);
-  return names.length?[...new Set(names)]:["Platform not specified"];
+  return names.length?[...new Set(names)]:[show.tvOttLookupDone?"No confirmed OTT listing":"Checking OTT availability"];
 }
 function tvCardMarkup(show) {
   const title=show.tmdb?.name||show.tmdb?.title||show.title||"Untitled series",year=(show.tmdb?.first_air_date||show.tmdb?.release_date||"").slice(0,4)||show.year||"",poster=tvPosterUrl(show);
@@ -324,7 +327,7 @@ function renderTVShelves(){
   const rows=[...groups.entries()].sort((a,b)=>a[0]==="Platform not specified"?1:b[0]==="Platform not specified"?-1:a[0].localeCompare(b[0]));
   for(const [,shows] of rows)shows.sort((a,b)=>(Date.parse(tvReleaseDate(b))||0)-(Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
   const markup=rows.map(([name,shows])=>{
-    const note=name==="Platform not specified"?"No confirmed worldwide streaming provider is listed for these series yet.":"";
+    const note=name==="Checking OTT availability"?"Streaming providers are still being checked for these series.":name==="No confirmed OTT listing"?"TMDB currently has no confirmed worldwide streaming provider for these series.":"";
     return '<section class="movie-shelf tv-platform-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+shows.length.toLocaleString()+' series</span></div>'+(note?'<p class="platform-note">'+note+'</p>':'')+'<div class="shelf-track">'+shows.map(tvCardMarkup).join("")+'</div></section>';
   }).join("");
   shelves.innerHTML=markup||'<p class="empty-state">No TV episodes have been indexed yet.</p>';
