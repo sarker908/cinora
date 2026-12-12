@@ -160,8 +160,15 @@ function refreshTVCard(show){
     const meta=card.querySelector(".card-sub > span:first-child");if(meta&&show.tmdb?.first_air_date)meta.textContent=show.tmdb.first_air_date.slice(0,4);
   });
 }
+function isTrustedTVMetadata(show,tmdb){
+  if(!tmdb)return false;
+  const source=normalizedTitle(show.title),names=[tmdb.name,tmdb.original_name].map(normalizedTitle).filter(Boolean);
+  if(!source||!names.includes(source))return false;
+  const sourceYear=Number(show.year),releaseYear=Number(String(tmdb.first_air_date||"").slice(0,4));
+  return !(sourceYear&&releaseYear&&Math.abs(sourceYear-releaseYear)>1);
+}
 function ensureTVMetadata(show){
-  if(show.tmdb)return Promise.resolve(show.tmdb);
+  if(show.tmdb&&isTrustedTVMetadata(show,show.tmdb))return Promise.resolve(show.tmdb);
   const key=String(show.id);if(tvMetadataPromises.has(key))return tvMetadataPromises.get(key);
   const task=new Promise(resolve=>{
     metadataQueue.push(async()=>{
@@ -169,10 +176,14 @@ function ensureTVMetadata(show){
         const params=new URLSearchParams({media_type:"tv",title:show.title||"",year:String(show.year||"")});
         const response=await fetch(TMDB_WORKER+"/api/tmdb/match?"+params.toString(),{headers:{Accept:"application/json"}});
         if(!response.ok)throw new Error("TV metadata request failed ("+response.status+").");
-        const data=await response.json();show.tmdb=data?.tmdb||null;
-        if(show.tmdb)refreshTVCard(show);
+        const data=await response.json(),candidate=data?.tmdb||null;
+        show.tmdb=isTrustedTVMetadata(show,candidate)?candidate:null;
+        if(show.tmdb){
+          refreshTVCard(show);
+          if(activeMode==="tv"&&tvPlatform(show)!=="Platform not specified")renderTVShelves();
+        }
         resolve(show.tmdb);
-      }catch(error){console.warn("Cinora TV poster lookup failed:",show.title,error);resolve(null);}
+      }catch(error){console.warn("Cinora TV metadata lookup failed:",show.title,error);resolve(null);}
     });
     runMetadataQueue();
   });
@@ -188,9 +199,12 @@ function observeTVPosters(root=document){
   root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>tvMetadataObserver.observe(card));
 }
 function tvPlatform(show){
-  // Trust an OTT name only when it is a directory between the content
-  // category and the series folder. Never infer a platform from a series title.
+  // Prefer a verified OTT directory, then a TMDB network when it names a
+  // recognised streaming service. Do not mistake language folders for OTTs.
   const paths=(show.episodes||[]).map(ep=>String(ep.sourceDirectory||"").split("/").filter(Boolean));
+  const folders=paths.flatMap(path=>path.slice(2,-1)).filter(p=>!/^(season\s*\d+|s\d+|complete|all seasons?)$/i.test(p));
+  const networks=(show.tmdb?.networks||[]).map(network=>String(network?.name||""));
+  const candidates=[...folders,...networks];
   const aliases=[
     ["Netflix",/netflix/i],["Amazon Prime Video",/amazon.?prime|prime.?video/i],["Disney+",/disney.?plus|disney\+/i],
     ["Apple TV+",/apple.?tv/i],["HBO / Max",/\b(hbo|max)\b/i],["Hulu",/hulu/i],["Paramount+",/paramount/i],
@@ -198,10 +212,7 @@ function tvPlatform(show){
     ["Viki",/viki/i],["Crunchyroll",/crunchyroll/i],["YouTube",/youtube/i],["Hoichoi",/hoichoi/i],
     ["Chorki",/chorki/i],["Bongo",/bongo/i],["Aha",/^aha$/i],["MUBI",/mubi/i]
   ];
-  for(const path of paths){
-    const folders=path.slice(2,-1).filter(p=>!/^(season\s*\d+|s\d+|complete|all seasons?)$/i.test(p));
-    for(const [name,re] of aliases)if(folders.some(folder=>re.test(folder)))return name;
-  }
+  for(const [name,re] of aliases)if(candidates.some(value=>re.test(value)))return name;
   return "Platform not specified";
 }
 function tvCardMarkup(show) {
