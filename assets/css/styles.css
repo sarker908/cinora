@@ -445,3 +445,7 @@ body.player-open{overflow:hidden}
 body.genre-open{overflow:hidden}
 @media(max-width:1000px){.genre-modal-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:620px){.genre-dialog{padding:20px 14px 38px}.genre-modal-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 12px}.genre-modal-grid .movie-card{min-width:0}.shelf-actions{gap:8px}.shelf-see-all{padding:6px 9px;font-size:9px}}
+
+/* OTT shelf clarification */
+.platform-note{margin:-4px 0 10px;color:#929292;font-size:11px;line-height:1.5}
+.tv-platform-shelf .shelf-heading h3{letter-spacing:-.25px}
