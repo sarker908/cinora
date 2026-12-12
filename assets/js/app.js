@@ -50,8 +50,9 @@ function normalizedTitle(value){return String(value||"").normalize("NFKD").toLow
 function directMediaUrl(value,type){
   try{const u=new URL(value);const root=type==="tv"?"/TV-Series/":"/Movies/";return u.protocol==="https:"&&u.hostname==="fs.plus.net.bd"&&u.pathname.startsWith(root)&&/\.(mp4|mkv|m4v|webm|avi|mov|ts)$/i.test(u.pathname)?u.href:"";}catch{return "";}
 }
-async function loadMediaIndex(){
+async function loadMediaIndex({background=false}={}){
   const previousUpdatedAt=mediaIndex?.updatedAt||null;
+  const previousMovies=mediaMovies,previousShows=mediaShows;
   const cacheKey=Date.now();
   const response=await fetch(INDEX_URL+"?v="+cacheKey,{cache:"no-store"});
   let data;
@@ -94,7 +95,28 @@ async function loadMediaIndex(){
     groupedShow.episodes.push(ep);
     if(Date.parse(ep.addedAt||"")>(Date.parse(groupedShow.addedAt||"")||0))groupedShow.addedAt=ep.addedAt;
   }
-  mediaShows=[...showMap.values()];
+  const incomingMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdb:(()=>{const cached=readMovieMetaCache(m.id),previous=previousMovieMetadata.get(String(m.id));return isTrustedMovieMetadata(m,cached)?cached:isTrustedMovieMetadata(m,previous)?previous:null;})()})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
+  if(background){
+    const existingMovies=new Map(previousMovies.map(movie=>[String(movie.id),movie]));
+    mediaMovies=previousMovies.slice();
+    for(const incoming of incomingMovies){
+      const existing=existingMovies.get(String(incoming.id));
+      if(existing){existing.sources=incoming.sources;existing.source_count=incoming.source_count;if(!existing.tmdb&&incoming.tmdb)existing.tmdb=incoming.tmdb;}
+      else mediaMovies.push(incoming);
+    }
+    const existingShows=new Map(previousShows.map(show=>[String(show.id),show]));
+    mediaShows=previousShows.slice();
+    for(const incoming of showMap.values()){
+      const existing=existingShows.get(String(incoming.id));
+      if(existing){
+        const known=new Set(existing.episodes.map(ep=>ep.directUrl));
+        for(const ep of incoming.episodes)if(!known.has(ep.directUrl))existing.episodes.push(ep);
+      }else mediaShows.push(incoming);
+    }
+  }else{
+    mediaMovies=incomingMovies;
+    mediaShows=[...showMap.values()];
+  }
   return data.updatedAt!==previousUpdatedAt;
 }
 const movieGrid = document.querySelector("#movieGrid");
@@ -547,4 +569,13 @@ document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventL
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
 loadMediaIndex().then(()=>{if(activeMode==='tv')loadTVCatalog();else{loadShelves();primeMovieGenreMetadata();}}).catch(error=>{console.error(error);const shelves=document.querySelector('#shelvesContainer');if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent='Index unavailable';});
-window.setInterval(async()=>{try{const changed=await loadMediaIndex();if(!changed)return;if(activeMode==="tv"){if(query)await runSearch(query);else loadTVCatalog();}else if(query){await runSearch(query);}else{loadShelves();primeMovieGenreMetadata();}}catch(error){console.warn("FS Plus index refresh failed:",error);}},45000);
+window.setInterval(async()=>{try{
+  // Background catalogue updates are merged into memory only. Never redraw the
+  // active shelves or search results while someone is browsing or watching.
+  const changed=await loadMediaIndex({background:true});
+  if(!changed)return;
+  if(libraryCount){
+    const count=activeMode==="tv"?mediaShows.length:mediaMovies.length;
+    libraryCount.textContent=count.toLocaleString()+(activeMode==="tv"?" TV shows":" movies")+(mediaIndex?.complete===false?" · scanning…":"");
+  }
+}catch(error){console.warn("FS Plus background index refresh failed:",error);}},45000);
