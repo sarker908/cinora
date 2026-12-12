@@ -303,7 +303,7 @@ function observeTVPosters(root=document){
 function tvPlatformNames(show){
   const providers=Array.isArray(show.ott?.providers)?show.ott.providers:[];
   const names=providers.map(provider=>String(provider?.name||"").trim()).filter(Boolean);
-  return names.length?[...new Set(names)].slice(0,6):["Platform not specified"];
+  return names.length?[...new Set(names)]:["Platform not specified"];
 }
 function tvCardMarkup(show) {
   const title=show.tmdb?.name||show.tmdb?.title||show.title||"Untitled series",year=(show.tmdb?.first_air_date||show.tmdb?.release_date||"").slice(0,4)||show.year||"",poster=tvPosterUrl(show);
@@ -311,8 +311,10 @@ function tvCardMarkup(show) {
 }
 function tvReleaseDate(show){return show.tmdb?.first_air_date||show.tmdb?.release_date||(show.year&&String(show.year).match(/^\d{4}$/)?String(show.year)+"-01-01":"");}
 function primeTVMetadata(){
-  const candidates=mediaShows.slice().sort((a,b)=>(Number(b.year)||0)-(Number(a.year)||0)).slice(0,160);
-  candidates.forEach(show=>ensureTVMetadata(show).then(()=>ensureTVOTT(show)));
+  // Enrich the entire indexed TV catalogue, not just the first screenful.
+  // The shared metadata queue limits concurrency; cached matches avoid repeat requests on later visits.
+  const candidates=mediaShows.slice().sort((a,b)=>(Number(b.year)||0)-(Number(a.year)||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
+  candidates.forEach(show=>ensureTVMetadata(show).then(tmdb=>tmdb?ensureTVOTT(show):null));
 }
 function renderTVShelves(){
   const shelves=document.querySelector("#shelvesContainer");if(!shelves)return;
