@@ -63,21 +63,23 @@ async function loadMediaIndex({background=false}={}){
     // so we do not download every catalogue chunk every 45 seconds.
     if(background&&manifest.updatedAt===previousUpdatedAt){mediaIndex=manifest;return false;}
     data={...manifest,movies:[],episodes:[]};
-    // Fetch one catalogue chunk at a time to keep network and parsing work bounded.
-    for(const [kind,target] of [["movies",data.movies],["episodes",data.episodes]]){
-      for(const file of manifest.chunks[kind]){
-        const chunkResponse=await fetch("data/"+encodeURIComponent(file)+"?v="+cacheKey,{cache:"no-store"});
-        if(!chunkResponse.ok)throw new Error("FS Plus "+kind+" chunk could not be loaded ("+chunkResponse.status+"): "+file);
-        const rows=await chunkResponse.json();
-        if(!Array.isArray(rows))throw new Error("Invalid FS Plus chunk: "+file);
-        target.push(...rows);
-      }
+    // Chunks are keyed by the manifest's updatedAt, so repeat visits reuse the
+    // browser cache and only re-download after a new scan is published. Chunks
+    // of one kind load in parallel; row order is preserved by chunk order.
+    const chunkVersion=encodeURIComponent(manifest.updatedAt||cacheKey);
+    const loadChunk=async(kind,file)=>{
+      const chunkResponse=await fetch("data/"+encodeURIComponent(file)+"?v="+chunkVersion);
+      if(!chunkResponse.ok)throw new Error("FS Plus "+kind+" chunk could not be loaded ("+chunkResponse.status+"): "+file);
+      const rows=await chunkResponse.json();
+      if(!Array.isArray(rows))throw new Error("Invalid FS Plus chunk: "+file);
+      return rows;
+    };
+    for(const kind of ["movies","episodes"]){
+      const parts=await Promise.all(manifest.chunks[kind].map(file=>loadChunk(kind,file)));
+      for(const rows of parts)for(const row of rows)data[kind].push(row);
     }
   }else{
-    // Keep the live site working during the one-time migration from the old monolithic index.
-    const legacy=await fetch("https://sarker908.github.io/cinora/data/fsplus.json?v="+cacheKey,{cache:"no-store"});
-    if(!legacy.ok)throw new Error("FS Plus catalogue could not be loaded ("+legacy.status+").");
-    data=await legacy.json();
+    throw new Error("FS Plus index manifest could not be loaded ("+response.status+").");
   }
   if(data.schemaVersion!==1||!Array.isArray(data.movies)||!Array.isArray(data.episodes)||(!data.movies.length&&!data.episodes.length))throw new Error("FS Plus catalogue has an unsupported or empty format.");
   mediaIndex=data;
@@ -236,10 +238,32 @@ function movieCardMarkup(movie) {
   return `<article class="movie-card" data-movie-id="${escapeHtml(movie.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">` : '<div class="poster-fallback">CINORA</div>'}<span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></article>`;
 }
 const tvMetadataPromises=new Map();
-const TV_META_CACHE_PREFIX="cinora:tv-meta:v1:";
+const TV_META_CACHE_PREFIX="cinora:tv-meta:v2:";
+// v1 entries stored the full TMDB details payload (credits, recommendations) and
+// filled the localStorage quota. Drop them so compact v2 entries can be cached.
+try{Object.keys(localStorage).filter(key=>key.startsWith("cinora:tv-meta:v1:")).forEach(key=>localStorage.removeItem(key));}catch{}
 let tvMetadataObserver=null;
 function readTVMetaCache(id){try{const raw=localStorage.getItem(TV_META_CACHE_PREFIX+String(id));return raw?JSON.parse(raw):null;}catch{return null;}}
 function writeTVMetaCache(id,tmdb){if(!tmdb)return;try{localStorage.setItem(TV_META_CACHE_PREFIX+String(id),JSON.stringify(tmdb));}catch(error){console.warn("TV metadata cache is full:",error);}}
+// Keep only the fields the TV UI reads. The details endpoint returns credits,
+// aggregate credits and recommendations, which are far too large to hold for
+// every show in memory or localStorage. Full details are fetched on demand when
+// a series modal opens.
+function compactTVMetadata(tmdb){
+  if(!tmdb)return null;
+  const ids=Array.isArray(tmdb.genre_ids)?tmdb.genre_ids:Array.isArray(tmdb.genres)?tmdb.genres.map(g=>g?.id).filter(Boolean):[];
+  const genres=Array.isArray(tmdb.genres)&&tmdb.genres.length?tmdb.genres.map(g=>({id:g.id,name:g.name})):ids.map(id=>({id,name:TV_GENRES[Number(id)]})).filter(g=>g.name);
+  return {
+    id:tmdb.id||0,
+    name:tmdb.name||"",title:tmdb.title||"",
+    original_name:tmdb.original_name||"",original_title:tmdb.original_title||"",
+    first_air_date:tmdb.first_air_date||"",release_date:tmdb.release_date||"",
+    poster_path:tmdb.poster_path||null,backdrop_path:tmdb.backdrop_path||null,
+    vote_average:tmdb.vote_average||0,overview:tmdb.overview||"",
+    genre_ids:ids,genres,
+    networks:Array.isArray(tmdb.networks)?tmdb.networks.map(n=>({id:n.id,name:n.name})).filter(n=>n.name):[]
+  };
+}
 
 const TV_OTT_CACHE_PREFIX="cinora:tv-ott:v1:";
 const tvOttPromises=new Map();
@@ -252,7 +276,8 @@ function scheduleTVShelvesRefresh(){
     tvShelfRefreshTimer=null;
     const shelves=document.querySelector("#shelvesContainer");
     if(activeMode!=="tv"||query)return;
-    if((shelves&&shelves.matches(":hover"))||(detailsModal&&!detailsModal.hidden)){
+    const hoverCapable=Boolean(window.matchMedia&&window.matchMedia("(hover: hover)").matches);
+    if((hoverCapable&&shelves&&shelves.matches(":hover"))||(detailsModal&&!detailsModal.hidden)){
       scheduleTVShelvesRefresh();
       return;
     }
@@ -335,7 +360,7 @@ function ensureTVMetadata(show){
           if(!response.ok)throw new Error("TV metadata request failed ("+response.status+").");
           candidate=(await response.json())?.tmdb||null;
         }
-        show.tmdb=isTrustedTVMetadata(show,candidate)?candidate:null;
+        show.tmdb=isTrustedTVMetadata(show,candidate)?compactTVMetadata(candidate):null;
         if(show.tmdb){
           writeTVMetaCache(show.id,show.tmdb);
           refreshTVCard(show);
