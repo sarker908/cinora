@@ -294,7 +294,7 @@ function ensureTVMetadata(show){
         if(show.tmdb){
           writeTVMetaCache(show.id,show.tmdb);
           refreshTVCard(show);
-          if(activeMode==="tv"&&!query)ensureTVOTT(show);
+          if(activeMode==="tv"&&!query)scheduleTVShelvesRefresh();
         }
         resolve(show.tmdb);
       }catch(error){console.warn("Cinora TV metadata lookup failed:",show.title,error);resolve(null);}
@@ -304,18 +304,13 @@ function ensureTVMetadata(show){
   tvMetadataPromises.set(key,task);task.finally(()=>tvMetadataPromises.delete(key));return task;
 }
 function observeTVPosters(root=document){
-  if(!("IntersectionObserver" in window)){root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>{const show=mediaShows.find(x=>String(x.id)===String(card.dataset.tvId));if(show)ensureTVMetadata(show).then(()=>ensureTVOTT(show));});return;}
+  if(!("IntersectionObserver" in window)){root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>{const show=mediaShows.find(x=>String(x.id)===String(card.dataset.tvId));if(show)ensureTVMetadata(show);});return;}
   if(!tvMetadataObserver)tvMetadataObserver=new IntersectionObserver(entries=>{
     for(const entry of entries){if(!entry.isIntersecting)continue;tvMetadataObserver.unobserve(entry.target);
-      const show=mediaShows.find(x=>String(x.id)===String(entry.target.dataset.tvId));if(show)ensureTVMetadata(show).then(()=>ensureTVOTT(show));
+      const show=mediaShows.find(x=>String(x.id)===String(entry.target.dataset.tvId));if(show)ensureTVMetadata(show);
     }
   },{rootMargin:"650px"});
   root.querySelectorAll(".movie-card[data-tv-id]").forEach(card=>tvMetadataObserver.observe(card));
-}
-function tvPlatformNames(show){
-  const providers=Array.isArray(show.ott?.providers)?show.ott.providers:[];
-  const names=providers.map(provider=>String(provider?.name||"").trim()).filter(Boolean);
-  return names.length?[...new Set(names)]:[show.tvOttLookupDone?"No confirmed OTT listing":"Checking OTT availability"];
 }
 function tvCardMarkup(show) {
   const title=show.tmdb?.name||show.tmdb?.title||show.title||"Untitled series",year=(show.tmdb?.first_air_date||show.tmdb?.release_date||"").slice(0,4)||show.year||"",poster=tvPosterUrl(show);
@@ -326,14 +321,15 @@ function primeTVMetadata(){
   // Enrich the entire indexed TV catalogue, not just the first screenful.
   // The shared metadata queue limits concurrency; cached matches avoid repeat requests on later visits.
   const candidates=mediaShows.slice().sort((a,b)=>(Number(b.year)||0)-(Number(a.year)||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
-  candidates.forEach(show=>ensureTVMetadata(show).then(tmdb=>tmdb?ensureTVOTT(show):null));
+  candidates.forEach(show=>ensureTVMetadata(show));
 }
 const TV_GENRES={10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics"};
 let activeTVGenreName=null;
 function tvGenreNames(show){
   const tmdb=show.tmdb;if(!tmdb)return [];
-  const ids=Array.isArray(tmdb.genre_ids)?tmdb.genre_ids:Array.isArray(tmdb.genres)?tmdb.genres.map(g=>g?.id):[];
-  return [...new Set(ids.map(id=>TV_GENRES[Number(id)]).filter(Boolean))];
+  const names=Array.isArray(tmdb.genres)?tmdb.genres.map(g=>typeof g==="string"?g:g?.name).filter(Boolean):[];
+  const ids=Array.isArray(tmdb.genre_ids)?tmdb.genre_ids:Array.isArray(tmdb.genres)?tmdb.genres.map(g=>g?.id).filter(Boolean):[];
+  return [...new Set([...names,...ids.map(id=>TV_GENRES[Number(id)]).filter(Boolean)])];
 }
 function openTVGenreModal(name){
   activeTVGenreName=name;
@@ -348,22 +344,13 @@ function renderTVShelves(){
   const shelves=document.querySelector("#shelvesContainer");if(!shelves)return;
   shelves.hidden=false;movieGrid.hidden=true;
   const sortNewest=shows=>shows.sort((a,b)=>(Date.parse(b.addedAt||"")||Date.parse(tvReleaseDate(b))||0)-(Date.parse(a.addedAt||"")||Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
-  const groups=new Map();
-  for(const show of mediaShows){for(const platform of tvPlatformNames(show)){if(!groups.has(platform))groups.set(platform,[]);groups.get(platform).push(show);}}
-  const isPendingPlatform=name=>name==="Checking OTT availability"||name==="No confirmed OTT listing";
-  const rows=[...groups.entries()].sort((a,b)=>Number(isPendingPlatform(a[0]))-Number(isPendingPlatform(b[0]))||a[0].localeCompare(b[0]));
-  for(const [,shows] of rows)sortNewest(shows);
-  const platformMarkup=rows.map(([name,shows])=>{
-    const note=name==="Checking OTT availability"?"Streaming providers are still being checked for these series.":name==="No confirmed OTT listing"?"TMDB currently has no confirmed worldwide streaming provider for these series.":"";
-    return '<section class="movie-shelf tv-platform-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><span>'+shows.length.toLocaleString()+' series</span></div>'+(note?'<p class="platform-note">'+note+'</p>':'')+'<div class="shelf-track">'+shows.slice(0,10).map(tvCardMarkup).join("")+'</div></section>';
-  }).join("");
   const genres=new Map();
   for(const show of mediaShows){for(const genre of tvGenreNames(show)){if(!genres.has(genre))genres.set(genre,[]);genres.get(genre).push(show);}}
   const genreMarkup=[...genres.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([name,shows])=>{
     sortNewest(shows);
     return '<section class="movie-shelf tv-genre-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+shows.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" data-tv-genre-name="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+shows.slice(0,10).map(tvCardMarkup).join("")+'</div></section>';
   }).join("");
-  shelves.innerHTML=(platformMarkup||"")+(genreMarkup||"")||'<p class="empty-state">TV genre data is loading from TMDB. Shows will appear here as metadata is matched.</p>';
+  shelves.innerHTML=genreMarkup||'<p class="empty-state">TV show genres are loading from TMDB. Shows will appear here as their metadata is matched.</p>';
   observeTVPosters(shelves);
   if(activeTVGenreName)openTVGenreModal(activeTVGenreName);
 }
