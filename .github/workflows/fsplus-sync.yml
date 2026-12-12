@@ -42,3 +42,4 @@ jobs:
           assert len(urls)==len(set(urls))
           print("Validated:", d["stats"])
           PY
+# Restart scanner: 2026-12-12
