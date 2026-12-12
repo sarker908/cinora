@@ -306,6 +306,8 @@ function refreshTVCard(show){
 }
 function isTrustedTVMetadata(show,tmdb){
   if(!tmdb)return false;
+  // A matching TMDB ID from the source folder is stronger than title text.
+  if(show.tmdbId&&tmdb.id&&String(show.tmdbId)===String(tmdb.id))return true;
   const source=normalizedTitle(show.title),names=[tmdb.name,tmdb.original_name,tmdb.title,tmdb.original_title].map(normalizedTitle).filter(Boolean);
   if(!source||!names.includes(source))return false;
   const sourceYear=Number(show.year),releaseYear=Number(String(tmdb.first_air_date||tmdb.release_date||"").slice(0,4));
