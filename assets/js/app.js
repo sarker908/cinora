@@ -211,8 +211,8 @@ const TV_OTT_CACHE_PREFIX="cinora:tv-ott:v1:";
 const tvOttPromises=new Map();
 let tvShelfRefreshTimer=null;
 function scheduleTVShelvesRefresh(){
-  if(activeMode!=="tv"||query)return;
-  if(tvShelfRefreshTimer!==null)clearTimeout(tvShelfRefreshTimer);
+  if(activeMode!=="tv"||query||tvShelfRefreshTimer!==null)return;
+  // Use a bounded batch window: continuous OTT responses must not keep postponing the redraw.
   tvShelfRefreshTimer=setTimeout(()=>{
     tvShelfRefreshTimer=null;
     if(activeMode==="tv"&&!query)renderTVShelves();
@@ -220,19 +220,28 @@ function scheduleTVShelvesRefresh(){
 }
 function readTVOTTCached(id){try{const value=JSON.parse(localStorage.getItem(TV_OTT_CACHE_PREFIX+String(id))||"null");return value&&value.expiresAt>Date.now()?value.data:null;}catch{return null;}}
 function writeTVOTTCached(id,data){try{localStorage.setItem(TV_OTT_CACHE_PREFIX+String(id),JSON.stringify({data,expiresAt:Date.now()+6*60*60*1000}));}catch{}}
+const tvOttRetryAfter=new Map();
 async function ensureTVOTT(show){
   const id=show.tmdb?.id;if(!id)return null;
   if(show.ott?.providers?.length)return show.ott;
+  const key=String(id);
   const cached=readTVOTTCached(id);if(cached){show.ott=cached;scheduleTVShelvesRefresh();return cached;}
-  if(tvOttPromises.has(String(id)))return tvOttPromises.get(String(id));
+  if(tvOttPromises.has(key))return tvOttPromises.get(key);
+  if((tvOttRetryAfter.get(key)||0)>Date.now())return null;
   const task=(async()=>{try{
     const response=await fetch(TMDB_WORKER+"/api/tmdb/ott?media_type=tv&id="+encodeURIComponent(id),{headers:{Accept:"application/json"}});
     if(!response.ok)throw new Error("TV streaming lookup failed ("+response.status+").");
     const data=await response.json(),ott=data?.ott||null;
     if(ott){show.ott=ott;writeTVOTTCached(id,ott);scheduleTVShelvesRefresh();}
+    else tvOttRetryAfter.set(key,Date.now()+60*1000);
     return ott;
-  }catch(error){console.warn("Cinora TV streaming lookup failed:",show.title,error);return null;}})();
-  tvOttPromises.set(String(id),task);return task;
+  }catch(error){
+    tvOttRetryAfter.set(key,Date.now()+60*1000);
+    console.warn("Cinora TV streaming lookup failed:",show.title,error);return null;
+  }finally{
+    tvOttPromises.delete(key);
+  }})();
+  tvOttPromises.set(key,task);return task;
 }
 function tvPosterUrl(show){return show.tmdb?.poster_path?TMDB_IMAGE+"w500"+show.tmdb.poster_path:"";}
 function refreshTVCard(show){
