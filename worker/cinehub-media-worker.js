@@ -1023,7 +1023,7 @@ export default {
       if (path === "/api/tmdb/ott") {
         const mediaType = url.searchParams.get("media_type") === "tv" ? "tv" : "movie";
         const tmdbId = url.searchParams.get("id") || "";
-        if (!/^\\d{1,12}$/.test(tmdbId)) return json({ ok: false, error: "A valid TMDB id is required." }, 400);
+        if (!/^\d{1,12}$/.test(tmdbId)) return json({ ok: false, error: "A valid TMDB id is required." }, 400);
         if (!env.TMDB_API_READ_ACCESS_TOKEN) return json({ ok: false, error: "TMDB is not configured." }, 503);
         const cacheKey = "ott:" + mediaType + ":" + tmdbId;
         const cached = tmdbDetailCache.get(cacheKey);
