@@ -58,6 +58,7 @@ async function loadMediaIndex({background=false}={}) {
   const legacyManifest=manifest.schemaVersion===1;
   if((!legacyManifest&&manifest.schemaVersion!==2)||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||(legacyManifest?!Array.isArray(manifest.chunks.episodes):!manifest.tvShows))throw new Error("FS Plus index manifest has an unsupported format.");
   if(background&&manifest.updatedAt===previousUpdatedAt){mediaIndex=manifest;return false;}
+  if(manifest.updatedAt!==previousUpdatedAt)episodeChunkCache.clear();
   const version=encodeURIComponent(manifest.updatedAt||cacheKey);
   const loadJSON=async(file,label)=>{const r=await fetch("data/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("FS Plus "+label+" failed ("+r.status+"): "+file);return r.json();};
   const moviePartsPromise=Promise.all(manifest.chunks.movies.map(file=>loadJSON(file,"movie chunk")));
@@ -73,7 +74,7 @@ async function loadMediaIndex({background=false}={}) {
   if(background){const existingMovies=new Map(previousMovies.map(movie=>[String(movie.id),movie]));mediaMovies=previousMovies.slice();
     for(const incoming of incomingMovies){const existing=existingMovies.get(String(incoming.id));if(existing){existing.sources=incoming.sources;existing.source_count=incoming.source_count;if(!existing.tmdb&&incoming.tmdb)existing.tmdb=incoming.tmdb;}else mediaMovies.push(incoming);}
     const existingShows=new Map(previousShows.map(show=>[String(show.id),show]));mediaShows=previousShows.slice();
-    for(const incoming of incomingShows){const existing=existingShows.get(String(incoming.id));if(existing){existing.episodeCount=incoming.episodeCount;existing.seasonNumbers=incoming.seasonNumbers;existing.addedAt=incoming.addedAt;existing.episodeChunks=incoming.episodeChunks;}else mediaShows.push(incoming);}
+    for(const incoming of incomingShows){const existing=existingShows.get(String(incoming.id));if(existing){existing.episodeCount=incoming.episodeCount;existing.seasonNumbers=incoming.seasonNumbers;existing.addedAt=incoming.addedAt;existing.episodeChunks=incoming.episodeChunks;existing.episodes=[];existing.episodesLoaded=false;existing.episodesPromise=null;}else mediaShows.push(incoming);}
   }else{mediaMovies=incomingMovies;mediaShows=incomingShows;}
   return manifest.updatedAt!==previousUpdatedAt;
 }
