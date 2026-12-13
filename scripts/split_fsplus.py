@@ -50,7 +50,9 @@ def main():
         for ep in rows:
             match=re.search(r"\[tmdb-(\d+)\]",str(ep.get("sourceDirectory") or ep.get("directUrl") or ""),re.I)
             if match:tmdb_id=match.group(1);break
-        shows.append({"id":sid,"title":first.get("showTitle","Untitled"),"year":first.get("showYear") or "","episodeCount":len(rows),"seasonNumbers":seasons,"addedAt":latest,"tmdbId":tmdb_id})
+        source_dirs=[str(e.get("sourceDirectory") or "") for e in rows]
+        is_pakistani=any(re.match(r"(?i)^TV-Series/Pakistani-TV-Series(?:/|$)", value.replace(chr(92),"/")) for value in source_dirs)
+        shows.append({"id":sid,"title":first.get("showTitle","Untitled"),"year":first.get("showYear") or "","episodeCount":len(rows),"seasonNumbers":seasons,"addedAt":latest,"tmdbId":tmdb_id,"sourceDirectory":next((value for value in source_dirs if value),"TV-Series"),"excludeFromGenres":is_pakistani})
     flush()  # Keep the source-folder discovery order (top to bottom).
     tv_name="fsplus-tv-shows.json";(out/tv_name).write_bytes(encode(shows))
     manifest={k:v for k,v in data.items() if k not in ("movies","episodes","scanErrors")}
