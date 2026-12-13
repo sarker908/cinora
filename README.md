@@ -27,3 +27,12 @@ The scan requires network access to `https://fs.plus.net.bd/`. The scanner's out
 ## Hosting and legacy backend
 
 The website remains static and can continue to be hosted with GitHub Pages. The existing `worker/` directory and Cloudflare resources are retained for now; they are not used by the new FS Plus scanning or direct-playback path. Do not delete legacy database or Worker resources until any remaining consumers have been checked.
+
+
+## TV genre enrichment
+
+The TV index is enriched during the FS Plus scan with TMDB genres, posters and ratings. The website keeps the five curated major-OTT shelves at the top, then makes the wider catalogue available in genre shelves below. Unmatched shows remain reachable under **Other Shows**.
+
+To enable scan-time enrichment, add a repository Actions secret named `TMDB_API_READ_ACCESS_TOKEN` using the API Read Access Token from your TMDB account (TMDB Settings → API). The scanner reuses metadata from the previous published TV index for 30 days and only looks up new or stale entries. If the secret is absent, enrichment safely skips and the website retains its existing lazy metadata fallback.
+
+Optional corrections for unmatched folder titles can be added to `scripts/tmdb_tv_overrides.json`, mapping a show ID or exact title to its TMDB TV ID.
