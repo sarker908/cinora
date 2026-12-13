@@ -5,6 +5,8 @@ on:
     paths:
       - "scripts/sync_fsplus.py"
       - "scripts/split_fsplus.py"
+      - "scripts/enrich_tv_tmdb.py"
+      - "scripts/tmdb_tv_overrides.json"
       - ".github/workflows/fsplus-sync.yml"
   schedule:
     - cron: "0 */12 * * *"
@@ -27,7 +29,11 @@ jobs:
         with:
           python-version: "3.12"
       - name: Scanner self-tests
-        run: python scripts/sync_fsplus.py --self-test
+        run: |
+          python scripts/sync_fsplus.py --self-test
+          python scripts/enrich_tv_tmdb.py --self-test
+      - name: Remember previous TV index (TMDB cache)
+        run: cp data/fsplus-tv-shows.json "$RUNNER_TEMP/previous-tv-shows.json" || echo "No previous TV index."
       - name: Scan and progressively publish FS Plus directories
         run: python scripts/sync_fsplus.py --checkpoint-every 200
       - name: Validate final generated index
@@ -45,6 +51,12 @@ jobs:
           PY
       - name: Split catalogue into queued static chunks
         run: python scripts/split_fsplus.py
+      - name: Add TMDB genres to the TV index
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          TMDB_API_READ_ACCESS_TOKEN: ${{ secrets.TMDB_API_READ_ACCESS_TOKEN }}
+        run: python scripts/enrich_tv_tmdb.py --previous "$RUNNER_TEMP/previous-tv-shows.json"
       - name: Validate chunk manifest and lazy TV episode assets
         run: |
           python - <<'PY'
