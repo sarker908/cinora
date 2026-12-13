@@ -683,7 +683,7 @@ export default {
         };
         for (const folder of (queued.results || []).filter(folder => isSouthIndianPick(folder.rel_path))) {
           try {
-            const response = await fetch(folder.url, { headers: { "User-Agent": "CinoraCatalogCrawler/1.0" } });
+            const response = await fetch(folder.url, { headers: { "User-Agent": "CinemateCatalogCrawler/1.0" } });
             if (!response.ok) throw new Error("Directory returned HTTP " + response.status);
             const html = await response.text();
             if (html.length > 5_000_000) throw new Error("Directory page exceeded the scan size limit");
@@ -749,7 +749,7 @@ export default {
         const qualityOf=name=>{const m=name.match(/2160p|4k|1080p|720p|480p|360p/i);return m?(m[0].toLowerCase()==="4k"?"2160p":m[0].toLowerCase()):"Unknown";};
         for(const folder of (queued.results||[])){
           try{
-            const response=await fetch(folder.url,{headers:{"User-Agent":"CinoraCatalogCrawler/1.0"}});
+            const response=await fetch(folder.url,{headers:{"User-Agent":"CinemateCatalogCrawler/1.0"}});
             if(!response.ok)throw new Error("Directory returned HTTP "+response.status);
             const html=await response.text(); if(html.length>5000000)throw new Error("Directory page exceeded scan size limit");
             const anchors=[...html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
@@ -835,7 +835,7 @@ export default {
         const source=await resolvePlaybackSource(env,"tv",sourceId);
         if(!source?.url)return json({ok:false,error:"Episode source is not cached and D1 is unavailable."},503);
         const sourceUrl=new URL(source.url);if(sourceUrl.protocol!=="https:"||sourceUrl.hostname!=="fs.plus.net.bd"||!sourceUrl.pathname.startsWith("/TV-Series/"))return json({ok:false,error:"Unsupported TV source host."},403);
-        const headersIn=new Headers({"User-Agent":"Mozilla/5.0 CinoraPlayer/1.0"});const range=request.headers.get("Range");if(range)headersIn.set("Range",range);
+        const headersIn=new Headers({"User-Agent":"Mozilla/5.0 CinematePlayer/1.0"});const range=request.headers.get("Range");if(range)headersIn.set("Range",range);
         const upstream=await fetch(sourceUrl.toString(),{method:request.method==="HEAD"?"HEAD":"GET",headers:headersIn,redirect:"follow"});
         const headers=new Headers(cors);for(const name of ["Content-Type","Content-Length","Content-Range","Accept-Ranges","ETag","Last-Modified"]){const value=upstream.headers.get(name);if(value)headers.set(name,value);}if(!headers.has("Accept-Ranges"))headers.set("Accept-Ranges","bytes");headers.set("Cache-Control","no-store");
         if(!upstream.ok&&upstream.status!==206)return json({ok:false,error:"Episode source could not be streamed.",upstreamStatus:upstream.status},502);
@@ -926,7 +926,7 @@ export default {
         const allowedRoot=mediaType==="tv"?"/TV-Series/":"/Movies/";
         if(sourceUrl.protocol!=="https:"||sourceUrl.hostname!=="fs.plus.net.bd"||!sourceUrl.pathname.startsWith(allowedRoot))return json({ok:false,error:"Unsupported media source."},403);
         const folderUrl=new URL(".",sourceUrl);
-        const listing=await fetch(folderUrl.toString(),{headers:{"User-Agent":"Mozilla/5.0 CinoraPlayer/1.0"}});
+        const listing=await fetch(folderUrl.toString(),{headers:{"User-Agent":"Mozilla/5.0 CinematePlayer/1.0"}});
         if(!listing.ok)return json({ok:false,error:"Could not inspect the media folder.",upstreamStatus:listing.status},502);
         const html=await listing.text();
         if(html.length>5000000)return json({ok:false,error:"Media folder listing is too large."},502);
@@ -951,7 +951,7 @@ export default {
         const requested=url.searchParams.get("file")||"";
         const selected=matching.find(item=>item.name===requested);
         if(!selected)return json({ok:false,error:"Subtitle not found for this video."},404);
-        const response=await fetch(selected.url,{headers:{"User-Agent":"Mozilla/5.0 CinoraPlayer/1.0"}});
+        const response=await fetch(selected.url,{headers:{"User-Agent":"Mozilla/5.0 CinematePlayer/1.0"}});
         if(!response.ok)return json({ok:false,error:"Subtitle file could not be fetched.",upstreamStatus:response.status},502);
         let body=await response.text();
         if(body.length>2000000)return json({ok:false,error:"Subtitle file is too large."},502);
@@ -970,7 +970,7 @@ export default {
         if (!source?.url) return json({ ok: false, error: "Movie source is not cached and D1 is unavailable." }, 503);
         const sourceUrl = new URL(source.url);
         if (sourceUrl.protocol !== "https:" || sourceUrl.hostname !== "fs.plus.net.bd" || !sourceUrl.pathname.startsWith("/Movies/")) return json({ ok: false, error: "Unsupported movie source host." }, 403);
-        const upstreamHeaders = new Headers({ "User-Agent": "Mozilla/5.0 CinoraPlayer/1.0" });
+        const upstreamHeaders = new Headers({ "User-Agent": "Mozilla/5.0 CinematePlayer/1.0" });
         const range = request.headers.get("Range");
         if (range) upstreamHeaders.set("Range", range);
         const upstream = await fetch(sourceUrl.toString(), { method: request.method === "HEAD" ? "HEAD" : "GET", headers: upstreamHeaders, redirect: "follow" });
