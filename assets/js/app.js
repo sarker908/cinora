@@ -72,11 +72,11 @@ async function loadMediaIndex({background=false}={}) {
   for(const item of movieRows){const key=normalizedTitle(item.title)+"|"+String(item.year||"");if(!movieMap.has(key))movieMap.set(key,{id:item.id||key,title:item.title,year:item.year||"",source_count:0,sources:[]});const group=movieMap.get(key);if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);}
   const previousMovieMetadata=new Map(previousMovies.map(movie=>[String(movie.id),movie.tmdb]));
   const incomingMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdb:(()=>{const cached=readMovieMetaCache(m.id),previous=previousMovieMetadata.get(String(m.id));return isTrustedMovieMetadata(m,cached)?cached:isTrustedMovieMetadata(m,previous)?previous:null;})()})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
-  const incomingShows=showRows.map(row=>({...row,episodes:row.episodes||[],episodesLoaded:row.episodesLoaded===true,tmdb:null,tmdbId:row.tmdbId||"",episodeChunks:manifest.showChunks?.[String(row.id)]||[]}));
+  const incomingShows=showRows.map(row=>({...row,episodes:row.episodes||[],episodesLoaded:row.episodesLoaded===true,tmdb:row.tmdb||null,tmdbBaked:Boolean(row.tmdb),tmdbId:row.tmdbId||"",episodeChunks:manifest.showChunks?.[String(row.id)]||[]}));
   if(background){const existingMovies=new Map(previousMovies.map(movie=>[String(movie.id),movie]));mediaMovies=previousMovies.slice();
     for(const incoming of incomingMovies){const existing=existingMovies.get(String(incoming.id));if(existing){existing.sources=incoming.sources;existing.source_count=incoming.source_count;if(!existing.tmdb&&incoming.tmdb)existing.tmdb=incoming.tmdb;}else mediaMovies.push(incoming);}
     const existingShows=new Map(previousShows.map(show=>[String(show.id),show]));mediaShows=previousShows.slice();
-    for(const incoming of incomingShows){const existing=existingShows.get(String(incoming.id));if(existing){existing.episodeCount=incoming.episodeCount;existing.seasonNumbers=incoming.seasonNumbers;existing.addedAt=incoming.addedAt;existing.episodeChunks=incoming.episodeChunks;existing.episodes=[];existing.episodesLoaded=false;existing.episodesPromise=null;}else mediaShows.push(incoming);}
+    for(const incoming of incomingShows){const existing=existingShows.get(String(incoming.id));if(existing){existing.episodeCount=incoming.episodeCount;existing.seasonNumbers=incoming.seasonNumbers;existing.addedAt=incoming.addedAt;existing.episodeChunks=incoming.episodeChunks;existing.episodes=[];existing.episodesLoaded=false;existing.episodesPromise=null;if(incoming.tmdb){existing.tmdb=incoming.tmdb;existing.tmdbBaked=true;}}else mediaShows.push(incoming);}
   }else{mediaMovies=incomingMovies;mediaShows=incomingShows;}
   return manifest.updatedAt!==previousUpdatedAt;
 }
@@ -306,7 +306,7 @@ function isTrustedTVMetadata(show,tmdb){
 }
 function ensureTVMetadata(show){
   // Already-rendered metadata must not schedule another full shelf render.
-  if(show.tmdb&&isTrustedTVMetadata(show,show.tmdb)){refreshTVCard(show);return Promise.resolve(show.tmdb);}
+  if(show.tmdb&&(show.tmdbBaked||isTrustedTVMetadata(show,show.tmdb))){refreshTVCard(show);return Promise.resolve(show.tmdb);}
   const cached=readTVMetaCache(show.id);
   if(cached&&isTrustedTVMetadata(show,cached)){show.tmdb=cached;refreshTVCard(show);if(activeMode==="tv"&&!query)scheduleTVShelvesRefresh();return Promise.resolve(cached);}
   const key=String(show.id);if(tvMetadataPromises.has(key))return tvMetadataPromises.get(key);
@@ -369,7 +369,7 @@ function featuredTVGroups(){
 function featuredTVShows(platform){
   return featuredTVGroups().find(group=>group.platform===platform)?.shows||[];
 }
-const TV_GENRES={10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics"};
+const TV_GENRES={10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics",37:"Western"};
 let activeTVGenreName=null,activeTVPlatformName=null;
 function tvGenreNames(show){
   const tmdb=show.tmdb;if(!tmdb)return [];
@@ -394,7 +394,7 @@ function openTVGenreModal(name){
   activeTVGenreName=name;
   const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");
   if(!modal||!grid)return;
-  const pool=name==="Recently Added"?mediaShows.filter(show=>Date.parse(show.addedAt||"")):name==="Genre Pending"?mediaShows.filter(show=>!tvGenreNames(show).length):mediaShows.filter(show=>tvGenreNames(show).includes(name));
+  const pool=name==="Recently Added"?mediaShows.filter(show=>Date.parse(show.addedAt||"")):(name==="Other Shows"||name==="All Shows"||name==="Genre Pending")?mediaShows.filter(show=>!tvGenreNames(show).length):mediaShows.filter(show=>tvGenreNames(show).includes(name));
   const items=pool.sort((a,b)=>(Date.parse(b.addedAt||"")||Date.parse(tvReleaseDate(b))||0)-(Date.parse(a.addedAt||"")||Date.parse(tvReleaseDate(a))||0));
   // Background metadata refreshes call this repeatedly; only rebuild the grid when its contents changed.
   const signature=name+"|"+items.map(show=>show.id).join(",");
@@ -433,13 +433,24 @@ function patchShelves(container,sections){
 function renderTVShelves(){
   const shelves=document.querySelector("#shelvesContainer");if(!shelves)return;
   shelves.hidden=false;movieGrid.hidden=true;
-  // Keep the homepage stable: only the curated 50 major-OTT titles get visible shelves.
-  // The full 2k+ catalogue remains loaded for quiet background indexing and search.
+  // Curated OTT shelves first, then every show grouped by genre. Genres come from the
+  // scan-time TMDB metadata in the index, so no worker call is needed to build them.
   const sections=featuredTVGroups().map(group=>({
     key:"ott:"+group.platform,
     html:tvShelfMarkup(group.platform,group.shows,"tv-ott-shelf",true)
   }));
-  patchShelves(shelves,sections);
+  const sortNewest=shows=>shows.sort((a,b)=>(Date.parse(b.addedAt||"")||0)-(Date.parse(a.addedAt||"")||0)||(Date.parse(tvReleaseDate(b))||0)-(Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
+  const genres=new Map(),unclassified=[];
+  for(const show of mediaShows){
+    const names=tvGenreNames(show);
+    if(!names.length)unclassified.push(show);
+    for(const genre of names){if(!genres.has(genre))genres.set(genre,[]);genres.get(genre).push(show);}
+  }
+  const genreSections=[...genres.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([name,shows])=>({key:"genre:"+name,html:tvShelfMarkup(name,sortNewest(shows),"")}));
+  // Shows TMDB could not identify stay reachable (See all) instead of disappearing.
+  const otherSection={key:"other",html:unclassified.length?tvShelfMarkup(genres.size?"Other Shows":"All Shows",sortNewest(unclassified),"tv-pending-shelf"):""};
+  const browseHeading={key:"browse-heading",html:genreSections.length||unclassified.length?'<div class="tv-browse-heading"><h2>'+(genres.size?"Browse by genre":"Browse all shows")+'</h2></div>':""};
+  patchShelves(shelves,[...sections,browseHeading,...genreSections,otherSection]);
   observeTVPosters(shelves);
   if(activeTVPlatformName)openTVPlatformModal(activeTVPlatformName);
   else if(activeTVGenreName)openTVGenreModal(activeTVGenreName);
@@ -453,6 +464,17 @@ async function loadTVCatalog(value=""){
   if(loadMoreButton)loadMoreButton.hidden=true;
   // Visible TV cards request metadata through IntersectionObserver.
   // Do not enqueue lookups for the entire 10k+ show catalogue at once.
+  if(!value)primeUnbakedTVMetadata();
+}
+let tvUnbakedPrimed=false;
+function primeUnbakedTVMetadata(){
+  // Scan-time metadata covers most shows. Look up the remainder in the background, but only
+  // when that remainder is small (it is large when scan-time enrichment is not configured).
+  if(tvUnbakedPrimed||!mediaShows.length)return;
+  tvUnbakedPrimed=true;
+  const missing=mediaShows.filter(show=>!show.tmdb);
+  if(missing.length>500)return;
+  missing.forEach(show=>ensureTVMetadata(show));
 }
 function renderMovies() {
   if (!movieGrid) return;
