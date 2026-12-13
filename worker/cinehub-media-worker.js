@@ -24,7 +24,7 @@ async function getPlaybackCache(env, key) {
 async function putPlaybackCache(env, key, value, ttl = 86400) {
   if (!env.CINORA_PLAYBACK || !value) return;
   try { await env.CINORA_PLAYBACK.put(key, JSON.stringify(value), { expirationTtl: ttl }); } catch (error) {
-    console.warn("Cinora playback cache write failed:", error?.message || error);
+    console.warn("Cinemate playback cache write failed:", error?.message || error);
   }
 }
 
@@ -50,7 +50,7 @@ async function resolvePlaybackSource(env, mediaType, sourceId) {
       return source;
     }
   } catch (error) {
-    console.warn("Cinora D1 source lookup failed; trying playback cache:", error?.message || error);
+    console.warn("Cinemate D1 source lookup failed; trying playback cache:", error?.message || error);
   }
   return await getPlaybackCache(env, key);
 }
@@ -315,7 +315,7 @@ async function enrichCatalogMovie(row, env) {
     // Keep ordinary catalogue reads read-only. Route responses are cached in KV.
     return { ...row, tmdb };
   } catch (error) {
-    console.error("Cinora TMDB match failed:", row.title, error?.message || error);
+    console.error("Cinemate TMDB match failed:", row.title, error?.message || error);
     return { ...row, tmdb: null };
   }
 }
@@ -368,7 +368,7 @@ export default {
             hasMoreChildren: Boolean(listing.nextPageToken)
           });
         } catch (error) {
-          console.error("Cinora Drive access test failed at " + stage + ":", error?.message || error);
+          console.error("Cinemate Drive access test failed at " + stage + ":", error?.message || error);
           return json({ ok: false, stage, diagnostic: String(error?.message || "Unknown error").slice(0, 180), error: "Google Drive access test failed." }, 502);
         }
       }
@@ -450,7 +450,7 @@ export default {
         const authorization = request.headers.get("Authorization") || "";
         const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
         if (!await secureDriveAdminMatch(supplied, env.DRIVE_SYNC_ADMIN_TOKEN)) return json({ ok: false, error: "Unauthorized." }, 401);
-        if (!env.CINORA_PLAYBACK) return json({ ok: false, error: "Cinora KV binding is not connected." }, 503);
+        if (!env.CINORA_PLAYBACK) return json({ ok: false, error: "Cinemate KV binding is not connected." }, 503);
 
         // Deliberately restricted to one known sample folder and five records.
         // This verifies the storage path without starting a library-wide import.
@@ -537,7 +537,7 @@ export default {
             }
             const normalizedUrl = mediaUrl.toString();
             if (existingUrls.has(normalizedUrl)) {
-              skippedDuplicates.push({ id: file.id, name: file.name, reason: "URL already exists in Cinora source records." });
+              skippedDuplicates.push({ id: file.id, name: file.name, reason: "URL already exists in Cinemate source records." });
               continue;
             }
             if (await env.CINORA_PLAYBACK.get("drive:strm:" + file.id)) {
@@ -613,7 +613,7 @@ export default {
       if (path === "/" || path === "/health") {
         return json({
           ok: true,
-          service: "Cinora catalog API"
+          service: "Cinemate catalog API"
         });
       }
 
@@ -630,7 +630,7 @@ export default {
         const lastRun = await env.CINORA_DB.prepare("SELECT last_run FROM crawl_state WHERE id = 1").first();
         if (lastRun?.last_run && Date.now() - Number(lastRun.last_run) < 10000) return json({ ok: false, error: "Crawler is cooling down. Try again in a few seconds.", retry_after_seconds: Math.ceil((10000 - (Date.now() - Number(lastRun.last_run))) / 1000) }, 429);
         await env.CINORA_DB.prepare("INSERT INTO crawl_state (id, last_run) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_run = excluded.last_run").bind(String(Date.now())).run();
-        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
+        if (!env.CINORA_DB) return json({ ok: false, error: "Cinemate D1 database is not connected." }, 503);
         await env.CINORA_DB.prepare("INSERT OR IGNORE INTO crawl_queue (url, parent_url, rel_path, status) VALUES (?, '', '', 'pending')")
           .bind("https://fs.plus.net.bd/Movies/").run();
         const batchLimit = 1;
@@ -735,7 +735,7 @@ export default {
 
 
       if (path === "/api/tv/sync") {
-        if (!env.CINORA_DB) return json({ ok:false, error:"Cinora D1 database is not connected." },503);
+        if (!env.CINORA_DB) return json({ ok:false, error:"Cinemate D1 database is not connected." },503);
         const last = await env.CINORA_DB.prepare("SELECT last_run FROM tv_crawl_state WHERE id = 1").first();
         if (last?.last_run && Date.now()-Number(last.last_run)<10000) return json({ok:false,error:"TV crawler is cooling down.",retry_after_seconds:Math.ceil((10000-(Date.now()-Number(last.last_run)))/1000)},429);
         await env.CINORA_DB.prepare("INSERT INTO tv_crawl_state (id,last_run) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET last_run=excluded.last_run").bind(String(Date.now())).run();
@@ -820,7 +820,7 @@ export default {
         const cacheKey="tv-page:"+page+":"+limit+":"+normalizeTitle(q);
         const cached=await getCatalogCache(env,cacheKey);
         if(cached)return json(cached);
-        if(!env.CINORA_DB)return json({ok:false,error:"Cinora D1 database is not connected."},503);
+        if(!env.CINORA_DB)return json({ok:false,error:"Cinemate D1 database is not connected."},503);
         const where=q?" WHERE title LIKE ? OR CAST(first_air_year AS TEXT) LIKE ?":"",params=q?["%"+q+"%","%"+q+"%"]:[];
         const count=await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM tv_series"+where).bind(...params).first();
         const rows=await env.CINORA_DB.prepare("SELECT id,title,first_air_year,source_count,tmdb_json FROM tv_series"+where+" ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?").bind(...params,limit,(page-1)*limit).all();
@@ -862,7 +862,7 @@ export default {
       if (path === "/api/catalog/shelves") {
         const cached=await getCatalogCache(env,"movie-shelves");
         if(cached)return json(cached);
-        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
+        if (!env.CINORA_DB) return json({ ok: false, error: "Cinemate D1 database is not connected." }, 503);
         const totalRow = await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM movies").first();
         const definitions = [
           { id: "recent", title: "Recently Added", sql: "SELECT m.id, m.title, m.year, m.source_count, m.tmdb_json FROM movies m LEFT JOIN sources s ON s.movie_id = m.id GROUP BY m.id ORDER BY MAX(s.id) DESC LIMIT 16" },
@@ -891,7 +891,7 @@ export default {
         const cacheKey="movie-page:"+page+":"+limit+":"+normalizeTitle(query);
         const cached=await getCatalogCache(env,cacheKey);
         if(cached)return json(cached);
-        if (!env.CINORA_DB) return json({ ok: false, error: "Cinora D1 database is not connected." }, 503);
+        if (!env.CINORA_DB) return json({ ok: false, error: "Cinemate D1 database is not connected." }, 503);
         const where = query ? " WHERE title LIKE ? OR CAST(year AS TEXT) LIKE ?" : "";
         const params = query ? ["%" + query + "%", "%" + query + "%"] : [];
         const countRow = await env.CINORA_DB.prepare("SELECT COUNT(*) AS total FROM movies" + where).bind(...params).first();
@@ -1104,11 +1104,11 @@ export default {
     ctx.waitUntil((async () => {
       const budget = await getD1Usage(env);
       if (!budget.ok) {
-        console.error("Cinora scheduled scan held: D1 usage could not be verified.", budget.error);
+        console.error("Cinemate scheduled scan held: D1 usage could not be verified.", budget.error);
         return;
       }
       if (budget.paused) {
-        console.log("Cinora scheduled scan paused at D1 75% safety threshold.", JSON.stringify({ rowsRead: budget.rowsRead, threshold: budget.threshold, percentage: budget.percentage }));
+        console.log("Cinemate scheduled scan paused at D1 75% safety threshold.", JSON.stringify({ rowsRead: budget.rowsRead, threshold: budget.threshold, percentage: budget.percentage }));
         return;
       }
       const startedAt = Date.now();
@@ -1129,14 +1129,14 @@ export default {
         const refreshed = await env.CINORA_DB.prepare(
           "UPDATE crawl_queue SET status = 'pending', attempts = 0, error = NULL WHERE status = 'done' AND (rel_path = ? OR rel_path LIKE ?)"
         ).bind(currentYear, yearLike).run();
-        console.log("Cinora current-year movie folders queued", JSON.stringify({ currentYear, changes: refreshed.meta?.changes || 0 }));
+        console.log("Cinemate current-year movie folders queued", JSON.stringify({ currentYear, changes: refreshed.meta?.changes || 0 }));
       }
 
       const scheduledUtcHour = new Date(controller.scheduledTime).getUTCHours();
       const categoryByUtcHour = { 0: "English", 4: "Hindi", 8: "Foreign", 12: "Indian-Bangla", 16: "South-Indian", 20: "Asian" };
       const category = categoryByUtcHour[scheduledUtcHour];
       if (!category) {
-        console.log("Cinora scheduled scan skipped: no category assigned to UTC hour", scheduledUtcHour);
+        console.log("Cinemate scheduled scan skipped: no category assigned to UTC hour", scheduledUtcHour);
         return;
       }
       let batches = 0;
@@ -1151,12 +1151,12 @@ export default {
         batches++;
         const pending = (payload.queue || []).filter(item => item.status === "pending").reduce((sum, item) => sum + Number(item.count || 0), 0);
         if (pending === 0) {
-          console.log("Cinora scheduled movie catalog rescan complete", JSON.stringify({ batches, totals: payload.totals }));
+          console.log("Cinemate scheduled movie catalog rescan complete", JSON.stringify({ batches, totals: payload.totals }));
           break;
         }
         await new Promise(resolve => setTimeout(resolve, 11000));
       }
-      console.log("Cinora scheduled category scan finished",JSON.stringify({category,scheduledUtcHour,movieBatches:batches}));
-    })().catch(error => console.error("Cinora scheduled catalog rescan failed:", error)));
+      console.log("Cinemate scheduled category scan finished",JSON.stringify({category,scheduledUtcHour,movieBatches:batches}));
+    })().catch(error => console.error("Cinemate scheduled catalog rescan failed:", error)));
   }
 };
