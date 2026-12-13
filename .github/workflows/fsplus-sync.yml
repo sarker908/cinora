@@ -68,6 +68,16 @@ jobs:
           assert len(shows) == stats["showRows"], "TV show count mismatch"
           show_by_id = {str(show["id"]): show for show in shows}
           assert len(show_by_id) == len(shows), "Duplicate TV show IDs"
+          tv_index_path = root / manifest["tvShows"]
+          assert tv_index_path.stat().st_size <= max_bytes, "TV show index exceeds 2 MiB"
+          for show_id, show in show_by_id.items():
+              tmdb = show.get("tmdb")
+              if tmdb is None:
+                  continue
+              assert isinstance(tmdb, dict) and isinstance(tmdb.get("id"), int) and tmdb["id"] > 0, f"Bad TMDB id for show {show_id}"
+              assert isinstance(tmdb.get("name"), str), f"Bad TMDB name for show {show_id}"
+              assert all(isinstance(i, int) for i in tmdb.get("genre_ids", [])), f"Bad genre_ids for show {show_id}"
+              assert all(isinstance(n, str) and n for n in tmdb.get("genres", [])), f"Bad genres for show {show_id}"
           assert set(manifest["showChunks"]) == set(show_by_id), "showChunks does not cover the TV index exactly"
 
           for name in movie_files:
