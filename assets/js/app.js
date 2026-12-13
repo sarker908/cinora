@@ -353,13 +353,42 @@ function tvCardMarkup(show) {
   return '<article class="movie-card" data-tv-id="'+escapeHtml(show.id)+'" tabindex="0" role="button" aria-label="View details for '+escapeHtml(title)+'"><div class="poster-wrap">'+(poster?'<img src="'+escapeHtml(poster)+'" alt="'+escapeHtml(title)+' poster" loading="lazy">':'<div class="poster-fallback">CINORA</div>')+'<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">'+escapeHtml(title)+'</h3><div class="card-sub"><span>'+escapeHtml(year)+'</span><span class="card-rating">'+(show.episodeCount||0)+' episodes</span></div></div></article>';
 }
 function tvReleaseDate(show){return show.tmdb?.first_air_date||show.tmdb?.release_date||(show.year&&String(show.year).match(/^\d{4}$/)?String(show.year)+"-01-01":"");}
+const FEATURED_TV_BY_PLATFORM={
+  "Netflix":["Dark","Stranger Things","The Witcher","Money Heist","Squid Game","Black Mirror","Narcos","Ozark","The Crown","Peaky Blinders","Mindhunter","The Queen's Gambit","Alice in Borderland","Wednesday","One Piece","The Sandman","The Umbrella Academy","The Haunting of Hill House","The Glory","The Night Agent"],
+  "Prime Video":["The Boys","The Family Man","Panchayat","Reacher","The Expanse","Invincible","Fleabag","The Marvelous Mrs. Maisel","Fallout","Good Omens"],
+  "Max / HBO":["Game of Thrones","The Last of Us","Succession","The Sopranos","The Wire","Chernobyl","House of the Dragon","The Penguin","True Detective","Band of Brothers"],
+  "Disney+":["The Mandalorian","Loki","WandaVision","Moon Knight","Andor"],
+  "Apple TV+":["Severance","Ted Lasso","Silo","Slow Horses","For All Mankind"]
+};
+function featuredTVGroups(){
+  return Object.entries(FEATURED_TV_BY_PLATFORM).map(([platform,titles])=>({
+    platform,
+    shows:titles.map(title=>mediaShows.find(show=>normalizedTitle(show.title)===normalizedTitle(title))).filter(Boolean)
+  })).filter(group=>group.shows.length);
+}
+function featuredTVShows(platform){
+  return featuredTVGroups().find(group=>group.platform===platform)?.shows||[];
+}
 const TV_GENRES={10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics"};
-let activeTVGenreName=null;
+let activeTVGenreName=null,activeTVPlatformName=null;
 function tvGenreNames(show){
   const tmdb=show.tmdb;if(!tmdb)return [];
   const names=Array.isArray(tmdb.genres)?tmdb.genres.map(g=>typeof g==="string"?g:g?.name).filter(Boolean):[];
   const ids=Array.isArray(tmdb.genre_ids)?tmdb.genre_ids:Array.isArray(tmdb.genres)?tmdb.genres.map(g=>g?.id).filter(Boolean):[];
   return [...new Set([...names,...ids.map(id=>TV_GENRES[Number(id)]).filter(Boolean)])];
+}
+function openTVPlatformModal(platform){
+  activeTVPlatformName=platform;
+  const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");
+  if(!modal||!grid)return;
+  const items=featuredTVShows(platform);
+  const signature="platform:"+platform+"|"+items.map(show=>show.id).join(",");
+  if(!modal.hidden&&grid.dataset.tvSignature===signature)return;
+  activeTVGenreName=null;
+  grid.dataset.tvSignature=signature;
+  title.textContent=platform;count.textContent=items.length.toLocaleString()+" featured series";
+  grid.innerHTML=items.length?items.map(tvCardMarkup).join(""):'<p class="empty-state">No featured series are available yet.</p>';
+  modal.hidden=false;document.body.classList.add("genre-open");observeTVPosters(grid);
 }
 function openTVGenreModal(name){
   activeTVGenreName=name;
@@ -375,9 +404,9 @@ function openTVGenreModal(name){
   grid.innerHTML=items.length?items.map(tvCardMarkup).join(""):'<p class="empty-state">No TV shows are available in this genre yet.</p>';
   modal.hidden=false;document.body.classList.add("genre-open");observeTVPosters(grid);
 }
-function tvShelfMarkup(name,shows,extraClass){
-  // Every shelf, including Recently Added and Genre Pending, has See all so no show is only reachable through search.
-  return '<section class="movie-shelf tv-genre-shelf'+(extraClass?' '+extraClass:'')+'"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+shows.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" data-tv-genre-name="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+shows.slice(0,10).map(tvCardMarkup).join("")+'</div></section>';
+function tvShelfMarkup(name,shows,extraClass,platformShelf=false){
+  const seeAllAttribute=platformShelf?'data-tv-platform-name':'data-tv-genre-name';
+  return '<section class="movie-shelf tv-genre-shelf'+(extraClass?' '+extraClass:'')+'"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+shows.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" '+seeAllAttribute+'="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+shows.slice(0,10).map(tvCardMarkup).join("")+'</div></section>';
 }
 const tvShelfMarkupCache=new WeakMap();
 function patchShelves(container,sections){
@@ -404,22 +433,16 @@ function patchShelves(container,sections){
 function renderTVShelves(){
   const shelves=document.querySelector("#shelvesContainer");if(!shelves)return;
   shelves.hidden=false;movieGrid.hidden=true;
-  const sortNewest=shows=>shows.sort((a,b)=>(Date.parse(b.addedAt||"")||0)-(Date.parse(a.addedAt||"")||0)||(Date.parse(tvReleaseDate(b))||0)-(Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
-  const genres=new Map(),unclassified=[];
-  for(const show of mediaShows){
-    const names=tvGenreNames(show);
-    if(!names.length)unclassified.push(show);
-    for(const genre of names){if(!genres.has(genre))genres.set(genre,[]);genres.get(genre).push(show);}
-  }
-  const genreSections=[...genres.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([name,shows])=>({key:"genre:"+name,html:tvShelfMarkup(name,sortNewest(shows),"")}));
-  const recent=sortNewest(mediaShows.filter(show=>Date.parse(show.addedAt||"")));
-  patchShelves(shelves,[
-    {key:"recent",html:recent.length?tvShelfMarkup("Recently Added",recent,"tv-recent-shelf"):""},
-    ...genreSections,
-    {key:"pending",html:unclassified.length?tvShelfMarkup("Genre Pending",sortNewest(unclassified),"tv-pending-shelf"):""}
-  ]);
+  // Keep the homepage stable: only the curated 50 major-OTT titles get visible shelves.
+  // The full 2k+ catalogue remains loaded for quiet background indexing and search.
+  const sections=featuredTVGroups().map(group=>({
+    key:"ott:"+group.platform,
+    html:tvShelfMarkup(group.platform,group.shows,"tv-ott-shelf",true)
+  }));
+  patchShelves(shelves,sections);
   observeTVPosters(shelves);
-  if(activeTVGenreName)openTVGenreModal(activeTVGenreName);
+  if(activeTVPlatformName)openTVPlatformModal(activeTVPlatformName);
+  else if(activeTVGenreName)openTVGenreModal(activeTVGenreName);
 }
 async function loadTVCatalog(value=""){
   const q=normalizedTitle(value);tvShows=mediaShows.filter(show=>!q||normalizedTitle(show.title).includes(q));
@@ -447,7 +470,7 @@ function movieGenreNames(movie){const tmdb=movie.tmdb;if(!tmdb)return [];const i
 function isReleasedMovie(movie){const date=movieReleaseDate(movie);return Boolean(date&&Date.parse(date)<=Date.now());}
 function movieReleaseDate(movie){return movie.tmdb?.release_date||((movie.year&&/^\d{4}$/.test(String(movie.year)))?String(movie.year)+"-01-01":"");}
 function openGenreModal(name){activeGenreName=name;const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");if(!modal||!grid)return;const items=mediaMovies.filter(movie=>isReleasedMovie(movie)&&movieGenreNames(movie).includes(name)).sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));title.textContent=name;count.textContent=items.length.toLocaleString()+" movies";grid.innerHTML=items.length?items.map(movieCardMarkup).join(""):'<p class="empty-state">No movies are available in this genre yet.</p>';modal.hidden=false;document.body.classList.add("genre-open");observeMovieCards(grid);}
-function closeGenreModal(){const modal=document.querySelector("#genreModal");if(modal)modal.hidden=true;activeGenreName=null;activeTVGenreName=null;{const tvGrid=document.querySelector("#genreModalGrid");if(tvGrid)delete tvGrid.dataset.tvSignature;}document.body.classList.remove("genre-open");}
+function closeGenreModal(){const modal=document.querySelector("#genreModal");if(modal)modal.hidden=true;activeGenreName=null;activeTVGenreName=null;activeTVPlatformName=null;{const tvGrid=document.querySelector("#genreModalGrid");if(tvGrid)delete tvGrid.dataset.tvSignature;}document.body.classList.remove("genre-open");}
 async function loadShelves(){
   const shelves=document.querySelector('#shelvesContainer');if(!shelves)return;
   shelves.hidden=false;movieGrid.hidden=true;
@@ -568,6 +591,7 @@ async function openDetails(id){
   const extra=document.querySelector("#movieExtraDetails");if(extra)extra.innerHTML=(info.tagline?'<p class="details-tagline">“'+escapeHtml(info.tagline)+'”</p>':"")+detailGenres(info,"movie")+detailFactsMarkup(info,"movie")+detailCastMarkup(info,"movie");
 }
 document.addEventListener("click",event=>{
+  const tvPlatformSeeAll=event.target.closest("[data-tv-platform-name]");if(tvPlatformSeeAll){openTVPlatformModal(tvPlatformSeeAll.dataset.tvPlatformName);return;}
   const tvSeeAll=event.target.closest("[data-tv-genre-name]");if(tvSeeAll){openTVGenreModal(tvSeeAll.dataset.tvGenreName);return;}
   const seeAll=event.target.closest("[data-genre-name]");if(seeAll){openGenreModal(seeAll.dataset.genreName);return;}
   const tvCard=event.target.closest("[data-tv-id]"); if(tvCard){openTVDetails(tvCard.dataset.tvId);return;}
