@@ -239,6 +239,13 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
     stats = {"reused": 0, "folder-id": 0, "override": 0, "search": 0, "none": 0, "errors": 0, "deferred": 0, "stale-kept": 0, "aborted": 0}
     pending = []
     for show in shows:
+        source_directory = str(show.get("sourceDirectory") or "").replace("\\", "/")
+        if re.match(r"(?i)^TV-Series/Pakistani-TV-Series(?:/|$)", source_directory):
+            show["excludeFromGenres"] = True
+            show.pop("tmdb", None)
+            show["tmdbCheckedAt"] = today.isoformat()
+            stats["excluded-pakistani"] = stats.get("excluded-pakistani", 0) + 1
+            continue
         old = previous.get(str(show.get("id")))
         forced = find_override(overrides, show)
         old_tmdb = old.get("tmdb") if old else None
