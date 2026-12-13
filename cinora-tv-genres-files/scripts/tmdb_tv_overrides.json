@@ -1,3 +1,0 @@
-{
-  "_help": "Optional fixes for shows TMDB cannot identify. Map a show id, the exact folder title, or the lowercase letters-and-digits form of the title to a TMDB TV id. Example: \"Parwarish\": 123456. Keys starting with an underscore are ignored."
-}
