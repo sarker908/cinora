@@ -15,7 +15,7 @@ async function ensureMovieOTT(movie){
     const response=await fetch(TMDB_WORKER+"/api/tmdb/ott?id="+encodeURIComponent(id),{headers:{Accept:"application/json"}});
     if(!response.ok)throw new Error("OTT lookup failed ("+response.status+").");
     const data=await response.json();const result=data?.ott||null;if(result)writeMovieOTTCache(id,result);return result;
-  }catch(error){console.warn("Cinora OTT lookup failed:",movie.title,error);return null;}})();
+  }catch(error){console.warn("Cinemate OTT lookup failed:",movie.title,error);return null;}})();
   movieOttPromises.set(String(id),task);return task;
 }
 function latestOTTDate(movie){return movie.ott?.digitalReleaseDate||movie.tmdb?.release_date||"";}
@@ -167,7 +167,7 @@ async function restoreRoute(){
 }
 window.addEventListener("popstate",()=>{restoringRoute=true;closePlayer();closeDetails();closeGenreModal();restoringRoute=false;restoreRoute();});
 
-async function fetchTMDBDetails(tmdb,type){if(!tmdb?.id)return null;try{const r=await fetch(TMDB_WORKER+"/api/tmdb/details?media_type="+type+"&id="+encodeURIComponent(tmdb.id),{headers:{Accept:"application/json"}});if(!r.ok)throw new Error("TMDB details "+r.status);return (await r.json())?.details||null;}catch(e){console.warn("Cinora details lookup failed:",e);return null;}}
+async function fetchTMDBDetails(tmdb,type){if(!tmdb?.id)return null;try{const r=await fetch(TMDB_WORKER+"/api/tmdb/details?media_type="+type+"&id="+encodeURIComponent(tmdb.id),{headers:{Accept:"application/json"}});if(!r.ok)throw new Error("TMDB details "+r.status);return (await r.json())?.details||null;}catch(e){console.warn("Cinemate details lookup failed:",e);return null;}}
 function detailFact(label,value){return value===null||value===undefined||value===""?"":'<div class="detail-fact"><span>'+escapeHtml(label)+'</span><strong>'+escapeHtml(String(value))+'</strong></div>';}
 function detailGenres(tmdb,type){const src=Array.isArray(tmdb?.genres)?tmdb.genres:[],fallback=Array.isArray(tmdb?.genre_ids)?tmdb.genre_ids.map(id=>({name:(type==="tv"?TV_GENRES[id]:MOVIE_GENRES[id])||""})):[],names=(src.length?src:fallback).map(g=>g.name).filter(Boolean);return names.length?'<div class="details-genres">'+[...new Set(names)].map(g=>'<span>'+escapeHtml(g)+'</span>').join("")+'</div>':"";}
 function detailCastMarkup(details,type){const cast=(type==="tv"?(details?.aggregate_credits?.cast||details?.credits?.cast||[]):(details?.credits?.cast||[])).slice(0,12);if(!cast.length)return "";return '<div class="details-block"><h3>Cast</h3><div class="cast-row">'+cast.map(p=>'<div class="cast-person">'+(p.profile_path?'<img src="'+TMDB_IMAGE+'w185'+escapeHtml(p.profile_path)+'" alt="'+escapeHtml(p.name||"Cast member")+'" loading="lazy">':'<div class="cast-placeholder">'+escapeHtml((p.name||"?").slice(0,1))+'</div>')+'<strong>'+escapeHtml(p.name||"Unknown")+'</strong><span>'+escapeHtml(p.character||p.roles?.[0]?.character||"")+'</span></div>').join("")+'</div></div>';}
@@ -227,7 +227,7 @@ async function ensureMovieMetadata(movie) {
         if(candidate&&!movie.tmdb)console.warn("Rejected mismatched TMDB result:",movie.title,candidate.title,candidate.original_title,candidate.release_date);
         if(movie.tmdb){writeMovieMetaCache(movie.id,movie.tmdb);refreshMovieCard(movie);const currentMovie=mediaMovies.find(item=>String(item.id)===key);if(currentMovie&&currentMovie!==movie){currentMovie.tmdb=movie.tmdb;refreshMovieCard(currentMovie);}genreRefreshCount++;if(genreRefreshCount%15===0&&activeMode==="movie"&&!query)loadShelves();}
         resolve(movie.tmdb);
-      }catch(error){console.warn('Cinora metadata lookup failed:',movie.title,error);resolve(null);}
+      }catch(error){console.warn('Cinemate metadata lookup failed:',movie.title,error);resolve(null);}
     });
     runMetadataQueue();
   });
@@ -245,7 +245,7 @@ function observeMovieCards(root=document) {
 function movieCardMarkup(movie) {
   const poster = posterUrl(movie), title = movieName(movie), year = movieYear(movie);
   const rating = movie.tmdb?.vote_average ? '★ ' + Number(movie.tmdb.vote_average).toFixed(1) : (movie.source_count || 0) + ' sources';
-  return `<article class="movie-card" data-movie-id="${escapeHtml(movie.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">` : '<div class="poster-fallback">CINORA</div>'}<span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></article>`;
+  return `<article class="movie-card" data-movie-id="${escapeHtml(movie.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">` : '<div class="poster-fallback">CINEMATE</div>'}<span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></article>`;
 }
 const tvMetadataPromises=new Map();
 const TV_META_CACHE_PREFIX="cinora:tv-meta:v2:";
@@ -316,7 +316,7 @@ async function ensureTVOTT(show){
     return ott;
   }catch(error){
     tvOttRetryAfter.set(key,Date.now()+60*1000);
-    console.warn("Cinora TV streaming lookup failed:",show.title,error);return null;
+    console.warn("Cinemate TV streaming lookup failed:",show.title,error);return null;
   }finally{
     tvOttPromises.delete(key);
   }})();
@@ -331,7 +331,7 @@ function refreshTVCard(show){
     const wrap=card.querySelector(".poster-wrap");
     if(wrap&&!wrap.querySelector("img")){
       const img=document.createElement("img");img.src=url;img.alt=(show.tmdb?.name||show.title)+" poster";img.loading="lazy";
-      img.onerror=()=>{img.remove();if(!wrap.querySelector(".poster-fallback")){const fallback=document.createElement("div");fallback.className="poster-fallback";fallback.textContent="CINORA";wrap.insertBefore(fallback,wrap.firstChild);}};wrap.insertBefore(img,wrap.firstChild);wrap.querySelector(".poster-fallback")?.remove();
+      img.onerror=()=>{img.remove();if(!wrap.querySelector(".poster-fallback")){const fallback=document.createElement("div");fallback.className="poster-fallback";fallback.textContent="CINEMATE";wrap.insertBefore(fallback,wrap.firstChild);}};wrap.insertBefore(img,wrap.firstChild);wrap.querySelector(".poster-fallback")?.remove();
     }
     const resolvedTitle=show.tmdb?.name||show.tmdb?.title;
     const resolvedDate=show.tmdb?.first_air_date||show.tmdb?.release_date;
@@ -377,7 +377,7 @@ function ensureTVMetadata(show){
           if(activeMode==="tv"&&!query)scheduleTVShelvesRefresh();
         }
         resolve(show.tmdb);
-      }catch(error){console.warn("Cinora TV metadata lookup failed:",show.title,error);resolve(null);}
+      }catch(error){console.warn("Cinemate TV metadata lookup failed:",show.title,error);resolve(null);}
     });
     runMetadataQueue();
   });
@@ -394,7 +394,7 @@ function observeTVPosters(root=document){
 }
 function tvCardMarkup(show) {
   const title=show.tmdb?.name||show.tmdb?.title||show.title||"Untitled series",year=(show.tmdb?.first_air_date||show.tmdb?.release_date||"").slice(0,4)||show.year||"",poster=tvPosterUrl(show);
-  return '<article class="movie-card" data-tv-id="'+escapeHtml(show.id)+'" tabindex="0" role="button" aria-label="View details for '+escapeHtml(title)+'"><div class="poster-wrap">'+(poster?'<img src="'+escapeHtml(poster)+'" alt="'+escapeHtml(title)+' poster" loading="lazy">':'<div class="poster-fallback">CINORA</div>')+'<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">'+escapeHtml(title)+'</h3><div class="card-sub"><span>'+escapeHtml(year)+'</span><span class="card-rating">'+(show.episodeCount||0)+' episodes</span></div></div></article>';
+  return '<article class="movie-card" data-tv-id="'+escapeHtml(show.id)+'" tabindex="0" role="button" aria-label="View details for '+escapeHtml(title)+'"><div class="poster-wrap">'+(poster?'<img src="'+escapeHtml(poster)+'" alt="'+escapeHtml(title)+' poster" loading="lazy">':'<div class="poster-fallback">CINEMATE</div>')+'<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">'+escapeHtml(title)+'</h3><div class="card-sub"><span>'+escapeHtml(year)+'</span><span class="card-rating">'+(show.episodeCount||0)+' episodes</span></div></div></article>';
 }
 function tvReleaseDate(show){return show.tmdb?.first_air_date||show.tmdb?.release_date||(show.year&&String(show.year).match(/^\d{4}$/)?String(show.year)+"-01-01":"");}
 const FEATURED_TV_BY_PLATFORM={
@@ -673,7 +673,7 @@ function closeDetails() {
 async function openDetails(id){
   activeMovieId=id;const movie=mediaMovies.find(x=>String(x.id)===String(id));if(!movie)return;
   detailsModal.hidden=false;detailsModal.setAttribute("aria-hidden","false");document.body.classList.add("details-open");
-  const eyebrow=document.querySelector("#detailsEyebrow");if(eyebrow)eyebrow.textContent="CINORA MOVIE COLLECTION";
+  const eyebrow=document.querySelector("#detailsEyebrow");if(eyebrow)eyebrow.textContent="CINEMATE MOVIE COLLECTION";
   detailsTitle.textContent=movie.title;detailsMeta.textContent=[movie.year,movie.sources.length+" FS Plus files"].filter(Boolean).join(" · ");detailsOverview.textContent="Loading movie information…";detailsBackdrop.style.backgroundImage="none";
   const sources=movie.sources.slice().sort((a,b)=>(parseInt(b.quality)||0)-(parseInt(a.quality)||0));
   if(sources[0]){detailsDownload.href="#";detailsDownload.dataset.sourceId=sources[0].id;detailsDownload.dataset.sourceUrl=sources[0].directUrl;detailsDownload.dataset.movieTitle=movie.title;detailsDownload.hidden=false;detailsDownload.textContent="▶ Play movie";}
