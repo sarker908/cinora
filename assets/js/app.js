@@ -555,32 +555,6 @@ function setupAudioTrackPicker() {
   if(tracks.addEventListener)tracks.addEventListener("change",audioTrackListener);
 }
 async function loadPlayerSubtitles(){if(subtitleControl)subtitleControl.hidden=true;}
-function downloadVLCPlaylist(){
-  if(!activePlayerSource?.url)return;
-  const title=(playerTitle?.textContent||"Cinora").replace(/[\r\n]+/g," ").trim();
-  const playlist="#EXTM3U\n#EXTINF:-1,"+title+"\n"+activePlayerSource.url+"\n";
-  const blob=new Blob([playlist],{type:"audio/x-mpegurl;charset=utf-8"});
-  const objectUrl=URL.createObjectURL(blob),link=document.createElement("a");
-  link.href=objectUrl;link.download=(title||"Cinora").replace(/[\\/:*?"<>|]+/g,"_")+".m3u";
-  document.body.appendChild(link);link.click();link.remove();
-  setTimeout(()=>URL.revokeObjectURL(objectUrl),1500);
-}
-function playInBrowser(){
-  if(!activePlayerSource?.url||!moviePlayer)return;
-  const panel=document.querySelector("#vlcHandoff");if(panel)panel.hidden=true;
-  moviePlayer.hidden=false;moviePlayer.addEventListener("loadedmetadata",setupAudioTrackPicker,{once:true});
-  moviePlayer.removeAttribute("crossorigin");moviePlayer.src=activePlayerSource.url;moviePlayer.load();
-  const attempt=moviePlayer.play();if(attempt&&attempt.catch)attempt.catch(()=>{});
-}
-function openAndroidVLC(streamUrl){
-  const media=new URL(streamUrl);
-  const fallback="https://play.google.com/store/apps/details?id=org.videolan.vlc";
-  const intent="intent://"+media.host+media.pathname+media.search+media.hash+
-    "#Intent;scheme="+media.protocol.slice(0,-1)+
-    ";package=org.videolan.vlc;type=video/*"+
-    ";S.browser_fallback_url="+encodeURIComponent(fallback)+";end";
-  window.location.href=intent;
-}
 function startPlayer(sourceId,title,fileName,type,sourceUrl){
   if(!moviePlayer||!playerModal)return;
   const direct=directMediaUrl(sourceUrl,type);
