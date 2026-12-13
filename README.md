@@ -1,6 +1,6 @@
-# Cinora
+# Cinemate
 
-Cinora is a static movie and TV discovery website. The media catalogue and playback links are built from the FS Plus directory index.
+Cinemate is a static movie and TV discovery website. The media catalogue and playback links are built from the FS Plus directory index.
 
 ## FS Plus media index
 
