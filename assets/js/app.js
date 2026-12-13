@@ -555,6 +555,15 @@ function setupAudioTrackPicker() {
   if(tracks.addEventListener)tracks.addEventListener("change",audioTrackListener);
 }
 async function loadPlayerSubtitles(){if(subtitleControl)subtitleControl.hidden=true;}
+function openAndroidVLC(streamUrl){
+  const media=new URL(streamUrl);
+  const fallback="https://play.google.com/store/apps/details?id=org.videolan.vlc";
+  const intent="intent://"+media.host+media.pathname+media.search+media.hash+
+    "#Intent;scheme="+media.protocol.slice(0,-1)+
+    ";package=org.videolan.vlc;type=video/*"+
+    ";S.browser_fallback_url="+encodeURIComponent(fallback)+";end";
+  window.location.href=intent;
+}
 function startPlayer(sourceId,title,fileName,type,sourceUrl){
   if(!moviePlayer||!playerModal)return;
   const direct=directMediaUrl(sourceUrl,type);
