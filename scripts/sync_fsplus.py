@@ -9,7 +9,7 @@ from pathlib import Path
 BASE="https://fs.plus.net.bd/"
 ROOTS=("Movies/","TV-Series/")
 EXTS={".mp4",".mkv",".m4v",".webm",".avi",".mov",".ts"}
-UA="CinoraFSPlusIndexer/1.0 (+https://github.com/sarker908/cinora)"
+UA="CinemateFSPlusIndexer/1.0 (+https://github.com/sarker908/cinora)"
 TIMEOUT=22; RETRIES=4; WORKERS=5; MAX_SECONDS=6600; MAX_DIRS=30000; MAX_BYTES=8*1024*1024
 OUTPUT=Path(__file__).resolve().parents[1]/"data"/"fsplus.json"
 YEAR=re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
