@@ -369,6 +369,14 @@ function featuredTVGroups(){
 function featuredTVShows(platform){
   return featuredTVGroups().find(group=>group.platform===platform)?.shows||[];
 }
+function sortTVOTTFirst(shows){
+  const featuredIds=new Set(featuredTVGroups().flatMap(group=>group.shows.map(show=>String(show.id))));
+  return shows.sort((a,b)=>{
+    const priority=Number(featuredIds.has(String(b.id)))-Number(featuredIds.has(String(a.id)));
+    if(priority)return priority;
+    return (Date.parse(b.addedAt||"")||0)-(Date.parse(a.addedAt||"")||0)||(Date.parse(tvReleaseDate(b))||0)-(Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"});
+  });
+}
 const TV_GENRES={10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics",37:"Western"};
 let activeTVGenreName=null,activeTVPlatformName=null;
 function tvGenreNames(show){
@@ -395,7 +403,7 @@ function openTVGenreModal(name){
   const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");
   if(!modal||!grid)return;
   const pool=name==="Recently Added"?mediaShows.filter(show=>Date.parse(show.addedAt||"")):(name==="Other Shows"||name==="All Shows"||name==="Genre Pending")?mediaShows.filter(show=>!tvGenreNames(show).length):mediaShows.filter(show=>tvGenreNames(show).includes(name));
-  const items=pool.sort((a,b)=>(Date.parse(b.addedAt||"")||Date.parse(tvReleaseDate(b))||0)-(Date.parse(a.addedAt||"")||Date.parse(tvReleaseDate(a))||0));
+  const items=sortTVOTTFirst(pool);
   // Background metadata refreshes call this repeatedly; only rebuild the grid when its contents changed.
   const signature=name+"|"+items.map(show=>show.id).join(",");
   if(!modal.hidden&&grid.dataset.tvSignature===signature)return;
@@ -439,7 +447,7 @@ function renderTVShelves(){
     key:"ott:"+group.platform,
     html:tvShelfMarkup(group.platform,group.shows,"tv-ott-shelf",true)
   }));
-  const sortNewest=shows=>shows.sort((a,b)=>(Date.parse(b.addedAt||"")||0)-(Date.parse(a.addedAt||"")||0)||(Date.parse(tvReleaseDate(b))||0)-(Date.parse(tvReleaseDate(a))||0)||a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
+  const sortNewest=sortTVOTTFirst;
   const genres=new Map(),unclassified=[];
   for(const show of mediaShows){
     const names=tvGenreNames(show);
