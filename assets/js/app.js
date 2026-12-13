@@ -379,7 +379,11 @@ function sortTVOTTFirst(shows){
 }
 const TV_GENRES={10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics",37:"Western"};
 let activeTVGenreName=null,activeTVPlatformName=null;
+function isOtherOnlyTVShow(show){
+  return show?.excludeFromGenres===true||/^TV-Series\/Pakistani-TV-Series(?:\/|$)/i.test(String(show?.sourceDirectory||"").replace(/\\/g,"/"));
+}
 function tvGenreNames(show){
+  if(isOtherOnlyTVShow(show))return [];
   const tmdb=show.tmdb;if(!tmdb)return [];
   const names=Array.isArray(tmdb.genres)?tmdb.genres.map(g=>typeof g==="string"?g:g?.name).filter(Boolean):[];
   const ids=Array.isArray(tmdb.genre_ids)?tmdb.genre_ids:Array.isArray(tmdb.genres)?tmdb.genres.map(g=>g?.id).filter(Boolean):[];
@@ -402,7 +406,7 @@ function openTVGenreModal(name){
   activeTVGenreName=name;
   const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");
   if(!modal||!grid)return;
-  const pool=name==="Recently Added"?mediaShows.filter(show=>Date.parse(show.addedAt||"")):(name==="Other Shows"||name==="All Shows"||name==="Genre Pending")?mediaShows.filter(show=>!tvGenreNames(show).length):mediaShows.filter(show=>tvGenreNames(show).includes(name));
+  const pool=name==="Recently Added"?mediaShows.filter(show=>Date.parse(show.addedAt||"")):(name==="Other Shows"||name==="All Shows"||name==="Genre Pending")?mediaShows.filter(show=>name==="All Shows"||isOtherOnlyTVShow(show)||!tvGenreNames(show).length):mediaShows.filter(show=>!isOtherOnlyTVShow(show)&&tvGenreNames(show).includes(name));
   const items=sortTVOTTFirst(pool);
   // Background metadata refreshes call this repeatedly; only rebuild the grid when its contents changed.
   const signature=name+"|"+items.map(show=>show.id).join(",");
@@ -451,7 +455,7 @@ function renderTVShelves(){
   const genres=new Map(),unclassified=[];
   for(const show of mediaShows){
     const names=tvGenreNames(show);
-    if(!names.length)unclassified.push(show);
+    if(isOtherOnlyTVShow(show)||!names.length)unclassified.push(show);
     for(const genre of names){if(!genres.has(genre))genres.set(genre,[]);genres.get(genre).push(show);}
   }
   const genreSections=[...genres.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([name,shows])=>({key:"genre:"+name,html:tvShelfMarkup(name,sortNewest(shows),"")}));
