@@ -469,3 +469,5 @@ body.genre-open{overflow:hidden}
 .vlc-handoff-actions .button{min-height:42px;padding:10px 15px;cursor:pointer}
 .vlc-handoff-note{margin:18px 0 0!important;font-size:10px!important;color:#858585!important}
 @media(max-width:620px){.vlc-handoff{padding:27px 18px}.vlc-handoff h3{font-size:21px}.vlc-handoff p{font-size:12px}.vlc-handoff-actions{flex-direction:column}.vlc-handoff-actions .button{width:100%}}
+
+#moviePlayer[hidden]{display:none!important}
