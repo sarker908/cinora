@@ -449,3 +449,8 @@ body.genre-open{overflow:hidden}
 /* OTT shelf clarification */
 .platform-note{margin:-4px 0 10px;color:#929292;font-size:11px;line-height:1.5}
 .tv-platform-shelf .shelf-heading h3{letter-spacing:-.25px}
+
+/* TV: browse by genre */
+.tv-browse-heading{margin:14px 0 -6px;padding-top:26px;border-top:1px solid var(--line,rgba(255,255,255,.09))}
+.tv-browse-heading h2{margin:0;font:700 22px var(--display);letter-spacing:-.4px}
+@media(max-width:620px){.tv-browse-heading h2{font-size:18px}}
