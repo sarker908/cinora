@@ -142,7 +142,7 @@ class TmdbClient:
     def get(self, path, **params):
         """GET a TMDB path. Returns parsed JSON, or None for 404. Raises on auth/transport failure."""
         query = dict(params)
-        headers = {"Accept": "application/json", "User-Agent": "cinora-index-scanner"}
+        headers = {"Accept": "application/json", "User-Agent": "cinemate-index-scanner"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         else:
