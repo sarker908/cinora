@@ -163,10 +163,18 @@ def git_publish(path):
             raise RuntimeError("could not publish checkpoint after 8 push attempts")
         time.sleep(min(2 ** attempt, 20))
 
+def is_excluded_pakistani(source_directory):
+    normalized=str(source_directory or "").replace("\\", "/")
+    return re.match(r"(?i)^TV-Series/Pakistani-TV-Series(?:/|$)", normalized) is not None
+
+def is_excluded_pakistani_url(url):
+    path=urllib.parse.unquote(urllib.parse.urlsplit(url).path).lstrip("/")
+    return is_excluded_pakistani(path)
+
 def merge_progress(old,new):
     merged={}
     for row in old.get("movies",[])+old.get("episodes",[])+new.get("movies",[])+new.get("episodes",[]):
-        if "showTitle" in row or keep_movie(row):
+        if not is_excluded_pakistani(row.get("sourceDirectory", "")) and ("showTitle" in row or keep_movie(row)):
             row.setdefault("addedAt","1970-01-01T00:00:00Z")
             merged[row["directUrl"]]=row
     movies=sorted((x for x in merged.values() if "showTitle" not in x),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold()))
@@ -176,7 +184,7 @@ def merge_progress(old,new):
     return result
 
 def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
-    started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/Pakistani-TV-Series/","TV-Series/","Movies/")];seen=set();movies={};episodes={};errors=[];last_checkpoint=0
+    started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")];seen=set();movies={};episodes={};errors=[];last_checkpoint=0
     def snapshot(complete):
         data={"schemaVersion":1,"complete":complete,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":len(errors)},"movies":list(movies.values()),"episodes":list(episodes.values()),"scanErrors":errors[:100]}
         if not complete and output.exists():
@@ -198,7 +206,7 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
             # parent directory, not in network-response completion order.
             for u in batch:
                 try:
-                    ds,fs,ps=list_page(u,futures[u].result());queue.extend(x for x in ds+ps if x not in seen and x not in queue)
+                    ds,fs,ps=list_page(u,futures[u].result());queue.extend(x for x in ds+ps if not is_excluded_pakistani_url(x) and x not in seen and x not in queue)
                     for v in fs:
                         if "/TV-Series/" in urllib.parse.unquote(urllib.parse.urlsplit(v).path):
                             e=episode(v)
