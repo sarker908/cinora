@@ -1,4 +1,4 @@
-# Legacy Cinora API Worker
+# Legacy Cinemate API Worker
 
 This Worker is retained for legacy/backend functionality and is not part of the new FS Plus scanning or direct-playback path.
 
