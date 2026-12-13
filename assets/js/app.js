@@ -530,9 +530,10 @@ function clearPlayerTracks() {
   if(subtitleControl)subtitleControl.hidden=true;
 }
 function closePlayer() {
-  if (moviePlayer) { moviePlayer.pause(); moviePlayer.removeAttribute("src"); moviePlayer.load(); }
+  if (moviePlayer) { moviePlayer.pause(); moviePlayer.removeAttribute("src"); moviePlayer.load(); moviePlayer.hidden=false; }
   activePlayerSource=null;
   clearPlayerTracks();
+  const panel=document.querySelector("#vlcHandoff");if(panel)panel.hidden=true;
   if (playerModal) playerModal.hidden = true;
   document.body.classList.remove("player-open");
 }
@@ -554,17 +555,34 @@ function setupAudioTrackPicker() {
   if(tracks.addEventListener)tracks.addEventListener("change",audioTrackListener);
 }
 async function loadPlayerSubtitles(){if(subtitleControl)subtitleControl.hidden=true;}
+function downloadVLCPlaylist(){
+  if(!activePlayerSource?.url)return;
+  const title=(playerTitle?.textContent||"Cinora").replace(/[\r\n]+/g," ").trim();
+  const playlist="#EXTM3U\n#EXTINF:-1,"+title+"\n"+activePlayerSource.url+"\n";
+  const blob=new Blob([playlist],{type:"audio/x-mpegurl;charset=utf-8"});
+  const objectUrl=URL.createObjectURL(blob),link=document.createElement("a");
+  link.href=objectUrl;link.download=(title||"Cinora").replace(/[\\/:*?"<>|]+/g,"_")+".m3u";
+  document.body.appendChild(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(objectUrl),1500);
+}
+function playInBrowser(){
+  if(!activePlayerSource?.url||!moviePlayer)return;
+  const panel=document.querySelector("#vlcHandoff");if(panel)panel.hidden=true;
+  moviePlayer.hidden=false;moviePlayer.addEventListener("loadedmetadata",setupAudioTrackPicker,{once:true});
+  moviePlayer.removeAttribute("crossorigin");moviePlayer.src=activePlayerSource.url;moviePlayer.load();
+  const attempt=moviePlayer.play();if(attempt&&attempt.catch)attempt.catch(()=>{});
+}
 function startPlayer(sourceId,title,fileName,type,sourceUrl){
   if(!moviePlayer||!playerModal)return;
   const direct=directMediaUrl(sourceUrl,type);
-  // Keep the selected title's details layer mounted underneath the player.
   closePlayer();clearPlayerTracks();
   if(!direct){const note=document.querySelector("#playerError");if(note){note.hidden=false;note.textContent="This media link is invalid or outside the FS Plus media folders.";}playerModal.hidden=false;document.body.classList.add("player-open");return;}
   activePlayerSource={id:String(sourceId||direct),type,url:direct};playerTitle.textContent=title+(fileName?" · "+fileName:"");
-  const note=document.querySelector("#playerError");if(note){note.hidden=true;note.textContent="Playback failed. This format may not be supported by your browser, or the FS Plus file may be unavailable.";}
-  moviePlayer.addEventListener("loadedmetadata",setupAudioTrackPicker,{once:true});moviePlayer.removeAttribute("crossorigin");moviePlayer.src=direct;
-  playerModal.hidden=false;document.body.classList.add("player-open");moviePlayer.load();
-  const attempt=moviePlayer.play();if(attempt&&attempt.catch)attempt.catch(()=>{});
+  const note=document.querySelector("#playerError");if(note)note.hidden=true;
+  moviePlayer.pause();moviePlayer.removeAttribute("src");moviePlayer.hidden=true;
+  const panel=document.querySelector("#vlcHandoff");if(panel)panel.hidden=false;
+  playerModal.hidden=false;document.body.classList.add("player-open");
+  downloadVLCPlaylist();
 }
 function playSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"movie",url);}
 function playTvSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"tv",url);}
@@ -638,6 +656,8 @@ detailsLower?.addEventListener("click",event=>{
   playSource(button.dataset.sourceId,button.dataset.movieTitle,button.dataset.fileName,button.dataset.sourceUrl);
 });
 document.querySelector("#closePlayer")?.addEventListener("click",closePlayer);
+document.querySelector("#downloadVlcPlaylist")?.addEventListener("click",downloadVLCPlaylist);
+document.querySelector("#playInBrowser")?.addEventListener("click",playInBrowser);
 audioSelect?.addEventListener("change",()=>{const tracks=moviePlayer?.audioTracks,index=Number(audioSelect.value);if(!tracks||!Number.isInteger(index))return;for(let i=0;i<tracks.length;i++)tracks[i].enabled=i===index;});
 subtitleSelect?.addEventListener("change",()=>{const wanted=subtitleSelect.value;const nodes=[...(moviePlayer?.querySelectorAll("track")||[])];nodes.forEach((node,index)=>{if(moviePlayer.textTracks[index])moviePlayer.textTracks[index].mode=wanted&&node.dataset.file===wanted?"showing":"disabled";});});
 playerModal?.addEventListener("click",event=>{if(event.target===playerModal)closePlayer();});
