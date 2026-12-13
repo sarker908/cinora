@@ -51,7 +51,7 @@ def main():
             match=re.search(r"\[tmdb-(\d+)\]",str(ep.get("sourceDirectory") or ep.get("directUrl") or ""),re.I)
             if match:tmdb_id=match.group(1);break
         shows.append({"id":sid,"title":first.get("showTitle","Untitled"),"year":first.get("showYear") or "","episodeCount":len(rows),"seasonNumbers":seasons,"addedAt":latest,"tmdbId":tmdb_id})
-    flush();shows.sort(key=lambda s:(s["title"].casefold(),str(s["year"])))
+    flush()  # Keep the source-folder discovery order (top to bottom).
     tv_name="fsplus-tv-shows.json";(out/tv_name).write_bytes(encode(shows))
     manifest={k:v for k,v in data.items() if k not in ("movies","episodes","scanErrors")}
     manifest.update({"schemaVersion":2,"chunks":{"movies":movie_files},"tvShows":tv_name,"showChunks":show_chunks,"chunkStats":{"movieFiles":len(movie_files),"episodeFiles":chunk_no-1,"movieRows":len(movies),"episodeRows":len(episodes),"showRows":len(shows)}})
