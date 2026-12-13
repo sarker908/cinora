@@ -193,11 +193,12 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
             u=queue.pop(0)
             if u not in seen:seen.add(u);batch.append(u)
         with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            fut={pool.submit(get_html,u):u for u in batch}
-            for f in concurrent.futures.as_completed(fut):
-                u=fut[f]
+            futures={u:pool.submit(get_html,u) for u in batch}
+            # Process completed listings in the same order they appeared in the
+            # parent directory, not in network-response completion order.
+            for u in batch:
                 try:
-                    ds,fs,ps=list_page(u,f.result());queue.extend(x for x in ds+ps if x not in seen and x not in queue)
+                    ds,fs,ps=list_page(u,futures[u].result());queue.extend(x for x in ds+ps if x not in seen and x not in queue)
                     for v in fs:
                         if "/TV-Series/" in urllib.parse.unquote(urllib.parse.urlsplit(v).path):
                             e=episode(v)
@@ -209,7 +210,7 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
         if len(seen)-last_checkpoint>=checkpoint_every and (movies or episodes):snapshot(False);last_checkpoint=len(seen)
     if errors:raise RuntimeError(f"{len(errors)} directory listing errors; last checkpoint preserved")
     if not movies and not episodes:raise RuntimeError("zero media files discovered; last index preserved")
-    data={"schemaVersion":1,"complete":True,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":0},"movies":sorted((x for x in movies.values() if keep_movie(x)),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold())),"episodes":sorted(episodes.values(),key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"],x["fileName"].casefold())),"scanErrors":[]}
+    data={"schemaVersion":1,"complete":True,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":0},"movies":sorted((x for x in movies.values() if keep_movie(x)),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold())),"episodes":list(episodes.values()),"scanErrors":[]}
     publish(data,output)
     if git_publish_enabled:git_publish(output)
     print(json.dumps({"checkpoint":True,"complete":True,**data["stats"]}),flush=True)
