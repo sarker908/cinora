@@ -176,7 +176,7 @@ def merge_progress(old,new):
     return result
 
 def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
-    started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ROOTS];seen=set();movies={};episodes={};errors=[];last_checkpoint=0
+    started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")];seen=set();movies={};episodes={};errors=[];last_checkpoint=0
     def snapshot(complete):
         data={"schemaVersion":1,"complete":complete,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":len(errors)},"movies":list(movies.values()),"episodes":list(episodes.values()),"scanErrors":errors[:100]}
         if not complete and output.exists():
