@@ -572,6 +572,15 @@ function playInBrowser(){
   moviePlayer.removeAttribute("crossorigin");moviePlayer.src=activePlayerSource.url;moviePlayer.load();
   const attempt=moviePlayer.play();if(attempt&&attempt.catch)attempt.catch(()=>{});
 }
+function openAndroidVLC(streamUrl){
+  const media=new URL(streamUrl);
+  const fallback="https://play.google.com/store/apps/details?id=org.videolan.vlc";
+  const intent="intent://"+media.host+media.pathname+media.search+media.hash+
+    "#Intent;scheme="+media.protocol.slice(0,-1)+
+    ";package=org.videolan.vlc;type=video/*"+
+    ";S.browser_fallback_url="+encodeURIComponent(fallback)+";end";
+  window.location.href=intent;
+}
 function startPlayer(sourceId,title,fileName,type,sourceUrl){
   if(!moviePlayer||!playerModal)return;
   const direct=directMediaUrl(sourceUrl,type);
@@ -579,10 +588,16 @@ function startPlayer(sourceId,title,fileName,type,sourceUrl){
   if(!direct){const note=document.querySelector("#playerError");if(note){note.hidden=false;note.textContent="This media link is invalid or outside the FS Plus media folders.";}playerModal.hidden=false;document.body.classList.add("player-open");return;}
   activePlayerSource={id:String(sourceId||direct),type,url:direct};playerTitle.textContent=title+(fileName?" · "+fileName:"");
   const note=document.querySelector("#playerError");if(note)note.hidden=true;
-  moviePlayer.pause();moviePlayer.removeAttribute("src");moviePlayer.hidden=true;
-  const panel=document.querySelector("#vlcHandoff");if(panel)panel.hidden=false;
-  playerModal.hidden=false;document.body.classList.add("player-open");
-  downloadVLCPlaylist();
+  if(/Android/i.test(navigator.userAgent)){
+    playerModal.hidden=true;document.body.classList.remove("player-open");
+    openAndroidVLC(direct);
+    return;
+  }
+  const panel=document.querySelector("#vlcHandoff");if(panel)panel.hidden=true;
+  moviePlayer.hidden=false;moviePlayer.addEventListener("loadedmetadata",setupAudioTrackPicker,{once:true});
+  moviePlayer.removeAttribute("crossorigin");moviePlayer.src=direct;
+  playerModal.hidden=false;document.body.classList.add("player-open");moviePlayer.load();
+  const attempt=moviePlayer.play();if(attempt&&attempt.catch)attempt.catch(()=>{});
 }
 function playSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"movie",url);}
 function playTvSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"tv",url);}
@@ -656,7 +671,7 @@ detailsLower?.addEventListener("click",event=>{
   playSource(button.dataset.sourceId,button.dataset.movieTitle,button.dataset.fileName,button.dataset.sourceUrl);
 });
 document.querySelector("#closePlayer")?.addEventListener("click",closePlayer);
-document.querySelector("#downloadVlcPlaylist")?.addEventListener("click",downloadVLCPlaylist);
+
 document.querySelector("#playInBrowser")?.addEventListener("click",playInBrowser);
 audioSelect?.addEventListener("change",()=>{const tracks=moviePlayer?.audioTracks,index=Number(audioSelect.value);if(!tracks||!Number.isInteger(index))return;for(let i=0;i<tracks.length;i++)tracks[i].enabled=i===index;});
 subtitleSelect?.addEventListener("change",()=>{const wanted=subtitleSelect.value;const nodes=[...(moviePlayer?.querySelectorAll("track")||[])];nodes.forEach((node,index)=>{if(moviePlayer.textTracks[index])moviePlayer.textTracks[index].mode=wanted&&node.dataset.file===wanted?"showing":"disabled";});});
