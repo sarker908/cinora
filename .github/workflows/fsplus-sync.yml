@@ -165,6 +165,26 @@ jobs:
             echo "No index changes to publish."
           else
             git commit -m "chore: publish chunked FS Plus index"
-            git push origin HEAD:main
+
+            # Rebase the generated index commit onto the newest main branch.
+            # Retry if another commit lands between fetch and push. Never force-push.
+            for attempt in 1 2 3; do
+              git fetch origin main
+              if ! git rebase origin/main; then
+                git rebase --abort || true
+                echo "::error::Could not safely rebase the generated index onto main. No remote changes were overwritten."
+                exit 1
+              fi
+
+              if git push origin HEAD:main; then
+                echo "Published FS Plus index successfully."
+                exit 0
+              fi
+
+              echo "Push attempt $attempt was rejected. Fetching the newest main and retrying..."
+            done
+
+            echo "::error::Could not publish after 3 safe push attempts. No force-push was used."
+            exit 1
           fi
 # Restart scanner: 2026-12-12
