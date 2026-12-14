@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Add TMDB genres, posters and ratings to the movie catalogue at scan time.
+
+Runs after the scanner and before the catalogue is split into chunks. It reads
+data/fsplus.json and stores a small `tmdb` object on every movie row it can identify,
+so the website can build movie genre shelves without asking the metadata worker about
+each of the ~15,000 movies on every visit.
+
+* Movies are grouped exactly like the website groups them (title + year).
+* A [tmdb-ID] tag in the folder path is looked up by ID; every other movie is searched
+  by cleaned title and year, and only an exact title match with a release year within
+  one year is accepted. Movies that cannot be identified simply get no `tmdb`.
+* The previously published movie chunks act as a cache, so a normal run only looks up
+  new movies. A run that hits its time limit keeps what it found and continues next run.
+* Credentials come from TMDB_API_READ_ACCESS_TOKEN (preferred) or TMDB_API_KEY. Without
+  them the script does nothing and exits 0.
+* TMDB failures never remove existing metadata and never block publishing.
+
+Usage:
+  python scripts/enrich_movies_tmdb.py --previous previous-movies/
+  python scripts/enrich_movies_tmdb.py --self-test
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime as dt
+import json
+import os
+import re
+import sys
+import threading
+import time
+import unicodedata
+import urllib.parse
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from enrich_tv_tmdb import AuthError, Aborted, TmdbClient, clean_title, norm, parse_year  # noqa: E402  (shared helpers)
+
+DEFAULT_API_BASE = "https://api.themoviedb.org/3"
+FOLDER_ID = re.compile(r"\[tmdb(?:id)?-(\d+)\]", re.IGNORECASE)
+
+
+def group_key(title, year) -> str:
+    """Same grouping key the website uses (letters and digits only, plus year)."""
+    text = unicodedata.normalize("NFKD", str(title or "")).lower()
+    text = re.sub(r"[\u0300-\u036f]", "", text)
+    return re.sub(r"[^a-z0-9]+", "", text) + "|" + str(year or "")
+
+
+def compact_movie(raw: dict) -> dict:
+    """Keep only what the movie shelves and cards read (genre names come from ids)."""
+    genre_objects = [g for g in raw.get("genres") or [] if isinstance(g, dict) and isinstance(g.get("id"), int)]
+    ids = [g["id"] for g in genre_objects] or [i for i in raw.get("genre_ids") or [] if isinstance(i, int)]
+    out = {"id": int(raw["id"]), "title": str(raw.get("title") or raw.get("original_title") or "")}
+    for key in ("release_date", "poster_path", "backdrop_path"):
+        if raw.get(key):
+            out[key] = str(raw[key])
+    if raw.get("vote_average"):
+        out["vote_average"] = round(float(raw["vote_average"]), 1)
+    if ids:
+        out["genre_ids"] = ids
+    return out
+
+
+def build_groups(movies):
+    """Group rows like the website does. Returns {key: {rows, title, year, tmdbId, ids}}."""
+    groups = {}
+    for row in movies:
+        key = group_key(row.get("title"), row.get("year"))
+        if key.startswith("|"):  # title has no Latin letters/digits: never merge unrelated movies
+            key = "title:" + str(row.get("title")) + key
+        group = groups.setdefault(key, {"rows": [], "title": row.get("title"), "year": row.get("year"), "tmdbId": "", "ids": set()})
+        group["rows"].append(row)
+        group["ids"].add(str(row.get("id")))
+        if not group["tmdbId"]:
+            match = FOLDER_ID.search(urllib.parse.unquote(str(row.get("sourceDirectory") or row.get("directUrl") or "")))
+            if match:
+                group["tmdbId"] = match.group(1)
+    return groups
+
+
+def find_override(overrides: dict, key: str, group: dict):
+    """Overrides map a group key, a row id, 'Title (Year)' or the title to a TMDB movie id."""
+    candidates = [key, *sorted(group["ids"]), f"{group['title']} ({group['year']})", str(group["title"])]
+    for candidate in candidates:
+        if candidate in overrides:
+            return int(overrides[candidate])
+    return None
+
+
+def search_movie(client: TmdbClient, group: dict):
+    title = clean_title(group.get("title"))
+    year = parse_year(group.get("year"))
+    wanted = {norm(title), norm(group.get("title"))} - {""}
+    if not wanted:
+        return None
+
+    def accepts(result):
+        names = {norm(result.get("title")), norm(result.get("original_title"))} - {""}
+        if not names & wanted:
+            return False
+        result_year = parse_year(result.get("release_date"))
+        return not (year and result_year and abs(year - result_year) > 1)
+
+    for use_year in ([True, False] if year else [False]):
+        params = {"query": title, "include_adult": "false", "language": "en-US", "page": 1}
+        if use_year:
+            params["year"] = year
+        data = client.get("/search/movie", **params) or {}
+        matches = [item for item in data.get("results") or [] if isinstance(item, dict) and item.get("id") and accepts(item)]
+        if matches:
+            return compact_movie(max(matches, key=lambda item: item.get("popularity") or 0))
+    return None
+
+
+def lookup_movie(client: TmdbClient, group: dict, override=None):
+    """Return (compact tmdb or None, method). Raises on auth/transport errors."""
+    candidates = []
+    if override:
+        candidates.append(("override", str(override)))
+    if group.get("tmdbId"):
+        candidates.append(("folder-id", str(group["tmdbId"])))
+    for method, tmdb_id in candidates:
+        raw = client.get(f"/movie/{urllib.parse.quote(tmdb_id)}", language="en-US")
+        if raw and raw.get("id"):
+            return compact_movie(raw), method
+    found = search_movie(client, group)
+    return (found, "search") if found else (None, "none")
+
+
+def load_previous(directory) -> dict:
+    """Map group key -> {"tmdb": dict or None, "checked": 'YYYY-MM-DD' or None} from published chunks.
+
+    A row with "tmdb": null records "looked up, no match" so misses are not searched every run.
+    """
+    cache = {}
+    if not directory:
+        return cache
+    for path in sorted(Path(directory).glob("fsplus-movies-*.json")):
+        try:
+            rows = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or "tmdb" not in row:
+                continue
+            key = group_key(row.get("title"), row.get("year"))
+            if key.startswith("|"):
+                key = "title:" + str(row.get("title")) + key
+            if isinstance(row["tmdb"], dict):
+                cache[key] = {"tmdb": row["tmdb"], "checked": None}  # a hit always wins
+            elif key not in cache:
+                cache[key] = {"tmdb": None, "checked": row.get("tmdbCheckedAt")}
+    return cache
+
+
+def recently_checked(checked, today: dt.date, days: int) -> bool:
+    try:
+        return (today - dt.date.fromisoformat(str(checked))).days < days
+    except ValueError:
+        return False
+
+
+def apply_result(group: dict, tmdb, checked=None):
+    for row in group["rows"]:
+        row["tmdb"] = tmdb
+        if tmdb is None and checked:
+            row["tmdbCheckedAt"] = checked
+
+
+def enrich(groups, previous, overrides, client, today=None, workers=6, max_lookups=25000, error_limit=25, deadline=None,
+           refresh=False, miss_retry_days=14, log=print):
+    """Fill row['tmdb'] on every row of each group. Returns a stats dict."""
+    today = today or dt.datetime.now(dt.timezone.utc).date()
+    stats = {"reused": 0, "misses-skipped": 0, "folder-id": 0, "override": 0, "search": 0, "none": 0, "errors": 0,
+             "deferred": 0, "stale-kept": 0, "aborted": 0}
+    pending = []
+    for key, group in groups.items():
+        forced = find_override(overrides, key, group)
+        old = previous.get(key)
+        if old and not refresh:
+            if old["tmdb"] and (forced is None or old["tmdb"].get("id") == forced):
+                apply_result(group, old["tmdb"])
+                stats["reused"] += 1
+                continue
+            if old["tmdb"] is None and forced is None and not group["tmdbId"] and recently_checked(old["checked"], today, miss_retry_days):
+                apply_result(group, None, old["checked"])
+                stats["misses-skipped"] += 1
+                continue
+        pending.append((key, group, forced, old))
+
+    def keep_previous(group, old):
+        if old:
+            apply_result(group, old["tmdb"], old["checked"])
+
+    if len(pending) > max_lookups:
+        for key, group, _, old in pending[max_lookups:]:
+            keep_previous(group, old)
+            stats["deferred"] += 1
+        pending = pending[:max_lookups]
+
+    abort = threading.Event()
+    failure_lock = threading.Lock()
+    failures = {"count": 0}
+
+    def work(item):
+        _, group, forced, _ = item
+        if abort.is_set() or (deadline is not None and time.monotonic() > deadline):
+            raise Aborted()
+        try:
+            return lookup_movie(client, group, forced)
+        except AuthError:
+            abort.set()
+            raise
+        except Exception:
+            # Circuit breaker: during a TMDB outage every lookup would retry with backoff.
+            with failure_lock:
+                failures["count"] += 1
+                if failures["count"] >= error_limit:
+                    abort.set()
+            raise
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futures = [pool.submit(work, item) for item in pending]
+        try:
+            for item, future in zip(pending, futures):
+                key, group, _, old = item
+                try:
+                    tmdb, method = future.result()
+                except AuthError:
+                    raise
+                except Exception as error:  # transient TMDB/network problem: keep whatever we had
+                    if isinstance(error, (Aborted, concurrent.futures.CancelledError)):
+                        stats["aborted"] += 1
+                    else:
+                        stats["errors"] += 1
+                        if stats["errors"] <= 10:
+                            log(f"::warning::TMDB lookup failed for {group.get('title')!r}: {error}")
+                    if old:
+                        keep_previous(group, old)
+                        stats["stale-kept"] += 1
+                    continue
+                stats[method] += 1
+                apply_result(group, tmdb, None if tmdb else today.isoformat())
+        except AuthError:
+            for future in futures:
+                future.cancel()
+            raise
+    if stats["aborted"]:
+        log(f"::warning::TMDB lookups stopped early (outage or time limit): {stats['aborted']} movies were not looked up. "
+            "Existing metadata was kept; the next scan continues from here.")
+    return stats
+
+
+def validate_movies(movies):
+    seen = set()
+    for row in movies:
+        url = row.get("directUrl")
+        assert url and url not in seen, f"Duplicate or missing movie URL: {url}"
+        seen.add(url)
+        tmdb = row.get("tmdb")
+        if tmdb is None:
+            if "tmdbCheckedAt" in row:
+                assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(row["tmdbCheckedAt"])), f"Bad tmdbCheckedAt for {url}"
+            continue
+        assert isinstance(tmdb, dict) and isinstance(tmdb.get("id"), int) and tmdb["id"] > 0, f"Bad tmdb id for {url}"
+        assert isinstance(tmdb.get("title"), str), f"Bad tmdb title for {url}"
+        assert all(isinstance(i, int) for i in tmdb.get("genre_ids", [])), f"Bad genre_ids for {url}"
+
+
+def encode(value) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return default
+
+
+def self_test() -> int:
+    """Offline checks with a fake TMDB. No network, no credentials."""
+    assert group_key("Amélie", 2001) == "amelie|2001" and group_key("#Alive", 2020) == "alive|2020" and group_key("", "") == "|"
+    full = compact_movie({"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 7.9876,
+                          "genre_ids": [28, 80], "overview": "dropped", "popularity": 50})
+    assert full == {"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 8.0, "genre_ids": [28, 80]}, full
+    assert compact_movie({"id": 3, "title": "X", "genres": [{"id": 18, "name": "Drama"}]})["genre_ids"] == [18]
+
+    calls = []
+    movies_db = {"/movie/100": {"id": 100, "title": "Folder Movie", "release_date": "2019-05-01", "genres": [{"id": 35, "name": "Comedy"}]},
+                 "/movie/300": {"id": 300, "title": "Override Movie", "release_date": "2000-01-01", "genre_ids": [27]}}
+    searches = {
+        "Noisy Movie": {"results": [
+            {"id": 11, "title": "Noisy Movie", "release_date": "2010-01-01", "genre_ids": [18], "popularity": 99},
+            {"id": 12, "title": "Noisy Movie", "release_date": "2021-02-01", "genre_ids": [28], "popularity": 5},
+            {"id": 13, "title": "Noisy Movie", "release_date": "2020-12-31", "genre_ids": [12], "popularity": 50}]},
+        "Late Result": {"results": []},
+        "Unknown Thing": {"results": [{"id": 21, "title": "Something Else", "release_date": "2021-01-01", "genre_ids": [18]}]},
+    }
+
+    def fake_fetch(url, headers):
+        parsed = urllib.parse.urlparse(url)
+        query = urllib.parse.parse_qs(parsed.query)
+        calls.append((parsed.path, query.get("year", [None])[0]))
+        if parsed.path.startswith("/3/movie/"):
+            body = movies_db.get(parsed.path[2:])
+            return (200, json.dumps(body).encode(), {}) if body else (404, b"{}", {})
+        if parsed.path == "/3/search/movie":
+            title, year = query["query"][0], query.get("year", [None])[0]
+            body = searches.get(title, {"results": []})
+            if title == "Late Result" and year is None:  # only found without the year filter
+                body = {"results": [{"id": 31, "title": "Late Result", "release_date": "2018-06-01", "genre_ids": [53], "popularity": 1}]}
+            return 200, json.dumps(body).encode(), {}
+        return 500, b"{}", {}
+
+    def make_client():
+        return TmdbClient(base="https://tmdb.test/3", token="secret", rps=1000, fetch=fake_fetch, sleep=lambda _s: None)
+
+    def row(i, title, year, directory=""):
+        return {"id": f"r{i}", "title": title, "year": year, "directUrl": f"https://h/{i}.mp4", "sourceDirectory": directory}
+
+    movies = [
+        row(1, "Folder Movie", 2019, "Movies/Asian/2019/Folder Movie (2019) [tmdb-100]"),
+        row(2, "Noisy Movie Dual audio", 2020),
+        row(3, "Noisy Movie Dual audio", 2020),               # second file of the same movie
+        row(4, "Late Result", 2018),
+        row(5, "Unknown Thing", 2021),
+        row(6, "Mystery Title", 2000),
+        row(7, "Wrong Id Movie", 2020, "Movies/x/Wrong Id Movie (2020) [tmdb-999]"),
+        row(8, "বাংলা সিনেমা", 2020),
+        row(9, "আরেকটি ছবি", 2020),
+    ]
+    groups = build_groups(movies)
+    assert len(groups) == 8, f"two files of one movie merge, distinct non-Latin titles stay apart: {len(groups)}"
+    stats = enrich(groups, {}, {"Mystery Title (2000)": 300}, make_client(), today=dt.date(2026, 12, 13), log=lambda *_: None)
+    by_id = {r["id"]: r for r in movies}
+    assert by_id["r1"]["tmdb"]["genre_ids"] == [35], by_id["r1"]
+    assert by_id["r2"]["tmdb"]["id"] == 13 and by_id["r3"]["tmdb"]["id"] == 13, "both files of a movie get the same match"
+    assert by_id["r4"]["tmdb"]["id"] == 31, "retries without the year filter"
+    assert by_id["r5"].get("tmdb") is None and by_id["r5"]["tmdbCheckedAt"] == "2026-12-13", "exact title required; the miss is recorded"
+    assert by_id["r6"]["tmdb"]["id"] == 300, "override wins"
+    assert by_id["r7"].get("tmdb") is None, "unknown id and no title match stays unmatched"
+    assert stats["folder-id"] == 1 and stats["override"] == 1 and stats["search"] == 2, stats
+    validate_movies(movies)
+
+    import tempfile
+    today = dt.date(2026, 12, 13)
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "fsplus-movies-0001.json").write_text(json.dumps(movies), encoding="utf-8")
+        cache = load_previous(tmp)
+    assert sum(1 for v in cache.values() if v["tmdb"]) == 4 and sum(1 for v in cache.values() if v["tmdb"] is None) == 4, cache
+    assert all(r.get("tmdb") is None and r.get("tmdbCheckedAt") for r in movies if r["id"] in ("r5", "r7", "r8", "r9")), "misses are recorded"
+    fresh = [{k: v for k, v in r.items() if k not in ("tmdb", "tmdbCheckedAt")} for r in movies]
+    before = len(calls)
+    stats2 = enrich(build_groups(fresh), cache, {"Mystery Title (2000)": 300}, make_client(), today=today + dt.timedelta(days=3), log=lambda *_: None)
+    assert stats2["reused"] == 4 and stats2["misses-skipped"] == 3, stats2
+    assert len(calls) - before == 3, ("only the movie with a folder id is retried", len(calls) - before)
+    before = len(calls)
+    stats2b = enrich(build_groups([dict(r) for r in fresh]), cache, {"Mystery Title (2000)": 300}, make_client(), today=today + dt.timedelta(days=20), log=lambda *_: None)
+    assert stats2b["reused"] == 4 and stats2b["misses-skipped"] == 0 and len(calls) - before >= 8, (stats2b, len(calls) - before)
+    stats3 = enrich(build_groups([dict(r) for r in fresh]), cache, {}, make_client(), today=today, refresh=True, log=lambda *_: None)
+    assert stats3["reused"] == 0, "--refresh looks everything up again"
+
+    # time limit: stop early and keep previous metadata
+    timed = [row(100 + i, f"Movie {i}", 2020) for i in range(20)]
+    old = {group_key("Movie 0", 2020): {"tmdb": {"id": 1, "title": "Movie 0"}, "checked": None}}
+    stats4 = enrich(build_groups(timed), old, {}, make_client(), workers=1, deadline=time.monotonic() - 1, log=lambda *_: None)
+    assert stats4["aborted"] == 19 and stats4["reused"] == 1, stats4
+    # outage: circuit breaker
+    attempts = {"n": 0}
+
+    def down(url, headers):
+        attempts["n"] += 1
+        raise OSError("network down")
+    broken = TmdbClient(base="https://tmdb.test/3", token="secret", rps=1000, retries=0, fetch=down, sleep=lambda _s: None)
+    many = [row(1000 + i, f"Show {i}", 2020) for i in range(400)]
+    stats5 = enrich(build_groups(many), {}, {}, broken, workers=1, error_limit=5, log=lambda *_: None)
+    assert attempts["n"] <= 10 and stats5["aborted"] >= 390, (attempts, stats5)
+    # bad credentials
+    def unauthorized(url, headers):
+        return 401, b"{}", {}
+    try:
+        enrich(build_groups([row(1, "Any", 2020)]), {}, {}, TmdbClient(base="https://tmdb.test/3", token="x", rps=1000, fetch=unauthorized, sleep=lambda _s: None), log=lambda *_: None)
+        raise SystemExit("expected AuthError")
+    except AuthError:
+        pass
+    print("Movie enrichment self-tests passed")
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--index", type=Path, default=Path("data/fsplus.json"))
+    parser.add_argument("--previous", type=Path, help="directory with the previously published fsplus-movies-*.json (cache)")
+    parser.add_argument("--overrides", type=Path, default=Path("scripts/tmdb_movie_overrides.json"))
+    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--rps", type=float, default=25.0)
+    parser.add_argument("--retries", type=int, default=3)
+    parser.add_argument("--max-lookups", type=int, default=25000)
+    parser.add_argument("--deadline-minutes", type=float, default=25.0, help="stop looking up after this long and continue next run")
+    parser.add_argument("--miss-retry-days", type=int, default=14, help="retry movies TMDB could not identify after this many days")
+    parser.add_argument("--refresh", action="store_true", help="ignore the cache and look every movie up again")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
+
+    token = os.environ.get("TMDB_API_READ_ACCESS_TOKEN", "").strip()
+    api_key = os.environ.get("TMDB_API_KEY", "").strip()
+    if not token and not api_key:
+        print("::notice::TMDB credentials are not configured (secret TMDB_API_READ_ACCESS_TOKEN); "
+              "skipping movie genre enrichment. The site falls back to on-demand lookups.")
+        return 0
+
+    data = read_json(args.index, None)
+    movies = data.get("movies") if isinstance(data, dict) else None
+    if not isinstance(movies, list) or not movies:
+        print(f"::error::{args.index} is missing or has no movies", file=sys.stderr)
+        return 1
+    overrides = read_json(args.overrides, {})
+    overrides = {str(k): v for k, v in overrides.items() if not str(k).startswith("_")} if isinstance(overrides, dict) else {}
+
+    groups = build_groups(movies)
+    previous = load_previous(args.previous)
+    client = TmdbClient(base=os.environ.get("TMDB_API_BASE", DEFAULT_API_BASE), token=token, api_key=api_key, rps=args.rps, retries=args.retries)
+    started = time.monotonic()
+    try:
+        stats = enrich(groups, previous, overrides, client, today=dt.datetime.now(dt.timezone.utc).date(), workers=args.workers, max_lookups=args.max_lookups,
+                       deadline=started + args.deadline_minutes * 60, refresh=args.refresh, miss_retry_days=args.miss_retry_days)
+    except AuthError as error:
+        print(f"::error::{error}. Check the TMDB_API_READ_ACCESS_TOKEN secret. Publishing continues without new movie metadata.")
+        return 1
+
+    try:
+        validate_movies(movies)
+        payload = encode(data)
+    except AssertionError as error:
+        print(f"::error::Enriched movie index failed validation, leaving it unchanged: {error}")
+        return 1
+    temporary = args.index.with_suffix(".json.tmp")
+    temporary.write_bytes(payload)
+    temporary.replace(args.index)
+    matched = sum(1 for group in groups.values() if group["rows"][0].get("tmdb"))
+    print(json.dumps({"movies": len(groups), "movieFiles": len(movies), "withTmdb": matched, "withoutTmdb": len(groups) - matched, **stats,
+                      "requests": client.requests, "seconds": round(time.monotonic() - started, 1)}))
+    if len(groups) - matched:
+        print(f"::notice::{len(groups) - matched} movies have no TMDB match yet and appear under 'Other Movies' on the site.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
