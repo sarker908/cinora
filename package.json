@@ -1,0 +1,23 @@
+{
+  "name": "primary",
+  "version": "1.0.0",
+  "description": "Cinemate is a static movie and TV discovery website. The media catalogue and playback links are built from the FS Plus directory index.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sarker908/cinora.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/sarker908/cinora/issues"
+  },
+  "homepage": "https://github.com/sarker908/cinora#readme",
+  "dependencies": {
+    "@vercel/analytics": "^2.0.1"
+  }
+}
