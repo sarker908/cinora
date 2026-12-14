@@ -586,8 +586,9 @@ async function loadShelves(){
   const genreShelves=genreRows.map(([name,items])=>shelfMarkup(name,items)).join('');
   // Movies TMDB could not identify stay reachable (See all) instead of disappearing.
   const unclassified=releasedMovies.filter(movie=>!movieGenreNames(movie).length);
-  const otherShelf=genreShelves&&unclassified.length?shelfMarkup("Other Movies",unclassified):"";
-  shelves.innerHTML=latestShelf+(genreShelves?genreShelves+otherShelf:'<p class="empty-state genre-loading">Loading movie genres and posters…</p>');
+  const otherShelf=unclassified.length?shelfMarkup("Other Movies",unclassified):"";
+  // Always show movies even when TMDB genre enrichment has not completed or matched yet.
+  shelves.innerHTML=latestShelf+(genreShelves?genreShelves+otherShelf:otherShelf||'<p class="empty-state genre-loading">Loading movie genres and posters…</p>');
   if(libraryCount)libraryCount.textContent=mediaMovies.length.toLocaleString()+" movies"+(mediaIndex?.complete===false?" · scanning…":"");
   if(loadMoreButton)loadMoreButton.hidden=true;
   observeMovieCards(shelves);
