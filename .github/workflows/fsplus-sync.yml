@@ -7,6 +7,8 @@ on:
       - "scripts/split_fsplus.py"
       - "scripts/enrich_tv_tmdb.py"
       - "scripts/tmdb_tv_overrides.json"
+      - "scripts/enrich_movies_tmdb.py"
+      - "scripts/tmdb_movie_overrides.json"
       - ".github/workflows/fsplus-sync.yml"
   schedule:
     - cron: "0 */12 * * *"
@@ -32,8 +34,12 @@ jobs:
         run: |
           python scripts/sync_fsplus.py --self-test
           python scripts/enrich_tv_tmdb.py --self-test
-      - name: Remember previous TV index (TMDB cache)
-        run: cp data/fsplus-tv-shows.json "$RUNNER_TEMP/previous-tv-shows.json" || echo "No previous TV index."
+          python scripts/enrich_movies_tmdb.py --self-test
+      - name: Remember previous TV index and movie chunks (TMDB caches)
+        run: |
+          cp data/fsplus-tv-shows.json "$RUNNER_TEMP/previous-tv-shows.json" || echo "No previous TV index."
+          mkdir -p "$RUNNER_TEMP/previous-movies"
+          cp data/fsplus-movies-*.json "$RUNNER_TEMP/previous-movies/" || echo "No previous movie chunks."
       - name: Scan and progressively publish FS Plus directories
         run: python scripts/sync_fsplus.py --checkpoint-every 200
       - name: Validate final generated index
@@ -49,6 +55,12 @@ jobs:
           assert len(urls)==len(set(urls))
           print("Validated:", d["stats"])
           PY
+      - name: Add TMDB genres to movies
+        continue-on-error: true
+        timeout-minutes: 35
+        env:
+          TMDB_API_READ_ACCESS_TOKEN: ${{ secrets.TMDB_API_READ_ACCESS_TOKEN }}
+        run: python scripts/enrich_movies_tmdb.py --previous "$RUNNER_TEMP/previous-movies"
       - name: Split catalogue into queued static chunks
         run: python scripts/split_fsplus.py
       - name: Add TMDB genres to the TV index
@@ -92,12 +104,21 @@ jobs:
               assert all(isinstance(n, str) and n for n in tmdb.get("genres", [])), f"Bad genres for show {show_id}"
           assert set(manifest["showChunks"]) == set(show_by_id), "showChunks does not cover the TV index exactly"
 
+          movies_with_tmdb = 0
           for name in movie_files:
               path = root / name
               assert path.is_file(), f"Missing movie chunk: {name}"
               assert path.stat().st_size <= max_bytes, f"Movie chunk exceeds 2 MiB: {name}"
               rows = json.loads(path.read_text(encoding="utf-8"))
               assert isinstance(rows, list), f"Movie chunk is not a JSON array: {name}"
+              for row in rows:
+                  movie_tmdb = row.get("tmdb")
+                  if movie_tmdb is None:
+                      continue
+                  assert isinstance(movie_tmdb, dict) and isinstance(movie_tmdb.get("id"), int) and movie_tmdb["id"] > 0, f"Bad TMDB id for movie {row.get('directUrl')}"
+                  assert isinstance(movie_tmdb.get("title"), str), f"Bad TMDB title for movie {row.get('directUrl')}"
+                  assert all(isinstance(i, int) for i in movie_tmdb.get("genre_ids", [])), f"Bad genre_ids for movie {row.get('directUrl')}"
+                  movies_with_tmdb += 1
 
           actual_counts = {show_id: 0 for show_id in show_by_id}
           referenced_chunks = set()
@@ -132,6 +153,7 @@ jobs:
               "episodes": total_episodes,
               "episodeChunks": len(episode_files),
               "movieChunks": len(movie_files),
+              "moviesWithTmdb": movies_with_tmdb,
           })
           PY
       - name: Publish completed chunked index once
