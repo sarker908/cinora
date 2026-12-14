@@ -459,3 +459,7 @@ body.genre-open{overflow:hidden}
 #detailsModal{z-index:1060}
 
 #moviePlayer[hidden]{display:none!important}
+
+/* Clearly separated Adsterra Smartlink beneath catalogue cards */
+.smartlink-card-link{display:block;margin:5px 2px 0;padding:6px 7px;border:1px solid #343434;border-radius:3px;color:#c8a4a4;font-size:9px;font-weight:600;letter-spacing:.04em;text-align:center;text-decoration:none;white-space:nowrap;}
+.smartlink-card-link:hover{border-color:#8e4545;color:#fff;background:#171112;}
