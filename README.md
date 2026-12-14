@@ -36,3 +36,8 @@ The TV index is enriched during the FS Plus scan with TMDB genres, posters and r
 To enable scan-time enrichment, add a repository Actions secret named `TMDB_API_READ_ACCESS_TOKEN` using the API Read Access Token from your TMDB account (TMDB Settings → API). The scanner reuses metadata from the previous published TV index for 30 days and only looks up new or stale entries. If the secret is absent, enrichment safely skips and the website retains its existing lazy metadata fallback.
 
 Optional corrections for unmatched folder titles can be added to `scripts/tmdb_tv_overrides.json`, mapping a show ID or exact title to its TMDB TV ID.
+
+
+## Movie genre enrichment
+
+The FS Plus scan enriches movie records with TMDB titles, posters, ratings and genre IDs before splitting the catalogue into static chunks. The website builds genre shelves from this metadata and keeps unmatched movies in **Other Movies**. Metadata is cached from previously published movie chunks and reused; missing matches are retried after 14 days. The first run can take around 12 minutes and continues across later scans if it reaches its 25-minute lookup deadline. A TMDB outage or missing secret does not block catalogue publishing. Add the repository Actions secret `TMDB_API_READ_ACCESS_TOKEN` to enable scan-time enrichment. Optional corrections can be added to `scripts/tmdb_movie_overrides.json`.
