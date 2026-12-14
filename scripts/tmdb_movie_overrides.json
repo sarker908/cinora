@@ -1,0 +1,3 @@
+{
+  "_help": "Optional fixes for movies TMDB cannot identify. Map the exact folder title with year, e.g. \"Gully Boy (2019)\", or the plain title, or a movie file id, to a TMDB movie id. Example: \"Some Movie (2020)\": 123456. Keys starting with an underscore are ignored."
+}
