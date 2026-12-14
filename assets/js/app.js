@@ -134,7 +134,7 @@ let loading = false;
 let activeMode = "movie";
 let activeTvId = null;
 let tvShows = [];
-const CINORA_BASE = "/cinora/";
+const CINORA_BASE = window.location.hostname === "sarker908.github.io" ? "/cinora/" : "/";
 let restoringRoute = false;
 function routePath(){return window.location.pathname.replace(/\/+$/,"")||CINORA_BASE.slice(0,-1);}
 function routeUrl(){return activeMode==="tv"?CINORA_BASE+"tvshows/":activeMode==="movie"?CINORA_BASE+"movie/":CINORA_BASE+"home/";}
