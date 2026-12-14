@@ -69,12 +69,12 @@ async function loadMediaIndex({background=false}={}) {
   })]):await Promise.all([moviePartsPromise,loadJSON(manifest.tvShows,"TV show index")]);
   const movieRows=movieParts.flat();if(!Array.isArray(movieRows)||!Array.isArray(showRows)||(!movieRows.length&&!showRows.length))throw new Error("FS Plus catalogue is empty or invalid.");
   mediaIndex=manifest;const movieMap=new Map();
-  for(const item of movieRows){const key=normalizedTitle(item.title)+"|"+String(item.year||"");if(!movieMap.has(key))movieMap.set(key,{id:item.id||key,title:item.title,year:item.year||"",source_count:0,sources:[]});const group=movieMap.get(key);if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);}
+  for(const item of movieRows){const key=normalizedTitle(item.title)+"|"+String(item.year||"");if(!movieMap.has(key))movieMap.set(key,{id:item.id||key,title:item.title,year:item.year||"",source_count:0,sources:[]});const group=movieMap.get(key);if(!group.tmdb&&item.tmdb)group.tmdb=item.tmdb;if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);}
   const previousMovieMetadata=new Map(previousMovies.map(movie=>[String(movie.id),movie.tmdb]));
-  const incomingMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdb:(()=>{const cached=readMovieMetaCache(m.id),previous=previousMovieMetadata.get(String(m.id));return isTrustedMovieMetadata(m,cached)?cached:isTrustedMovieMetadata(m,previous)?previous:null;})()})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
+  const incomingMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdbBaked:Boolean(m.tmdb),tmdb:m.tmdb||(()=>{const cached=readMovieMetaCache(m.id),previous=previousMovieMetadata.get(String(m.id));return isTrustedMovieMetadata(m,cached)?cached:isTrustedMovieMetadata(m,previous)?previous:null;})()})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
   const incomingShows=showRows.map(row=>({...row,episodes:row.episodes||[],episodesLoaded:row.episodesLoaded===true,tmdb:row.tmdb||null,tmdbBaked:Boolean(row.tmdb),tmdbId:row.tmdbId||"",episodeChunks:manifest.showChunks?.[String(row.id)]||[]}));
   if(background){const existingMovies=new Map(previousMovies.map(movie=>[String(movie.id),movie]));mediaMovies=previousMovies.slice();
-    for(const incoming of incomingMovies){const existing=existingMovies.get(String(incoming.id));if(existing){existing.sources=incoming.sources;existing.source_count=incoming.source_count;if(!existing.tmdb&&incoming.tmdb)existing.tmdb=incoming.tmdb;}else mediaMovies.push(incoming);}
+    for(const incoming of incomingMovies){const existing=existingMovies.get(String(incoming.id));if(existing){existing.sources=incoming.sources;existing.source_count=incoming.source_count;if(incoming.tmdbBaked){existing.tmdb=incoming.tmdb;existing.tmdbBaked=true;}else if(!existing.tmdb&&incoming.tmdb)existing.tmdb=incoming.tmdb;}else mediaMovies.push(incoming);}
     const existingShows=new Map(previousShows.map(show=>[String(show.id),show]));mediaShows=previousShows.slice();
     for(const incoming of incomingShows){const existing=existingShows.get(String(incoming.id));if(existing){existing.episodeCount=incoming.episodeCount;existing.seasonNumbers=incoming.seasonNumbers;existing.addedAt=incoming.addedAt;existing.episodeChunks=incoming.episodeChunks;existing.sourceDirectory=incoming.sourceDirectory;existing.excludeFromGenres=incoming.excludeFromGenres;existing.episodes=[];existing.episodesLoaded=false;existing.episodesPromise=null;if(incoming.tmdb){existing.tmdb=incoming.tmdb;existing.tmdbBaked=true;}}else mediaShows.push(incoming);}
   }else{mediaMovies=incomingMovies;mediaShows=incomingShows;}
@@ -237,7 +237,7 @@ function readMovieMetaCache(id){try{const raw=localStorage.getItem(MOVIE_META_CA
 function isTrustedMovieMetadata(movie,tmdb){if(!tmdb)return false;const source=normalizedTitle(movie.title),matched=[tmdb.title,tmdb.original_title].map(normalizedTitle).filter(Boolean);if(!source||!matched.includes(source))return false;const sourceYear=Number(movie.year),releaseYear=Number(String(tmdb.release_date||"").slice(0,4));if(sourceYear&&releaseYear&&Math.abs(sourceYear-releaseYear)>1)return false;return true;}
 function writeMovieMetaCache(id,tmdb){if(!tmdb)return;try{const ids=Array.isArray(tmdb.genre_ids)?tmdb.genre_ids:Array.isArray(tmdb.genres)?tmdb.genres.map(g=>g.id):[];const genres=Array.isArray(tmdb.genres)&&tmdb.genres.length?tmdb.genres.map(g=>({id:g.id,name:g.name})):ids.map(id=>({id,name:MOVIE_GENRES[Number(id)]})).filter(g=>g.name);const compact={id:tmdb.id||0,title:tmdb.title||"",original_title:tmdb.original_title||"",release_date:tmdb.release_date||"",poster_path:tmdb.poster_path||null,backdrop_path:tmdb.backdrop_path||null,vote_average:tmdb.vote_average||0,overview:tmdb.overview||"",genre_ids:ids,genres};localStorage.setItem(MOVIE_META_CACHE_PREFIX+String(id),JSON.stringify(compact));}catch(error){console.warn("Movie metadata cache is full:",error);}}
 async function ensureMovieMetadata(movie) {
-  if(movie.tmdb&&isTrustedMovieMetadata(movie,movie.tmdb))return movie.tmdb;
+  if(movie.tmdb&&(movie.tmdbBaked||isTrustedMovieMetadata(movie,movie.tmdb)))return movie.tmdb;
   movie.tmdb=null;
   const cached=readMovieMetaCache(movie.id);if(cached&&isTrustedMovieMetadata(movie,cached)){movie.tmdb=cached;refreshMovieCard(movie);return cached;}
   const key=String(movie.id);
@@ -572,7 +572,7 @@ const MOVIE_GENRES={28:"Action",12:"Adventure",16:"Animation",35:"Comedy",80:"Cr
 function movieGenreNames(movie){const tmdb=movie.tmdb;if(!tmdb)return [];const ids=Array.isArray(tmdb.genre_ids)?tmdb.genre_ids:Array.isArray(tmdb.genres)?tmdb.genres.map(g=>g?.id):[];const fromIds=ids.map(id=>MOVIE_GENRES[Number(id)]).filter(Boolean);if(fromIds.length)return [...new Set(fromIds)];const genres=Array.isArray(tmdb.genres)?tmdb.genres:[];return [...new Set(genres.map(g=>MOVIE_GENRES[Number(g?.id)]||String(g?.name||"").trim()).filter(Boolean))];}
 function isReleasedMovie(movie){const date=movieReleaseDate(movie);return Boolean(date&&Date.parse(date)<=Date.now());}
 function movieReleaseDate(movie){return movie.tmdb?.release_date||((movie.year&&/^\d{4}$/.test(String(movie.year)))?String(movie.year)+"-01-01":"");}
-function openGenreModal(name){activeGenreName=name;const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");if(!modal||!grid)return;const items=mediaMovies.filter(movie=>isReleasedMovie(movie)&&movieGenreNames(movie).includes(name)).sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));title.textContent=name;count.textContent=items.length.toLocaleString()+" movies";grid.innerHTML=items.length?items.map(movieCardMarkup).join(""):'<p class="empty-state">No movies are available in this genre yet.</p>';modal.hidden=false;document.body.classList.add("genre-open");observeMovieCards(grid);}
+function openGenreModal(name){activeGenreName=name;const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");if(!modal||!grid)return;const items=mediaMovies.filter(movie=>isReleasedMovie(movie)&&(name==="Other Movies"?!movieGenreNames(movie).length:movieGenreNames(movie).includes(name))).sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));title.textContent=name;count.textContent=items.length.toLocaleString()+" movies";grid.innerHTML=items.length?items.map(movieCardMarkup).join(""):'<p class="empty-state">No movies are available in this genre yet.</p>';modal.hidden=false;document.body.classList.add("genre-open");observeMovieCards(grid);}
 function closeGenreModal(){const modal=document.querySelector("#genreModal");if(modal)modal.hidden=true;activeGenreName=null;activeTVGenreName=null;activeTVPlatformName=null;{const tvGrid=document.querySelector("#genreModalGrid");if(tvGrid)delete tvGrid.dataset.tvSignature;}document.body.classList.remove("genre-open");}
 async function loadShelves(){
   const shelves=document.querySelector('#shelvesContainer');if(!shelves)return;
@@ -582,15 +582,26 @@ async function loadShelves(){
   for(const movie of releasedMovies){for(const genre of movieGenreNames(movie)){if(!groups.has(genre))groups.set(genre,[]);groups.get(genre).push(movie);}}
   const genreRows=[...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0]));
   const latestShelf='<section class="movie-shelf latest-releases-shelf"><div class="shelf-heading"><h3>Latest Releases</h3><span>Latest OTT arrivals · worldwide</span></div><div class="shelf-track" id="latestOttTrack"><p class="empty-state">Checking streaming availability…</p></div></section>';
-  const genreShelves=genreRows.map(([name,items])=>{items.sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));return '<section class="movie-shelf genre-movie-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+items.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" data-genre-name="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+items.slice(0,10).map(movieCardMarkup).join('')+'</div></section>';}).join('');
-  shelves.innerHTML=latestShelf+(genreShelves||'<p class="empty-state genre-loading">Loading movie genres and posters…</p>');
+  const shelfMarkup=(name,items)=>{items.sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));return '<section class="movie-shelf genre-movie-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+items.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" data-genre-name="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+items.slice(0,10).map(movieCardMarkup).join('')+'</div></section>';};
+  const genreShelves=genreRows.map(([name,items])=>shelfMarkup(name,items)).join('');
+  // Movies TMDB could not identify stay reachable (See all) instead of disappearing.
+  const unclassified=releasedMovies.filter(movie=>!movieGenreNames(movie).length);
+  const otherShelf=genreShelves&&unclassified.length?shelfMarkup("Other Movies",unclassified):"";
+  shelves.innerHTML=latestShelf+(genreShelves?genreShelves+otherShelf:'<p class="empty-state genre-loading">Loading movie genres and posters…</p>');
   if(libraryCount)libraryCount.textContent=mediaMovies.length.toLocaleString()+" movies"+(mediaIndex?.complete===false?" · scanning…":"");
   if(loadMoreButton)loadMoreButton.hidden=true;
   observeMovieCards(shelves);
   refreshLatestOTTShelf(releasedMovies);
   if(activeGenreName)openGenreModal(activeGenreName);
 }
-function primeMovieGenreMetadata(){mediaMovies.forEach(movie=>{if(!movie.tmdb)ensureMovieMetadata(movie);});}
+function primeMovieGenreMetadata(){
+  // Scan-time metadata covers most movies. Without it (no TMDB secret) every movie is looked up, as before,
+  // because genre shelves cannot exist until genres are known. With it, the few movies TMDB could not
+  // identify are looked up lazily when they scroll into view instead of on every visit.
+  const baked=mediaMovies.filter(movie=>movie.tmdbBaked).length;
+  if(mediaMovies.length&&baked/mediaMovies.length>=0.5)return;
+  mediaMovies.forEach(movie=>{if(!movie.tmdb)ensureMovieMetadata(movie);});
+}
 async function loadCatalog(){movies=mediaMovies;total=movies.length;renderMovies();}
 async function runSearch(value){
   query=value.trim();
@@ -681,7 +692,7 @@ async function openTVDetails(id){
     select?.addEventListener("change",()=>renderSeason(select.value));if(select&&seasons.length)renderSeason(select.value);else if(!seasons.length){const list=document.querySelector("#tvEpisodeList");if(list)list.innerHTML='<p class="details-note">No episodes found for this series.</p>';}const episodeMatch=routePath().match(/\/s(\d{2})e(\d{2})$/i);if(episodeMatch){const season=Number(episodeMatch[1]),episode=Number(episodeMatch[2]);if(select&&seasons.includes(season)){select.value=String(season);renderSeason(season);const target=show.episodes.find(ep=>Number(ep.seasonNumber)===season&&Number(ep.episodeNumber)===episode);if(target){const button=document.querySelector('[data-tv-source-id="'+CSS.escape(String(target.id))+'"]');button?.click();}}}
   }catch(error){if(String(activeTvId)===String(show.id)){const list=document.querySelector("#tvEpisodeList");if(list)list.innerHTML='<p class="details-note">'+escapeHtml(error.message)+'</p>';}}
   const tmdb=await tmdbTask;if(String(activeTvId)!==String(show.id)||!tmdb)return;const episodeSuffix=routePath().match(/\/s\d{2}e\d{2}$/i)?.[0]||"";writeRoute(CINORA_BASE+"tvshows/"+encodeURIComponent(tmdb.id)+"/"+episodeSuffix);const d=await fetchTMDBDetails(tmdb,"tv");if(String(activeTvId)!==String(show.id)||!d)return;
-  detailsTitle.textContent=d.name||tmdb.name||show.title;detailsMeta.textContent=[(d.first_air_date||show.year||"").slice(0,4),d.vote_average?'★ '+Number(d.vote_average).toFixed(1):"",d.status,(show.episodeCount||(show.episodeCount||0))+" FS Plus episodes"].filter(Boolean).join(" · ");
+  detailsTitle.textContent=d.name||tmdb.name||show.title;detailsMeta.textContent=[String(d.first_air_date||show.year||"").slice(0,4),d.vote_average?'★ '+Number(d.vote_average).toFixed(1):"",d.status,(show.episodeCount||(show.episodeCount||0))+" FS Plus episodes"].filter(Boolean).join(" · ");
   detailsOverview.textContent=d.overview||tmdb.overview||"No synopsis is available for this series.";if(d.backdrop_path)detailsBackdrop.style.backgroundImage='url("'+TMDB_IMAGE+'w1280'+d.backdrop_path+'")';
   const extra=document.querySelector("#tvExtraDetails");if(extra)extra.innerHTML=(d.tagline?'<p class="details-tagline">“'+escapeHtml(d.tagline)+'”</p>':"")+detailGenres(d,"tv")+detailFactsMarkup(d,"tv",show)+detailCastMarkup(d,"tv");
 }
@@ -706,7 +717,7 @@ async function openDetails(id){
   detailsLower.innerHTML='<div id="movieExtraDetails"><p class="details-loading">Loading title details…</p></div><div class="details-block"><h3>Available FS Plus files <span>('+sources.length+')</span></h3><div class="version-list source-list">'+markup+'</div></div>';
   const tmdb=await ensureMovieMetadata(movie);if(String(activeMovieId)!==String(movie.id))return;if(!tmdb){detailsOverview.textContent="Movie details are temporarily unavailable. You can still play the FS Plus files below.";return;}writeRoute(CINORA_BASE+"movie/"+encodeURIComponent(tmdb.id)+"/");
   const d=await fetchTMDBDetails(tmdb,"movie");if(String(activeMovieId)!==String(movie.id))return;const info=d||tmdb;
-  detailsTitle.textContent=info.title||tmdb.title||movie.title;detailsMeta.textContent=[(info.release_date||movie.year||"").slice(0,4),info.vote_average?'★ '+Number(info.vote_average).toFixed(1):"",info.status,movie.sources.length+" FS Plus files"].filter(Boolean).join(" · ");
+  detailsTitle.textContent=info.title||tmdb.title||movie.title;detailsMeta.textContent=[String(info.release_date||movie.year||"").slice(0,4),info.vote_average?'★ '+Number(info.vote_average).toFixed(1):"",info.status,movie.sources.length+" FS Plus files"].filter(Boolean).join(" · ");
   detailsOverview.textContent=info.overview||tmdb.overview||"No synopsis is available for this title.";if(info.backdrop_path)detailsBackdrop.style.backgroundImage='url("'+TMDB_IMAGE+'w1280'+info.backdrop_path+'")';
   const extra=document.querySelector("#movieExtraDetails");if(extra)extra.innerHTML=(info.tagline?'<p class="details-tagline">“'+escapeHtml(info.tagline)+'”</p>':"")+detailGenres(info,"movie")+detailFactsMarkup(info,"movie")+detailCastMarkup(info,"movie");
 }
