@@ -96,10 +96,18 @@ def movie(url):
     candidates=[x for x in reversed(p[1:-1]) if norm(x) not in generic and not YEAR.fullmatch(clean(x)) and not re.fullmatch(r"\d{4}[-_]\d{4}",x)]
     folder=candidates[0] if candidates else ""
     title,y=title_year(folder)
-    if not y and fy:y=fy
+    # The year directly under South-Indian is authoritative. Movie folder
+    # names and filenames can contain unrelated numbers.
+    south_index=next((i for i,part in enumerate(p) if norm(part)=="southindian"),None)
+    south_year=None
+    if south_index is not None and south_index+1<len(p):
+        match=re.fullmatch(r"(?:19|20)\d{2}",clean(p[south_index+1]))
+        if match:south_year=int(match.group())
+    if south_year is not None:
+        y=south_year
+    elif not y and fy:
+        y=fy
     if not y:
-        # South Indian directories are grouped by release year. Use that year
-        # when the individual movie folder itself does not include it.
         for part in reversed(p[1:-1]):
             match=re.fullmatch(r"(?:19|20)\d{2}",clean(part))
             if match:
@@ -293,6 +301,8 @@ def self_test():
     ordinary=movie("https://fs.plus.net.bd/Movies/South-Indian/2022/Small%20Film%20(2022)/Small.Film.2022.1080p.mkv")
     assert keep_movie(hit) and keep_movie(ordinary)
     south_2015=movie("https://fs.plus.net.bd/Movies/South-Indian/2015/Small%20Film/Small.Film.1080p.mkv")
+    wrong_year=movie("https://fs.plus.net.bd/Movies/South-Indian/2025/Kaliyugam%202064%20%282025%29/Kaliyugam.2064.2025_1080P_%5BE-BOX%5D.mp4")
+    assert wrong_year["year"] == 2025
     south_2014=movie("https://fs.plus.net.bd/Movies/South-Indian/2014/Small%20Film/Small.Film.2014.1080p.mkv")
     south_future=movie("https://fs.plus.net.bd/Movies/South-Indian/2027/New%20Film/New.Film.1080p.mkv")
     south_unknown=movie("https://fs.plus.net.bd/Movies/South-Indian/Unknown/New%20Film/New.Film.1080p.mkv")
