@@ -792,7 +792,8 @@ searchResults?.addEventListener("click",event=>{
   const result=event.target.closest("[data-search-id]");
   if(!result)return;
   searchPanel.hidden=true;
-  if(activeMode==="tv")openTVDetails(result.dataset.searchId);else openDetails(result.dataset.searchId);
+  if(activeMode==="tv")requestMediaOpen(()=>openTVDetails(result.dataset.searchId));
+  else requestMediaOpen(()=>openDetails(result.dataset.searchId));
 });
 loadMoreButton?.addEventListener("click",()=>{page+=1;loadCatalog(true);});
 document.querySelector("#menuToggle")?.addEventListener("click",()=>document.querySelector(".main-nav")?.classList.toggle("open"));
