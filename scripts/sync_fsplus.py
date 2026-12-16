@@ -198,7 +198,7 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT, south_ind
                     if south_indian_only and u == south_root:
                         # The South Indian root is organised into year folders.
                         # Start at 2015 and include future year folders automatically.
-                        ds=[x for x in ds if (lambda m: bool(m and int(m.group()) >= 2015)(re.fullmatch(r"(?:19|20)\\d{2}", urllib.parse.unquote(urllib.parse.urlsplit(x).path).rstrip("/").split("/")[-1])))]
+                        ds=[x for x in ds if re.fullmatch(r"(?:19|20)\d{2}", name := urllib.parse.unquote(urllib.parse.urlsplit(x).path).rstrip("/").split("/")[-1]) and int(name) >= 2015]
                     queue.extend(x for x in ds+ps if not is_excluded_pakistani_url(x) and x not in seen and x not in queue)
                     for v in fs:
                         if "/TV-Series/" in urllib.parse.unquote(urllib.parse.urlsplit(v).path):
