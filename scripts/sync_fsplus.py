@@ -168,27 +168,66 @@ def merge_progress(old,new):
     result["stats"]=dict(new["stats"],movieFiles=len(movies),episodeFiles=len(episodes))
     return result
 
+STATE_PATH=OUTPUT.with_name("fsplus-scan-state.json.gz")
+
+def save_scan_state(path, queue, seen, movies, episodes, errors):
+    payload={"version":1,"queue":queue,"seen":sorted(seen),"movies":list(movies.values()),"episodes":list(episodes.values()),"errors":errors}
+    raw=json.dumps(payload,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+    path.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix="fsplus-state-",suffix=".gz",dir=path.parent)
+    try:
+        import gzip
+        with os.fdopen(fd,"wb") as f:
+            with gzip.GzipFile(fileobj=f,mode="wb",mtime=0) as gz:gz.write(raw)
+            f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+
+def load_scan_state(path):
+    import gzip
+    with gzip.open(path,"rt",encoding="utf-8") as f:state=json.load(f)
+    if state.get("version")!=1 or not isinstance(state.get("queue"),list) or not isinstance(state.get("seen"),list):
+        raise RuntimeError("scan checkpoint has an unsupported or invalid format")
+    return state
+
 def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
-    started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")];seen=set();movies={};episodes={};errors=[];last_checkpoint=0
+    started=time.monotonic()
+    state_path=output.with_name("fsplus-scan-state.json.gz")
+    if state_path.exists():
+        state=load_scan_state(state_path)
+        queue=list(state["queue"]);seen=set(state["seen"])
+        movies={x["directUrl"]:x for x in state.get("movies",[])}
+        episodes={x["directUrl"]:x for x in state.get("episodes",[])}
+        errors=list(state.get("errors",[]))
+        print(json.dumps({"resume":True,"queuedDirectories":len(queue),"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes)}),flush=True)
+    else:
+        queue=[urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")]
+        seen=set();movies={};episodes={};errors=[]
+        print('{"resume":false,"message":"Starting a new full scan"}',flush=True)
+    last_checkpoint=len(seen)
     def snapshot(complete):
         data={"schemaVersion":1,"complete":complete,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":len(errors)},"movies":list(movies.values()),"episodes":list(episodes.values()),"scanErrors":errors[:100]}
         if not complete and output.exists():
             try:data=merge_progress(json.loads(output.read_text(encoding="utf-8")),data)
             except Exception as e:raise RuntimeError("existing index unreadable; refusing progress publish") from e
         publish(data,output)
-        if git_publish_enabled:git_publish(output)
-        print(json.dumps({"checkpoint":True,"complete":complete,**data["stats"]}),flush=True)
+        save_scan_state(state_path,queue,seen,movies,episodes,errors)
+        if git_publish_enabled:git_publish(state_path)
+        print(json.dumps({"checkpoint":True,"complete":complete,"queuedDirectories":len(queue),**data["stats"]}),flush=True)
     while queue:
-        if time.monotonic()-started>MAX_SECONDS:raise RuntimeError("maximum scan duration reached; last checkpoint preserved")
-        if len(seen)>=MAX_DIRS:raise RuntimeError("maximum directory count reached; last checkpoint preserved")
+        if time.monotonic()-started>MAX_SECONDS:
+            snapshot(False)
+            raise RuntimeError("maximum scan duration reached; resumable checkpoint saved")
+        if len(seen)>=MAX_DIRS:
+            snapshot(False)
+            raise RuntimeError("maximum directory count reached; resumable checkpoint saved")
         batch=[]
         while queue and len(batch)<WORKERS:
             u=queue.pop(0)
             if u not in seen:seen.add(u);batch.append(u)
         with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
             futures={u:pool.submit(get_html,u) for u in batch}
-            # Process completed listings in the same order they appeared in the
-            # parent directory, not in network-response completion order.
             for u in batch:
                 try:
                     ds,fs,ps=list_page(u,futures[u].result());queue.extend(x for x in ds+ps if not is_excluded_pakistani_url(x) and x not in seen and x not in queue)
@@ -200,12 +239,15 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
                             item=movie(v)
                             if keep_movie(item):movies[v]=item
                 except Exception as e:errors.append({"directory":u,"error":str(e)[:400]})
-        if len(seen)-last_checkpoint>=checkpoint_every and (movies or episodes):snapshot(False);last_checkpoint=len(seen)
-    if errors:raise RuntimeError(f"{len(errors)} directory listing errors; last checkpoint preserved")
+        if len(seen)-last_checkpoint>=checkpoint_every:
+            snapshot(False);last_checkpoint=len(seen)
+    if errors:
+        snapshot(False)
+        raise RuntimeError(f"{len(errors)} directory listing errors; resumable checkpoint preserved")
     if not movies and not episodes:raise RuntimeError("zero media files discovered; last index preserved")
     data={"schemaVersion":1,"complete":True,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":0},"movies":sorted((x for x in movies.values() if keep_movie(x)),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold())),"episodes":list(episodes.values()),"scanErrors":[]}
     publish(data,output)
-    if git_publish_enabled:git_publish(output)
+    if state_path.exists():state_path.unlink()
     print(json.dumps({"checkpoint":True,"complete":True,**data["stats"]}),flush=True)
     return data
 def validate(d):
