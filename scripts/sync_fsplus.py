@@ -168,11 +168,8 @@ def merge_progress(old,new):
     result["stats"]=dict(new["stats"],movieFiles=len(movies),episodeFiles=len(episodes))
     return result
 
-def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT, south_indian_only=False):
-    started=time.monotonic()
-    south_root=urllib.parse.urljoin(BASE,"Movies/South-Indian/")
-    queue=[south_root] if south_indian_only else [urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")]
-    seen=set();movies={};episodes={};errors=[];last_checkpoint=0
+def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
+    started=time.monotonic();queue=[urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")];seen=set();movies={};episodes={};errors=[];last_checkpoint=0
     def snapshot(complete):
         data={"schemaVersion":1,"complete":complete,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":len(errors)},"movies":list(movies.values()),"episodes":list(episodes.values()),"scanErrors":errors[:100]}
         if not complete and output.exists():
@@ -194,12 +191,7 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT, south_ind
             # parent directory, not in network-response completion order.
             for u in batch:
                 try:
-                    ds,fs,ps=list_page(u,futures[u].result())
-                    if south_indian_only and u == south_root:
-                        # The South Indian root is organised into year folders.
-                        # Start at 2015 and include future year folders automatically.
-                        ds=[x for x in ds if re.fullmatch(r"(?:19|20)\d{2}", name := urllib.parse.unquote(urllib.parse.urlsplit(x).path).rstrip("/").split("/")[-1]) and int(name) >= 2015]
-                    queue.extend(x for x in ds+ps if not is_excluded_pakistani_url(x) and x not in seen and x not in queue)
+                    ds,fs,ps=list_page(u,futures[u].result());queue.extend(x for x in ds+ps if not is_excluded_pakistani_url(x) and x not in seen and x not in queue)
                     for v in fs:
                         if "/TV-Series/" in urllib.parse.unquote(urllib.parse.urlsplit(v).path):
                             e=episode(v)
@@ -212,12 +204,6 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT, south_ind
     if errors:raise RuntimeError(f"{len(errors)} directory listing errors; last checkpoint preserved")
     if not movies and not episodes:raise RuntimeError("zero media files discovered; last index preserved")
     data={"schemaVersion":1,"complete":True,"updatedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),"source":BASE,"stats":{"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"errors":0},"movies":sorted((x for x in movies.values() if keep_movie(x)),key=lambda x:(x["title"].casefold(),x["year"] or 0,x["fileName"].casefold())),"episodes":list(episodes.values()),"scanErrors":[]}
-    if output.exists():
-        try:
-            previous=json.loads(output.read_text(encoding="utf-8"))
-            data=merge_progress(previous,data)
-        except Exception as e:
-            raise RuntimeError("existing index unreadable; refusing final merge") from e
     publish(data,output)
     if git_publish_enabled:git_publish(output)
     print(json.dumps({"checkpoint":True,"complete":True,**data["stats"]}),flush=True)
@@ -269,10 +255,10 @@ def self_test():
     assert keep_movie(movie("https://fs.plus.net.bd/Movies/English/2022/Small%20Film%20(2022)/Small.Film.2022.1080p.mkv"))
     print("FS Plus scanner self-tests passed.")
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--output",type=Path,default=OUTPUT);p.add_argument("--checkpoint-every",type=int,default=8);p.add_argument("--git-publish",action="store_true");p.add_argument("--south-indian-only",action="store_true",help="Scan only South Indian year folders from 2015 onward and preserve the rest of the existing index");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--output",type=Path,default=OUTPUT);p.add_argument("--checkpoint-every",type=int,default=8);p.add_argument("--git-publish",action="store_true");a=p.parse_args()
     if a.self_test:self_test();return 0
     try:
         if a.output!=OUTPUT and a.git_publish:raise RuntimeError("--git-publish requires the default output path")
-        scan(max(1,a.checkpoint_every),a.git_publish,a.output,a.south_indian_only);return 0
+        scan(max(1,a.checkpoint_every),a.git_publish,a.output);return 0
     except Exception as e:print("Scan failed: "+str(e),file=sys.stderr);return 1
 if __name__=="__main__":raise SystemExit(main())
