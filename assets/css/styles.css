@@ -477,3 +477,15 @@ body.genre-open{overflow:hidden}
 .sponsor-gate-dialog small{display:block;margin-top:14px;color:#777;font-size:10px}
 body.sponsor-gate-open{overflow:hidden}
 @media(max-width:520px){.sponsor-gate-dialog{padding:28px 22px}.sponsor-gate-dialog h2{font-size:23px}}
+
+/* 24-hour timed sponsor pass */
+.pass-status{display:inline-flex;align-items:center;min-height:30px;padding:0 9px;border:1px solid #484848;border-radius:3px;color:#bbb;font-size:10px;font-weight:700;white-space:nowrap}
+.pass-status.is-active{border-color:#276b43;color:#8be0a8;background:#102218}
+.sponsor-gate-dialog{max-height:calc(100dvh - 28px);overflow-y:auto}
+.safelink-ad-slot{position:relative;display:flex;align-items:center;justify-content:center;margin:14px auto;width:100%;max-width:320px;min-height:70px;overflow:hidden;background:#171717;border:1px dashed #444;border-radius:4px}
+.safelink-ad-bottom{max-width:300px;min-height:270px}
+.safelink-ad-label{position:absolute;top:5px;left:7px;color:#777;font-size:8px;letter-spacing:1px;text-transform:uppercase}
+.safelink-countdown{margin:12px auto 4px;color:#fff;font-size:42px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}
+.safelink-timer-note{min-height:20px;margin:0 auto 10px!important;color:#aaa!important;font-size:11px!important}
+.sponsor-gate-button:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:520px){.pass-status{font-size:8px;padding:0 6px;min-height:27px}.safelink-ad-bottom{min-height:270px}}
