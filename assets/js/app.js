@@ -220,12 +220,12 @@ async function restoreRoute(){
     const title=normalizedTitle(details.title||details.original_title),year=String(details.release_date||"").slice(0,4);
     let item=mediaMovies.find(m=>String(m.tmdb?.id)===id);
     if(!item)item=mediaMovies.find(m=>normalizedTitle(m.title)===title&&(!year||!m.year||Math.abs(Number(m.year)-Number(year))<=1));
-    if(item)openDetails(item.id);
+    if(item)requestMediaOpen(()=>openDetails(item.id));
   }else if(type==="tv"){
     const title=normalizedTitle(details.name||details.original_name),year=String(details.first_air_date||"").slice(0,4);
     let item=mediaShows.find(s=>String(s.tmdb?.id||s.tmdbId)===id);
     if(!item)item=mediaShows.find(s=>normalizedTitle(s.title)===title&&(!year||!s.year||Math.abs(Number(s.year)-Number(year))<=1));
-    if(item)openTVDetails(item.id);
+    if(item)requestMediaOpen(()=>openTVDetails(item.id));
   }
 }
 window.addEventListener("popstate",()=>{restoringRoute=true;closePlayer();closeDetails();closeGenreModal();restoringRoute=false;restoreRoute();});
