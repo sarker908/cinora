@@ -69,13 +69,14 @@
     <section class="sponsor-gate-dialog" role="dialog" aria-modal="true" aria-labelledby="sponsorGateTitle" aria-describedby="sponsorGateMessage">
       <p class="sponsor-gate-kicker">CINEMATE SPONSOR PASS</p>
       <h2 id="sponsorGateTitle">Unlock 24 Hours</h2>
-      <p id="sponsorGateMessage">View this sponsor page for 20 seconds to unlock all movies and TV shows for the next 24 hours.</p>
+      <p id="sponsorGateMessage">View the sponsor placements, then start a 10-second countdown to unlock all movies and TV shows for the next 24 hours.</p>
       <div class="safelink-ad-slot safelink-ad-top" aria-label="Advertisement" data-adsterra-key="ee2b813d8b467ddaec57d341cfdaccae" data-adsterra-width="320" data-adsterra-height="50"></div>
-      <div class="safelink-countdown" id="safelinkCountdown" aria-live="polite">20</div>
-      <p class="safelink-timer-note" id="safelinkTimerNote">Keep this tab open while the timer runs.</p>
       <div class="safelink-ad-slot safelink-ad-bottom" aria-label="Advertisement" data-adsterra-key="a4a49703a8b21c12a102629084813e62" data-adsterra-width="300" data-adsterra-height="250"></div>
-      <button class="sponsor-gate-button" id="sponsorContinue" type="button" disabled>Unlock 24h Pass &amp; Watch</button>
-      <small>One sponsor checkpoint unlocks the catalogue for 24 hours on this browser.</small>
+      <button class="sponsor-gate-button" id="sponsorStartTimer" type="button">Start 10-second timer</button>
+      <div class="safelink-countdown" id="safelinkCountdown" aria-live="polite" hidden>10</div>
+      <p class="safelink-timer-note" id="safelinkTimerNote">When you're ready, start the countdown.</p>
+      <button class="sponsor-gate-button" id="sponsorContinue" type="button" disabled>Continue to Watch</button>
+      <small>Advertisements are provided by third parties. Clicking an ad is optional and does not unlock access. Only click an ad if you are genuinely interested. The countdown is an access checkpoint, not verification that an ad was clicked or watched. A 24-hour pass is stored in this browser.</small>
     </section>
   </div>
   <!-- Optional Adsterra Social Bar script can be placed here after approval. Keep disabled during testing. -->
