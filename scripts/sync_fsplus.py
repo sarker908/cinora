@@ -47,10 +47,12 @@ SOUTH_INDIAN_FEATURES = {
 def is_south_indian(row):
     return any(norm(part) == "southindian" for part in str(row.get("sourceDirectory", "")).split("/"))
 def keep_south_indian(row):
-    key = norm(row.get("title", ""))
-    allowed_year = SOUTH_INDIAN_FEATURES.get(key, "__missing__")
-    year = row.get("year")
-    return allowed_year is None or (allowed_year != "__missing__" and (year is None or year == allowed_year))
+    """Keep every South Indian movie from 2015 onward, including future releases."""
+    try:
+        year = int(row.get("year"))
+    except (TypeError, ValueError):
+        return False
+    return year >= 2015
 def keep_movie(row):
     return not is_south_indian(row) or keep_south_indian(row)
 
@@ -116,11 +118,19 @@ def parts(url):return [urllib.parse.unquote(x) for x in urllib.parse.urlsplit(ur
 def movie(url):
     p=parts(url);fn=p[-1];ft,fy=title_year(fn)
     generic={"movies","movie","english","hindi","foreign","asian","south indian","indian bangla","extras","featurettes","samples","sample","trailers","trailer","bonus"}
-    candidates=[x for x in reversed(p[1:-1]) if norm(x) not in generic and not re.fullmatch(r"\d{4}[-_]\d{4}",x)]
+    candidates=[x for x in reversed(p[1:-1]) if norm(x) not in generic and not YEAR.fullmatch(clean(x)) and not re.fullmatch(r"\d{4}[-_]\d{4}",x)]
     folder=candidates[0] if candidates else ""
     title,y=title_year(folder)
-    if not title:title,y=ft,fy
-    elif not y and fy:y=fy
+    if not y and fy:y=fy
+    if not y:
+        # South Indian directories are grouped by release year. Use that year
+        # when the individual movie folder itself does not include it.
+        for part in reversed(p[1:-1]):
+            match=re.fullmatch(r"(?:19|20)\d{2}",clean(part))
+            if match:
+                y=int(match.group())
+                break
+    if not title:title=ft
     key=norm(title)+":"+str(y or "")
     return {"id":sid("movie",key),"title":title or ft,"year":y,"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1]),"addedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z")}
 def episode(url):
@@ -259,6 +269,14 @@ def self_test():
     hit=movie("https://fs.plus.net.bd/Movies/South-Indian/2022/RRR%20(2022)/RRR.2022.1080p.mkv")
     ordinary=movie("https://fs.plus.net.bd/Movies/South-Indian/2022/Small%20Film%20(2022)/Small.Film.2022.1080p.mkv")
     assert keep_movie(hit) and not keep_movie(ordinary)
+    south_2015=movie("https://fs.plus.net.bd/Movies/South-Indian/2015/Small%20Film/Small.Film.1080p.mkv")
+    south_2014=movie("https://fs.plus.net.bd/Movies/South-Indian/2014/Small%20Film/Small.Film.2014.1080p.mkv")
+    south_future=movie("https://fs.plus.net.bd/Movies/South-Indian/2027/New%20Film/New.Film.1080p.mkv")
+    south_unknown=movie("https://fs.plus.net.bd/Movies/South-Indian/Unknown/New%20Film/New.Film.1080p.mkv")
+    assert south_2015["title"] == "Small Film" and south_2015["year"] == 2015 and keep_movie(south_2015)
+    assert south_2014["year"] == 2014 and not keep_movie(south_2014)
+    assert south_future["year"] == 2027 and keep_movie(south_future)
+    assert south_unknown["year"] is None and not keep_movie(south_unknown)
     assert keep_movie(movie("https://fs.plus.net.bd/Movies/English/2022/Small%20Film%20(2022)/Small.Film.2022.1080p.mkv"))
     print("FS Plus scanner self-tests passed.")
 def main():
