@@ -115,7 +115,6 @@ let gateTimer = null;
 let gateTimerStarted = false;
 const gateCountdown = document.querySelector("#safelinkCountdown");
 const gateTimerNote = document.querySelector("#safelinkTimerNote");
-const gateStartTimer = document.querySelector("#sponsorStartTimer");
 const passStatus = document.querySelector("#passStatus");
 function readPassExpiry(){
   try{const expiry=Number(localStorage.getItem(PASS_STORAGE_KEY)||0);return Number.isFinite(expiry)&&expiry>Date.now()?expiry:0;}catch{return 0;}
@@ -135,15 +134,13 @@ function renderGateTimer(){
 }
 function resetGateTimer(){
   stopGateTimer();gateTimerStarted=false;gateSecondsLeft=GATE_SECONDS;
-  if(gateStartTimer){gateStartTimer.hidden=false;gateStartTimer.disabled=false;}
   if(gateCountdown){gateCountdown.hidden=true;gateCountdown.textContent=String(GATE_SECONDS);}
   renderGateTimer();
-  if(gateTimerNote)gateTimerNote.textContent="When you're ready, start the countdown.";
+  if(gateTimerNote)gateTimerNote.textContent="The countdown starts automatically when the sponsor gate loads.";
 }
 function startGateTimer(){
   if(gateTimerStarted)return;
   gateTimerStarted=true;gateSecondsLeft=GATE_SECONDS;stopGateTimer();
-  if(gateStartTimer)gateStartTimer.hidden=true;
   if(gateCountdown)gateCountdown.hidden=false;
   renderGateTimer();
   if(gateTimerNote)gateTimerNote.textContent=document.hidden?"Timer paused — return to this tab to continue.":"Keep this tab open while the timer runs.";
@@ -162,7 +159,6 @@ document.addEventListener("visibilitychange",()=>{
     if(gateSecondsLeft===0){stopGateTimer();if(gateTimerNote)gateTimerNote.textContent="Checkpoint complete. Continue to watch.";}
   },1000);}
 });
-gateStartTimer?.addEventListener("click",startGateTimer);
 // Load Adsterra only when a visitor opens the sponsor gate, not during normal browsing.
 let sponsorAdsLoadPromise = null;
 function loadAdsterraSlot(slot){
@@ -198,7 +194,7 @@ function requestMediaOpen(openMedia){
   pendingMediaOpen=openMedia;
   if(sponsorGate){
     resetGateTimer();sponsorGate.hidden=false;document.body.classList.add("sponsor-gate-open");
-    loadSponsorAds().finally(()=>{if(gateStartTimer)gateStartTimer.disabled=false;});
+    loadSponsorAds().finally(()=>{if(!sponsorGate.hidden)startGateTimer();});
     sponsorContinue?.focus();
   }else openMedia();
 }
