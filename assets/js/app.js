@@ -106,42 +106,60 @@ const searchResults = document.querySelector("#searchResults");
 const detailsModal = document.querySelector("#detailsModal");
 const sponsorGate = document.querySelector("#sponsorGate");
 const sponsorContinue = document.querySelector("#sponsorContinue");
-const SMARTLINK_URL = "https://directyp.org/4/4539fba7738e88c676766306539660d5";
-const POPUNDER_SCRIPT_URL = "https://aarems.org/1/535d37dd113bddbff5a38a5c8128b581";
-const POPUNDER_COOLDOWN_KEY = "cinemate:popunder-until";
-const SPONSOR_COOLDOWN_KEY = "cinemate:sponsor-gate-until";
-let popunderLoadStarted = false;
+const PASS_STORAGE_KEY = "stream_24h_pass_expires";
+const PASS_DURATION_MS = 24 * 60 * 60 * 1000;
+const GATE_SECONDS = 20;
 let pendingMediaOpen = null;
-function loadPopunderIfEligible(){
-  if(popunderLoadStarted)return;
-  let until=0;
-  try{until=Number(localStorage.getItem(POPUNDER_COOLDOWN_KEY)||0);}catch{}
-  if(Date.now()<until)return;
-  popunderLoadStarted=true;
-  try{localStorage.setItem(POPUNDER_COOLDOWN_KEY,String(Date.now()+24*60*60*1000));}catch{}
-  const script=document.createElement("script");
-  script.async=true;
-  script.dataset.cfasync="false";
-  script.src=POPUNDER_SCRIPT_URL;
-  script.onerror=()=>{
-    popunderLoadStarted=false;
-    try{localStorage.removeItem(POPUNDER_COOLDOWN_KEY);}catch{}
-  };
-  document.head.appendChild(script);
+let gateSecondsLeft = GATE_SECONDS;
+let gateTimer = null;
+const gateCountdown = document.querySelector("#safelinkCountdown");
+const gateTimerNote = document.querySelector("#safelinkTimerNote");
+const passStatus = document.querySelector("#passStatus");
+function readPassExpiry(){
+  try{const expiry=Number(localStorage.getItem(PASS_STORAGE_KEY)||0);return Number.isFinite(expiry)&&expiry>Date.now()?expiry:0;}catch{return 0;}
 }
+function updatePassStatus(){
+  if(!passStatus)return;
+  const expiry=readPassExpiry();
+  if(!expiry){passStatus.textContent="Ad pass required";passStatus.classList.remove("is-active");return;}
+  const remaining=Math.max(0,expiry-Date.now()),hours=Math.floor(remaining/3600000),minutes=Math.floor((remaining%3600000)/60000);
+  passStatus.textContent="Pass active · "+hours+"h "+minutes+"m";
+  passStatus.classList.add("is-active");
+}
+function stopGateTimer(){if(gateTimer!==null){clearInterval(gateTimer);gateTimer=null;}}
+function renderGateTimer(){
+  if(gateCountdown)gateCountdown.textContent=String(gateSecondsLeft);
+  if(sponsorContinue)sponsorContinue.disabled=gateSecondsLeft>0;
+}
+function startGateTimer(){
+  stopGateTimer();gateSecondsLeft=GATE_SECONDS;renderGateTimer();
+  if(gateTimerNote)gateTimerNote.textContent=document.hidden?"Timer paused — stay on this tab to unlock":"Keep this tab open while the timer runs.";
+  if(!document.hidden)gateTimer=setInterval(()=>{
+    if(document.hidden)return;
+    gateSecondsLeft=Math.max(0,gateSecondsLeft-1);renderGateTimer();
+    if(gateSecondsLeft===0){stopGateTimer();if(gateTimerNote)gateTimerNote.textContent="Sponsor checkpoint complete. Your 24-hour pass is ready.";}
+  },1000);
+}
+document.addEventListener("visibilitychange",()=>{
+  if(!sponsorGate||sponsorGate.hidden||gateSecondsLeft<=0)return;
+  if(document.hidden){stopGateTimer();if(gateTimerNote)gateTimerNote.textContent="Timer paused — stay on this tab to unlock";}
+  else{if(gateTimerNote)gateTimerNote.textContent="Keep this tab open while the timer runs.";if(gateTimer===null)gateTimer=setInterval(()=>{
+    if(document.hidden)return;
+    gateSecondsLeft=Math.max(0,gateSecondsLeft-1);renderGateTimer();
+    if(gateSecondsLeft===0){stopGateTimer();if(gateTimerNote)gateTimerNote.textContent="Sponsor checkpoint complete. Your 24-hour pass is ready.";}
+  },1000);}
+});
 function requestMediaOpen(openMedia){
-  let until=0;try{until=Number(localStorage.getItem(SPONSOR_COOLDOWN_KEY)||0);}catch{}
-  if(Date.now()<until){openMedia();return;}
+  if(readPassExpiry()){updatePassStatus();openMedia();return;}
   pendingMediaOpen=openMedia;
-  if(sponsorGate){sponsorGate.hidden=false;document.body.classList.add("sponsor-gate-open");sponsorContinue?.focus();}
+  if(sponsorGate){sponsorGate.hidden=false;document.body.classList.add("sponsor-gate-open");startGateTimer();sponsorContinue?.focus();}
   else openMedia();
 }
 function acceptSponsorGate(){
-  if(!pendingMediaOpen)return;
-  const openMedia=pendingMediaOpen;pendingMediaOpen=null;
-  try{localStorage.setItem(SPONSOR_COOLDOWN_KEY,String(Date.now()+2*60*60*1000));}catch{}
-  window.open(SMARTLINK_URL,"_blank","noopener,noreferrer");
-  loadPopunderIfEligible();
+  if(!pendingMediaOpen||gateSecondsLeft>0)return;
+  const openMedia=pendingMediaOpen;pendingMediaOpen=null;stopGateTimer();
+  try{localStorage.setItem(PASS_STORAGE_KEY,String(Date.now()+PASS_DURATION_MS));}catch{}
+  updatePassStatus();
   if(sponsorGate)sponsorGate.hidden=true;
   document.body.classList.remove("sponsor-gate-open");
   openMedia();
@@ -149,6 +167,8 @@ function acceptSponsorGate(){
 sponsorContinue?.addEventListener("click",acceptSponsorGate);
 sponsorGate?.addEventListener("click",event=>{if(event.target===sponsorGate){event.preventDefault();event.stopPropagation();}});
 document.addEventListener("keydown",event=>{if(sponsorGate&&!sponsorGate.hidden&&event.key==="Escape"){event.preventDefault();event.stopImmediatePropagation();}},true);
+updatePassStatus();
+setInterval(updatePassStatus,60000);
 
 const detailsBackdrop = document.querySelector("#detailsBackdrop");
 const detailsTitle = document.querySelector("#detailsTitle");
