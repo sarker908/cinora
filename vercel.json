@@ -1,16 +1,34 @@
 {
   "rewrites": [
-    { "source": "/:section(home|movie|tvshows)", "destination": "/index.html" },
-    { "source": "/:section(home|movie|tvshows)/:path*", "destination": "/index.html" }
+    {
+      "source": "/:section(home|movie|tvshows)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/:section(home|movie|tvshows)/:path*",
+      "destination": "/index.html"
+    }
   ],
   "headers": [
     {
       "source": "/data/fsplus-(movies|episodes)-([0-9]+)\\.json",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
     },
     {
       "source": "/data/fsplus-tv-shows.json",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
     }
-  ]
+  ],
+  "buildCommand": "python3 scripts/generate_seo_pages.py --self-test && python3 scripts/generate_seo_pages.py",
+  "outputDirectory": "."
 }
