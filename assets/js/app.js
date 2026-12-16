@@ -23,10 +23,7 @@ function renderLatestOTTShelf(items){
   const track=document.querySelector("#latestOttTrack");if(!track)return;
   const sorted=items.filter(movie=>movie.ott?.providers?.length).sort((a,b)=>(Date.parse(latestOTTDate(b))||0)-(Date.parse(latestOTTDate(a))||0)).slice(0,10);
   track.innerHTML=sorted.length?sorted.map(movie=>{
-    const markup=movieCardMarkup(movie);
-    const providers=movie.ott.providers.slice(0,3).map(item=>item.name).join(" · ");
-    const badge='<div class="ott-provider-label">'+escapeHtml(providers)+'</div>';
-    return markup.replace('<div class="card-info">','<div class="card-info">'+badge);
+    return movieCardMarkup(movie);
   }).join(""):'<p class="empty-state">No confirmed streaming releases found yet.</p>';
   observeMovieCards(track);
 }
