@@ -489,3 +489,9 @@ body.sponsor-gate-open{overflow:hidden}
 .safelink-timer-note{min-height:20px;margin:0 auto 10px!important;color:#aaa!important;font-size:11px!important}
 .sponsor-gate-button:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:520px){.pass-status{font-size:8px;padding:0 6px;min-height:27px}.safelink-ad-bottom{min-height:270px}}
+
+
+/* Adsterra sponsor-gate banner dimensions; keep the reserved slots stable. */
+.safelink-ad-slot{min-height:50px;max-width:320px;padding:0;background:#171717;}
+.safelink-ad-slot iframe{display:block;max-width:100%;border:0;}
+.safelink-ad-bottom{min-height:250px;max-width:300px;}
