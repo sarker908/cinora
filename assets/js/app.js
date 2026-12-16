@@ -110,8 +110,28 @@ const detailsModal = document.querySelector("#detailsModal");
 const sponsorGate = document.querySelector("#sponsorGate");
 const sponsorContinue = document.querySelector("#sponsorContinue");
 const SMARTLINK_URL = "https://directyp.org/4/4539fba7738e88c676766306539660d5";
+const POPUNDER_SCRIPT_URL = "https://aarems.org/1/535d37dd113bddbff5a38a5c8128b581";
+const POPUNDER_COOLDOWN_KEY = "cinemate:popunder-until";
 const SPONSOR_COOLDOWN_KEY = "cinemate:sponsor-gate-until";
+let popunderLoadStarted = false;
 let pendingMediaOpen = null;
+function loadPopunderIfEligible(){
+  if(popunderLoadStarted)return;
+  let until=0;
+  try{until=Number(localStorage.getItem(POPUNDER_COOLDOWN_KEY)||0);}catch{}
+  if(Date.now()<until)return;
+  popunderLoadStarted=true;
+  try{localStorage.setItem(POPUNDER_COOLDOWN_KEY,String(Date.now()+24*60*60*1000));}catch{}
+  const script=document.createElement("script");
+  script.async=true;
+  script.dataset.cfasync="false";
+  script.src=POPUNDER_SCRIPT_URL;
+  script.onerror=()=>{
+    popunderLoadStarted=false;
+    try{localStorage.removeItem(POPUNDER_COOLDOWN_KEY);}catch{}
+  };
+  document.head.appendChild(script);
+}
 function requestMediaOpen(openMedia){
   let until=0;try{until=Number(localStorage.getItem(SPONSOR_COOLDOWN_KEY)||0);}catch{}
   if(Date.now()<until){openMedia();return;}
@@ -124,6 +144,7 @@ function acceptSponsorGate(){
   const openMedia=pendingMediaOpen;pendingMediaOpen=null;
   try{localStorage.setItem(SPONSOR_COOLDOWN_KEY,String(Date.now()+2*60*60*1000));}catch{}
   window.open(SMARTLINK_URL,"_blank","noopener,noreferrer");
+  loadPopunderIfEligible();
   if(sponsorGate)sponsorGate.hidden=true;
   document.body.classList.remove("sponsor-gate-open");
   openMedia();
