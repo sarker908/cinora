@@ -211,7 +211,13 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
         if not complete and output.exists():
             try:data=merge_progress(json.loads(output.read_text(encoding="utf-8")),data)
             except Exception as e:raise RuntimeError("existing index unreadable; refusing progress publish") from e
-        publish(data,output)
+        # Early checkpoints can contain only directory listings, before the
+        # breadth-first scan reaches folders with media files. Never validate
+        # or publish an empty partial index; persist the traversal state instead.
+        if data["movies"] or data["episodes"]:
+            publish(data,output)
+        elif complete:
+            raise RuntimeError("zero media files discovered; last index preserved")
         save_scan_state(state_path,queue,seen,movies,episodes,errors)
         if git_publish_enabled:git_publish(state_path)
         print(json.dumps({"checkpoint":True,"complete":complete,"queuedDirectories":len(queue),**data["stats"]}),flush=True)
