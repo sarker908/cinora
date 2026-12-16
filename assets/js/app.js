@@ -149,10 +149,40 @@ document.addEventListener("visibilitychange",()=>{
     if(gateSecondsLeft===0){stopGateTimer();if(gateTimerNote)gateTimerNote.textContent="Sponsor checkpoint complete. Your 24-hour pass is ready.";}
   },1000);}
 });
+// Load Adsterra only when a visitor opens the sponsor gate, not during normal browsing.
+let sponsorAdsLoadPromise = null;
+function loadAdsterraSlot(slot){
+  if(!slot || slot.dataset.adsterraLoaded === "true") return Promise.resolve();
+  const key = slot.dataset.adsterraKey;
+  const width = Number(slot.dataset.adsterraWidth);
+  const height = Number(slot.dataset.adsterraHeight);
+  if(!key || !width || !height) return Promise.resolve();
+  slot.dataset.adsterraLoaded = "true";
+  const configScript = document.createElement("script");
+  configScript.textContent = "atOptions = { key: '" + key + "', format: 'iframe', height: " + height + ", width: " + width + ", params: {} };";
+  slot.appendChild(configScript);
+  return new Promise(resolve=>{
+    const invokeScript = document.createElement("script");
+    invokeScript.dataset.cfasync = "false";
+    invokeScript.src = "https://bancadeltempoidea.org/22/" + key;
+    invokeScript.async = false;
+    invokeScript.onload = resolve;
+    invokeScript.onerror = resolve;
+    slot.appendChild(invokeScript);
+  });
+}
+function loadSponsorAds(){
+  if(sponsorAdsLoadPromise) return sponsorAdsLoadPromise;
+  sponsorAdsLoadPromise = (async()=>{
+    const slots = sponsorGate ? sponsorGate.querySelectorAll("[data-adsterra-key]") : [];
+    for(const slot of slots) await loadAdsterraSlot(slot);
+  })();
+  return sponsorAdsLoadPromise;
+}
 function requestMediaOpen(openMedia){
   if(readPassExpiry()){updatePassStatus();openMedia();return;}
   pendingMediaOpen=openMedia;
-  if(sponsorGate){sponsorGate.hidden=false;document.body.classList.add("sponsor-gate-open");startGateTimer();sponsorContinue?.focus();}
+  if(sponsorGate){sponsorGate.hidden=false;document.body.classList.add("sponsor-gate-open");loadSponsorAds();startGateTimer();sponsorContinue?.focus();}
   else openMedia();
 }
 function acceptSponsorGate(){
