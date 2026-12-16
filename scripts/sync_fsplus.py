@@ -19,31 +19,6 @@ QUALITY=re.compile(r"(?i)(2160p|4k|1080p|720p|576p|540p|480p|360p|8k)")
 NOISE=re.compile(r"(?i)\b(2160p|4k|1080p|720p|576p|540p|480p|360p|8k|bluray|blu.?ray|web.?dl|web.?rip|hdtv|hdrip|brrip|dvdrip|x264|x265|h264|h265|hevc|av1|aac|dts|proper|repack|extended|remastered)\b.*$")
 
 
-# Curated South Indian catalogue: recognized box-office hits and viral titles.
-# Keys are normalized folder titles; a null year accepts any year for that title.
-SOUTH_INDIAN_FEATURES = {
-    # Action & mass entertainers
-    "rrr": 2022, "baahubalithebeginning": 2015, "baahubali": 2015, "baahubali2theconclusion": 2017,
-    "kgfchapter1": 2018, "kgfchapter2": 2022, "vikram": 2022, "kaithi": 2019,
-    "pushpatherise": 2021, "pushpa2therule": 2024, "jailer": 2023, "leo": 2023,
-    "salaarpart1ceasefire": 2023, "salaar": 2023, "dasara": 2023, "magadheera": 2009,
-    "baasha": 1995,
-    # Crime, mystery & thrillers
-    "drishyam": 2013, "drishyam2": 2021, "vikramvedha": 2017, "ratsasan": 2018,
-    "maharaja": 2024, "vadachennai": 2018, "dhuruvangalpathinaaru": 2016,
-    "thanioruvan": 2015, "theeranadhigaramondru": 2017, "porthozhil": 2023,
-    "iratta": 2023, "nayattu": 2021, "goodachari": 2018, "athadu": 2005, "lucia": 2013,
-    # Acclaimed dramas & social commentary
-    "kumbalanginights": 2019, "superdeluxe": 2019, "asuran": 2019, "jaibhim": 2021,
-    "sooraripottru": 2020, "thegreatindiankitchen": 2021, "pariyerumperumal": 2018,
-    "visaranai": 2015, "cokancharapalem": 2018, "mahanati": 2018, "jersey": 2019,
-    "rangasthalam": 2018,
-    # Romance, feel-good & comedy
-    "96": 2018, "premam": 2015, "bangaloredays": 2014, "ustadhotel": 2012,
-    "aavesham": 2024,
-    # Folklore, fantasy & sci-fi
-    "kantara": 2022, "minnalmurali": 2021, "kalki2898ad": 2024,
-}
 def is_south_indian(row):
     return any(norm(part) == "southindian" for part in str(row.get("sourceDirectory", "")).split("/"))
 def keep_south_indian(row):
@@ -268,7 +243,7 @@ def self_test():
     assert m["title"]=="Inception" and m["year"]==2010 and m["quality"]=="1080p"
     hit=movie("https://fs.plus.net.bd/Movies/South-Indian/2022/RRR%20(2022)/RRR.2022.1080p.mkv")
     ordinary=movie("https://fs.plus.net.bd/Movies/South-Indian/2022/Small%20Film%20(2022)/Small.Film.2022.1080p.mkv")
-    assert keep_movie(hit) and not keep_movie(ordinary)
+    assert keep_movie(hit) and keep_movie(ordinary)
     south_2015=movie("https://fs.plus.net.bd/Movies/South-Indian/2015/Small%20Film/Small.Film.1080p.mkv")
     south_2014=movie("https://fs.plus.net.bd/Movies/South-Indian/2014/Small%20Film/Small.Film.2014.1080p.mkv")
     south_future=movie("https://fs.plus.net.bd/Movies/South-Indian/2027/New%20Film/New.Film.1080p.mkv")
