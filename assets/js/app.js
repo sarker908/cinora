@@ -182,7 +182,7 @@ function loadSponsorAds(){
 function requestMediaOpen(openMedia){
   if(readPassExpiry()){updatePassStatus();openMedia();return;}
   pendingMediaOpen=openMedia;
-  if(sponsorGate){sponsorGate.hidden=false;document.body.classList.add("sponsor-gate-open");loadSponsorAds();startGateTimer();sponsorContinue?.focus();}
+  if(sponsorGate){sponsorGate.hidden=false;document.body.classList.add("sponsor-gate-open");loadSponsorAds().finally(startGateTimer);sponsorContinue?.focus();}
   else openMedia();
 }
 function acceptSponsorGate(){
