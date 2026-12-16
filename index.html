@@ -45,6 +45,7 @@
       <a href="#library" data-mode="tv">TV Shows</a>
     </nav>
     <div class="header-actions">
+      <span class="pass-status" id="passStatus" aria-live="polite">Ad pass required</span>
       <button class="icon-button search-toggle" id="searchToggle" aria-label="Open search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg></button>
       <button class="menu-toggle" id="menuToggle" aria-label="Open menu"><span></span><span></span></button>
     </div>
@@ -66,13 +67,30 @@
   </main>
   <div class="sponsor-gate" id="sponsorGate" hidden>
     <section class="sponsor-gate-dialog" role="dialog" aria-modal="true" aria-labelledby="sponsorGateTitle" aria-describedby="sponsorGateMessage">
-      <p class="sponsor-gate-kicker">A QUICK NOTE</p>
-      <h2 id="sponsorGateTitle">Before You Watch</h2>
-      <p id="sponsorGateMessage">This site is supported by advertising. Click the button below to continue to your selected title.</p>
-      <button class="sponsor-gate-button" id="sponsorContinue" type="button">Continue to Watch</button>
-      <small>You'll see this message again after 2 hours.</small>
+      <p class="sponsor-gate-kicker">CINEMATE SPONSOR PASS</p>
+      <h2 id="sponsorGateTitle">Unlock 24 Hours</h2>
+      <p id="sponsorGateMessage">View this sponsor page for 20 seconds to unlock all movies and TV shows for the next 24 hours.</p>
+      <div class="safelink-ad-slot safelink-ad-top" aria-label="Advertisement">
+        <span class="safelink-ad-label">Advertisement</span>
+        <!-- Adsterra 320x50 mobile banner: paste your atOptions and invoke.js code here after approval.
+        <script>atOptions = { key: 'YOUR_ADSTER​​RA_KEY', format: 'iframe', height: 50, width: 320, params: {} };</script>
+        <script src="//www.topcreativeformat.com/YOUR_INVOKE_JS.js"></script>
+        -->
+      </div>
+      <div class="safelink-countdown" id="safelinkCountdown" aria-live="polite">20</div>
+      <p class="safelink-timer-note" id="safelinkTimerNote">Keep this tab open while the timer runs.</p>
+      <div class="safelink-ad-slot safelink-ad-bottom" aria-label="Advertisement">
+        <span class="safelink-ad-label">Advertisement</span>
+        <!-- Adsterra 300x250 banner or Native Banner: paste the approved ad code here.
+        <script>atOptions = { key: 'YOUR_ADSTERRA_KEY', format: 'iframe', height: 250, width: 300, params: {} };</script>
+        <script src="//www.topcreativeformat.com/YOUR_INVOKE_JS.js"></script>
+        -->
+      </div>
+      <button class="sponsor-gate-button" id="sponsorContinue" type="button" disabled>Unlock 24h Pass &amp; Watch</button>
+      <small>One sponsor checkpoint unlocks the catalogue for 24 hours on this browser.</small>
     </section>
   </div>
+  <!-- Optional Adsterra Social Bar script can be placed here after approval. Keep disabled during testing. -->
   <div class="details-modal" id="detailsModal" hidden aria-hidden="true">
     <div class="details-dialog" role="dialog" aria-modal="true" aria-labelledby="detailsTitle">
       <button class="details-close" id="closeDetails" type="button" aria-label="Close details">✕</button>
