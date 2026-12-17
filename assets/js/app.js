@@ -108,6 +108,7 @@ const detailsModal = document.querySelector("#detailsModal");
 const sponsorGate = document.querySelector("#sponsorGate");
 const sponsorContinue = document.querySelector("#sponsorContinue");
 const sponsorWatchAd = document.querySelector("#sponsorWatchAd");
+const sponsorCountdown = document.querySelector("#sponsorCountdown");
 const SPONSOR_GATE_KEY = "cinemate:sponsor-gate-dismissed-at";
 const SPONSOR_GATE_INTERVAL = 24 * 60 * 60 * 1000;
 let pendingMediaOpen = null;
@@ -117,6 +118,18 @@ function sponsorGateIsCoolingDown(){
     const dismissedAt=Number(localStorage.getItem(SPONSOR_GATE_KEY)||0);
     return dismissedAt>0 && Date.now()-dismissedAt<SPONSOR_GATE_INTERVAL;
   }catch{return false;}
+}
+function updateSponsorCountdown(){
+  if(!sponsorCountdown)return;
+  let dismissedAt=0;
+  try{dismissedAt=Number(localStorage.getItem(SPONSOR_GATE_KEY)||0);}catch{}
+  const remaining=dismissedAt+SPONSOR_GATE_INTERVAL-Date.now();
+  if(!dismissedAt||remaining<=0){sponsorCountdown.hidden=true;return;}
+  const totalMinutes=Math.ceil(remaining/60000);
+  const hours=Math.floor(totalMinutes/60);
+  const minutes=totalMinutes%60;
+  sponsorCountdown.textContent="Next sponsor prompt in "+hours+"h "+minutes+"m";
+  sponsorCountdown.hidden=false;
 }
 function requestMediaOpen(openMedia){
   if(!sponsorGate || sponsorGateIsCoolingDown()){
@@ -139,6 +152,7 @@ function acceptSponsorGate(){
 }
 sponsorContinue?.addEventListener("click",acceptSponsorGate);
 sponsorWatchAd?.addEventListener("click",()=>{acceptSponsorGate();});
+window.setInterval(updateSponsorCountdown,30000);
 sponsorGate?.addEventListener("click",event=>{
   if(event.target===sponsorGate){
     event.preventDefault();
@@ -698,7 +712,7 @@ function playSource(sourceId,title,fileName,url){startPlayer(sourceId,title,file
 function playTvSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"tv",url);}
 async function openTVDetails(id){
   activeTvId=id;const show=mediaShows.find(x=>String(x.id)===String(id));if(!show)return;
-  detailsModal.hidden=false;detailsModal.setAttribute("aria-hidden","false");document.body.classList.add("details-open");
+  detailsModal.hidden=false;detailsModal.setAttribute("aria-hidden","false");document.body.classList.add("details-open");updateSponsorCountdown();
   const eyebrow=document.querySelector("#detailsEyebrow");if(eyebrow)eyebrow.textContent="TV SERIES";
   detailsTitle.textContent=show.tmdb?.name||show.title;detailsMeta.textContent=[show.year,(show.episodeCount||0)+" episodes",(show.seasonNumbers||[]).length+" seasons"].join(" · ");
   detailsOverview.textContent=show.tmdb?.overview||"Loading series information…";detailsBackdrop.style.backgroundImage=show.tmdb?.backdrop_path?'url("'+TMDB_IMAGE+'w1280'+show.tmdb.backdrop_path+'")':"none";
