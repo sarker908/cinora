@@ -107,6 +107,7 @@ const searchResults = document.querySelector("#searchResults");
 const detailsModal = document.querySelector("#detailsModal");
 const sponsorGate = document.querySelector("#sponsorGate");
 const sponsorContinue = document.querySelector("#sponsorContinue");
+const sponsorWatchAd = document.querySelector("#sponsorWatchAd");
 const SPONSOR_GATE_KEY = "cinemate:sponsor-gate-dismissed-at";
 const SPONSOR_GATE_INTERVAL = 24 * 60 * 60 * 1000;
 let pendingMediaOpen = null;
@@ -137,6 +138,7 @@ function acceptSponsorGate(){
   openMedia();
 }
 sponsorContinue?.addEventListener("click",acceptSponsorGate);
+sponsorWatchAd?.addEventListener("click",()=>{acceptSponsorGate();});
 sponsorGate?.addEventListener("click",event=>{
   if(event.target===sponsorGate){
     event.preventDefault();
