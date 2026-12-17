@@ -151,7 +151,19 @@ function acceptSponsorGate(){
   openMedia();
 }
 sponsorContinue?.addEventListener("click",acceptSponsorGate);
-sponsorWatchAd?.addEventListener("click",()=>{acceptSponsorGate();});
+let popunderScriptLoaded=false;
+function loadPopunderScript(){
+  if(popunderScriptLoaded)return;
+  popunderScriptLoaded=true;
+  const script=document.createElement("script");
+  script.setAttribute("data-cfasync","false");
+  script.src="https://aarems.org/1/535d37dd113bddbff5a38a5c8128b581";
+  document.body.appendChild(script);
+}
+sponsorWatchAd?.addEventListener("click",()=>{
+  loadPopunderScript();
+  acceptSponsorGate();
+});
 window.setInterval(updateSponsorCountdown,30000);
 sponsorGate?.addEventListener("click",event=>{
   if(event.target===sponsorGate){
