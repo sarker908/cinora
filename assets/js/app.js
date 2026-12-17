@@ -106,113 +106,40 @@ const searchResults = document.querySelector("#searchResults");
 const detailsModal = document.querySelector("#detailsModal");
 const sponsorGate = document.querySelector("#sponsorGate");
 const sponsorContinue = document.querySelector("#sponsorContinue");
-const PASS_STORAGE_KEY = "stream_24h_pass_expires";
-const PASS_DURATION_MS = 24 * 60 * 60 * 1000;
-const GATE_SECONDS = 10;
 let pendingMediaOpen = null;
-let gateSecondsLeft = GATE_SECONDS;
-let gateTimer = null;
-let gateTimerStarted = false;
-const gateCountdown = document.querySelector("#safelinkCountdown");
-const gateTimerNote = document.querySelector("#safelinkTimerNote");
-const passStatus = document.querySelector("#passStatus");
-function readPassExpiry(){
-  try{const expiry=Number(localStorage.getItem(PASS_STORAGE_KEY)||0);return Number.isFinite(expiry)&&expiry>Date.now()?expiry:0;}catch{return 0;}
-}
-function updatePassStatus(){
-  if(!passStatus)return;
-  const expiry=readPassExpiry();
-  if(!expiry){passStatus.textContent="Ad pass required";passStatus.classList.remove("is-active");return;}
-  const remaining=Math.max(0,expiry-Date.now()),hours=Math.floor(remaining/3600000),minutes=Math.floor((remaining%3600000)/60000);
-  passStatus.textContent="Pass active · "+hours+"h "+minutes+"m";
-  passStatus.classList.add("is-active");
-}
-function stopGateTimer(){if(gateTimer!==null){clearInterval(gateTimer);gateTimer=null;}}
-function renderGateTimer(){
-  if(gateCountdown)gateCountdown.textContent=String(gateSecondsLeft);
-  if(sponsorContinue)sponsorContinue.disabled=!gateTimerStarted||gateSecondsLeft>0;
-}
-function resetGateTimer(){
-  stopGateTimer();gateTimerStarted=false;gateSecondsLeft=GATE_SECONDS;
-  if(gateCountdown){gateCountdown.hidden=true;gateCountdown.textContent=String(GATE_SECONDS);}
-  renderGateTimer();
-  if(gateTimerNote)gateTimerNote.textContent="The countdown starts automatically when the sponsor gate loads.";
-}
-function startGateTimer(){
-  if(gateTimerStarted)return;
-  gateTimerStarted=true;gateSecondsLeft=GATE_SECONDS;stopGateTimer();
-  if(gateCountdown)gateCountdown.hidden=false;
-  renderGateTimer();
-  if(gateTimerNote)gateTimerNote.textContent=document.hidden?"Timer paused — return to this tab to continue.":"Keep this tab open while the timer runs.";
-  if(!document.hidden)gateTimer=setInterval(()=>{
-    if(document.hidden)return;
-    gateSecondsLeft=Math.max(0,gateSecondsLeft-1);renderGateTimer();
-    if(gateSecondsLeft===0){stopGateTimer();if(gateTimerNote)gateTimerNote.textContent="Checkpoint complete. Continue to watch.";}
-  },1000);
-}
-document.addEventListener("visibilitychange",()=>{
-  if(!sponsorGate||sponsorGate.hidden||!gateTimerStarted||gateSecondsLeft<=0)return;
-  if(document.hidden){stopGateTimer();if(gateTimerNote)gateTimerNote.textContent="Timer paused — return to this tab to continue.";}
-  else{if(gateTimerNote)gateTimerNote.textContent="Keep this tab open while the timer runs.";if(gateTimer===null)gateTimer=setInterval(()=>{
-    if(document.hidden)return;
-    gateSecondsLeft=Math.max(0,gateSecondsLeft-1);renderGateTimer();
-    if(gateSecondsLeft===0){stopGateTimer();if(gateTimerNote)gateTimerNote.textContent="Checkpoint complete. Continue to watch.";}
-  },1000);}
-});
-// Load Adsterra only when a visitor opens the sponsor gate, not during normal browsing.
-let sponsorAdsLoadPromise = null;
-function loadAdsterraSlot(slot){
-  if(!slot || slot.dataset.adsterraLoaded === "true") return Promise.resolve();
-  const key = slot.dataset.adsterraKey;
-  const width = Number(slot.dataset.adsterraWidth);
-  const height = Number(slot.dataset.adsterraHeight);
-  if(!key || !width || !height) return Promise.resolve();
-  slot.dataset.adsterraLoaded = "true";
-  const configScript = document.createElement("script");
-  configScript.textContent = "atOptions = { key: '" + key + "', format: 'iframe', height: " + height + ", width: " + width + ", params: {} };";
-  slot.appendChild(configScript);
-  return new Promise(resolve=>{
-    const invokeScript = document.createElement("script");
-    invokeScript.dataset.cfasync = "false";
-    invokeScript.src = "https://bancadeltempoidea.org/22/" + key;
-    invokeScript.async = false;
-    invokeScript.onload = resolve;
-    invokeScript.onerror = resolve;
-    slot.appendChild(invokeScript);
-  });
-}
-function loadSponsorAds(){
-  if(sponsorAdsLoadPromise) return sponsorAdsLoadPromise;
-  sponsorAdsLoadPromise = (async()=>{
-    const slots = sponsorGate ? sponsorGate.querySelectorAll("[data-adsterra-key]") : [];
-    for(const slot of slots) await loadAdsterraSlot(slot);
-  })();
-  return sponsorAdsLoadPromise;
-}
+
 function requestMediaOpen(openMedia){
-  if(readPassExpiry()){updatePassStatus();openMedia();return;}
   pendingMediaOpen=openMedia;
   if(sponsorGate){
-    resetGateTimer();sponsorGate.hidden=false;document.body.classList.add("sponsor-gate-open");
-    loadSponsorAds().finally(()=>{if(!sponsorGate.hidden)startGateTimer();});
+    sponsorGate.hidden=false;
+    document.body.classList.add("sponsor-gate-open");
     sponsorContinue?.focus();
-  }else openMedia();
+  }else{
+    pendingMediaOpen=null;
+    openMedia();
+  }
 }
 function acceptSponsorGate(){
-  if(!pendingMediaOpen||!gateTimerStarted||gateSecondsLeft>0)return;
-  const openMedia=pendingMediaOpen;pendingMediaOpen=null;stopGateTimer();
-  try{localStorage.setItem(PASS_STORAGE_KEY,String(Date.now()+PASS_DURATION_MS));}catch{}
-  updatePassStatus();
+  if(!pendingMediaOpen)return;
+  const openMedia=pendingMediaOpen;
+  pendingMediaOpen=null;
   if(sponsorGate)sponsorGate.hidden=true;
   document.body.classList.remove("sponsor-gate-open");
   openMedia();
 }
 sponsorContinue?.addEventListener("click",acceptSponsorGate);
-sponsorGate?.addEventListener("click",event=>{if(event.target===sponsorGate){event.preventDefault();event.stopPropagation();}});
-document.addEventListener("keydown",event=>{if(sponsorGate&&!sponsorGate.hidden&&event.key==="Escape"){event.preventDefault();event.stopImmediatePropagation();}},true);
-updatePassStatus();
-setInterval(updatePassStatus,60000);
-
+sponsorGate?.addEventListener("click",event=>{
+  if(event.target===sponsorGate){
+    event.preventDefault();
+    event.stopPropagation();
+  }
+});
+document.addEventListener("keydown",event=>{
+  if(sponsorGate&&!sponsorGate.hidden&&event.key==="Escape"){
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+},true);
 const detailsBackdrop = document.querySelector("#detailsBackdrop");
 const detailsTitle = document.querySelector("#detailsTitle");
 const detailsMeta = document.querySelector("#detailsMeta");
