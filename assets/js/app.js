@@ -1,4 +1,5 @@
-const INDEX_URL="data/fsplus-manifest.json";
+const DATA_BASE="https://pub-84b088de470c4dcb92d9283c1963e790.r2.dev";
+const INDEX_URL=DATA_BASE+"/fsplus-manifest.json";
 const TMDB_IMAGE="https://image.tmdb.org/t/p/";
 const TMDB_WORKER="https://old-frog-7abbcinehub-streamtape.niloy-sarker78.workers.dev";
 const metadataPromises=new Map();
@@ -59,7 +60,7 @@ async function loadMediaIndex({background=false}={}) {
   if(background&&manifest.updatedAt===previousUpdatedAt){mediaIndex=manifest;return false;}
   if(manifest.updatedAt!==previousUpdatedAt)episodeChunkCache.clear();
   const version=encodeURIComponent(manifest.updatedAt||cacheKey);
-  const loadJSON=async(file,label)=>{const r=await fetch("data/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("FS Plus "+label+" failed ("+r.status+"): "+file);return r.json();};
+  const loadJSON=async(file,label)=>{const r=await fetch(DATA_BASE+"/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("FS Plus "+label+" failed ("+r.status+"): "+file);return r.json();};
   const moviePartsPromise=Promise.all(manifest.chunks.movies.map(file=>loadJSON(file,"movie chunk")));
   const [movieParts,showRows]=legacyManifest?await Promise.all([moviePartsPromise,Promise.all(manifest.chunks.episodes.map(file=>loadJSON(file,"episode chunk"))).then(parts=>{
     const grouped=new Map();for(const ep of parts.flat()){const id=String(ep.showId||normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||""));if(!grouped.has(id))grouped.set(id,{id,title:ep.showTitle,year:ep.showYear||"",episodes:[],episodeCount:0,seasonNumbers:[],addedAt:"",tmdbId:""});const show=grouped.get(id);show.episodes.push(ep);show.episodeCount++;const season=Number(ep.seasonNumber);if(!show.seasonNumbers.includes(season))show.seasonNumbers.push(season);if(Date.parse(ep.addedAt||"")>(Date.parse(show.addedAt||"")||0))show.addedAt=ep.addedAt;const tmdb=String(ep.sourceDirectory||ep.directUrl||"").match(/\[tmdb-(\d+)\]/i)?.[1]||"";if(!show.tmdbId&&tmdb)show.tmdbId=tmdb;}return [...grouped.values()].map(show=>({...show,episodesLoaded:true,seasonNumbers:show.seasonNumbers.sort((a,b)=>a-b)}));
@@ -87,7 +88,7 @@ async function loadTVShowEpisodes(show){
       // same chunk reuse the first show's episode list.
       let task=episodeChunkCache.get(file);
       if(!task){
-        task=(async()=>{const r=await fetch("data/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("Episode data failed ("+r.status+"): "+file);const payload=await r.json();if(!payload||typeof payload!=="object"||Array.isArray(payload))throw new Error("Invalid episode chunk: "+file);return payload;})();
+        task=(async()=>{const r=await fetch(DATA_BASE+"/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("Episode data failed ("+r.status+"): "+file);const payload=await r.json();if(!payload||typeof payload!=="object"||Array.isArray(payload))throw new Error("Invalid episode chunk: "+file);return payload;})();
         episodeChunkCache.set(file,task);
         // A parsed chunk can be large, so keep only the few most recently opened ones.
         while(episodeChunkCache.size>6)episodeChunkCache.delete(episodeChunkCache.keys().next().value);
