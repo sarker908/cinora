@@ -495,3 +495,10 @@ body.sponsor-gate-open{overflow:hidden}
 .safelink-ad-slot{min-height:50px;max-width:320px;padding:0;background:#171717;}
 .safelink-ad-slot iframe{display:block;max-width:100%;border:0;}
 .safelink-ad-bottom{min-height:250px;max-width:300px;}
+
+/* Optional sponsor prompt before title details */
+.sponsor-gate-dialog p:not(.sponsor-gate-kicker){margin:0 auto 20px;max-width:330px;color:#bbb;font-size:13px;line-height:1.65}
+.sponsor-watch-ad{display:flex;align-items:center;justify-content:center;margin:0 0 10px;text-decoration:none}
+.sponsor-gate-continue{width:100%;min-height:46px;border:1px solid #555;border-radius:4px;background:#202020;color:#eee;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.sponsor-gate-continue:hover{background:#303030;border-color:#888}
+.sponsor-gate-dialog small{line-height:1.6}
