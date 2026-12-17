@@ -585,7 +585,7 @@ async function loadShelves(){
   const genreRows=[...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0]));
   const now=Date.now();
   const weekAgo=now-7*24*60*60*1000;
-  const recentlyAdded=mediaMovies.filter(movie=>{const addedAt=Date.parse(movie.addedAt);return Number.isFinite(addedAt)&&addedAt>=weekAgo&&addedAt<=now;}).sort((a,b)=>Date.parse(b.addedAt)-Date.parse(a.addedAt));
+  const recentlyAdded=mediaMovies.filter(movie=>{const addedAt=Date.parse(movie.addedAt);return Number.isFinite(addedAt)&&addedAt>=weekAgo&&addedAt<=now;}).sort((a,b)=>{const a2026=movieYear(a)==="2026",b2026=movieYear(b)==="2026";if(a2026!==b2026)return a2026?-1:1;return Date.parse(b.addedAt)-Date.parse(a.addedAt);});
   const latestShelf='<section class="movie-shelf recently-added-shelf"><div class="shelf-heading"><h3>Recently Added Movies</h3><span>Added in the past 7 days</span></div><div class="shelf-track" id="recentlyAddedMoviesTrack">'+(recentlyAdded.length?recentlyAdded.map(movieCardMarkup).join(''):'<p class="empty-state">No recently added movies found.</p>')+'</div></section>';
   const shelfMarkup=(name,items)=>{items.sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));return '<section class="movie-shelf genre-movie-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+items.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" data-genre-name="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+items.slice(0,10).map(movieCardMarkup).join('')+'</div></section>';};
   const genreShelves=genreRows.map(([name,items])=>shelfMarkup(name,items)).join('');
