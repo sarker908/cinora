@@ -106,23 +106,31 @@ const searchResults = document.querySelector("#searchResults");
 const detailsModal = document.querySelector("#detailsModal");
 const sponsorGate = document.querySelector("#sponsorGate");
 const sponsorContinue = document.querySelector("#sponsorContinue");
+const SPONSOR_GATE_KEY = "cinemate:sponsor-gate-dismissed-at";
+const SPONSOR_GATE_INTERVAL = 24 * 60 * 60 * 1000;
 let pendingMediaOpen = null;
 
+function sponsorGateIsCoolingDown(){
+  try{
+    const dismissedAt=Number(localStorage.getItem(SPONSOR_GATE_KEY)||0);
+    return dismissedAt>0 && Date.now()-dismissedAt<SPONSOR_GATE_INTERVAL;
+  }catch{return false;}
+}
 function requestMediaOpen(openMedia){
-  pendingMediaOpen=openMedia;
-  if(sponsorGate){
-    sponsorGate.hidden=false;
-    document.body.classList.add("sponsor-gate-open");
-    sponsorContinue?.focus();
-  }else{
-    pendingMediaOpen=null;
+  if(!sponsorGate || sponsorGateIsCoolingDown()){
     openMedia();
+    return;
   }
+  pendingMediaOpen=openMedia;
+  sponsorGate.hidden=false;
+  document.body.classList.add("sponsor-gate-open");
+  sponsorContinue?.focus();
 }
 function acceptSponsorGate(){
   if(!pendingMediaOpen)return;
   const openMedia=pendingMediaOpen;
   pendingMediaOpen=null;
+  try{localStorage.setItem(SPONSOR_GATE_KEY,String(Date.now()));}catch{}
   if(sponsorGate)sponsorGate.hidden=true;
   document.body.classList.remove("sponsor-gate-open");
   openMedia();
