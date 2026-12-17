@@ -75,6 +75,18 @@
       <small>Visiting the sponsor is optional. It does not affect access to movie or series details.</small>
     </section>
   </div>
+  <div class="details-modal" id="detailsModal" hidden aria-hidden="true">
+    <div class="details-dialog" role="dialog" aria-modal="true" aria-labelledby="detailsTitle">
+      <button class="details-close" id="closeDetails" type="button" aria-label="Close details">✕</button>
+      <section class="details-hero" id="detailsBackdrop">
+        <div class="details-hero-shade"></div>
+        <div class="details-main">
+          <p class="details-eyebrow" id="detailsEyebrow">CINEMATE MOVIE COLLECTION</p>
+          <h2 id="detailsTitle">Loading title…</h2>
+          <div class="details-meta" id="detailsMeta"></div>
+          <p class="details-overview" id="detailsOverview">Loading title information…</p>
+          <div class="details-actions"><a class="button button-outline" id="detailsDownload" href="#" target="_blank" rel="noopener" hidden>↓ Open source</a></div>
+        </div>
       </section>
       <section class="details-lower" id="detailsLower"><p class="details-loading">Loading available sources…</p></section>
     </div>
