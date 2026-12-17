@@ -502,3 +502,8 @@ body.sponsor-gate-open{overflow:hidden}
 .sponsor-gate-continue{width:100%;min-height:46px;border:1px solid #555;border-radius:4px;background:#202020;color:#eee;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer}
 .sponsor-gate-continue:hover{background:#303030;border-color:#888}
 .sponsor-gate-dialog small{line-height:1.6}
+
+
+/* Remaining 24-hour sponsor cooldown shown on title details */
+.sponsor-countdown{display:inline-flex;align-items:center;width:max-content;max-width:100%;margin:-7px 0 17px;padding:7px 10px;border:1px solid #484848;border-radius:3px;background:#111;color:#c9c9c9;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;}
+.sponsor-countdown[hidden]{display:none!important}
