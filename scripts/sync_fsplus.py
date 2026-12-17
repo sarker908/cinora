@@ -45,11 +45,16 @@ def quality(s):
 def sid(kind,key):return hashlib.sha1((kind+":"+key).encode()).hexdigest()[:16]
 
 class Anchors(HTMLParser):
-    def __init__(self):super().__init__(convert_charrefs=True);self.items=[];self.href=None
+    def __init__(self):super().__init__(convert_charrefs=True);self.items=[];self.href=None;self.row_text=[];self.in_row=False
     def handle_starttag(self,tag,attrs):
-        if tag.lower()=="a":self.href=dict(attrs).get("href")
+        if tag.lower()=="tr":self.href=None;self.row_text=[];self.in_row=True
+        elif tag.lower()=="a":self.href=dict(attrs).get("href")
+    def handle_data(self,data):
+        if self.in_row:self.row_text.append(data)
     def handle_endtag(self,tag):
-        if tag.lower()=="a" and self.href is not None:self.items.append(self.href);self.href=None
+        if tag.lower()=="tr":
+            if self.href is not None:self.items.append((self.href," ".join(self.row_text)))
+            self.href=None;self.in_row=False
 
 def get_html(url):
     last=None
@@ -73,9 +78,16 @@ def safe_target(href,current):
     normalized=posixpath.normpath(p)
     if not any(normalized.startswith("/"+root.rstrip("/")+"/") for root in ROOTS):return None
     return urllib.parse.urlunsplit((u.scheme,u.netloc,u.path,u.query,""))
+def parse_modified_at(row_text):
+    match=re.search(r"(?<!\d)(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::(\d{2}))?",str(row_text or ""))
+    if not match:return ""
+    try:
+        stamp=datetime.strptime(match.group(1)+" "+match.group(2)+":"+str(match.group(3) or "00"),"%Y-%m-%d %H:%M:%S")
+        return stamp.replace(tzinfo=timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z")
+    except ValueError:return ""
 def list_page(url,body):
     parser=Anchors();parser.feed(body);dirs=[];files=[];pages=[]
-    for href in parser.items:
+    for href,row_text in parser.items:
         if href in ("../","./"):continue
         parsed=urllib.parse.urlsplit(href)
         query=urllib.parse.parse_qs(parsed.query)
@@ -87,10 +99,10 @@ def list_page(url,body):
         if not name or name.startswith("."):continue
         if is_page:pages.append(target)
         elif p.endswith("/"):dirs.append(target)
-        elif Path(name).suffix.lower() in EXTS:files.append(target)
+        elif Path(name).suffix.lower() in EXTS:files.append((target,parse_modified_at(row_text)))
     return list(dict.fromkeys(dirs)),list(dict.fromkeys(files)),list(dict.fromkeys(pages))
 def parts(url):return [urllib.parse.unquote(x) for x in urllib.parse.urlsplit(url).path.strip("/").split("/") if x]
-def movie(url):
+def movie(url,added_at=""):
     p=parts(url);fn=p[-1];ft,fy=title_year(fn)
     generic={"movies","movie","english","hindi","foreign","asian","south indian","indian bangla","extras","featurettes","samples","sample","trailers","trailer","bonus"}
     candidates=[x for x in reversed(p[1:-1]) if norm(x) not in generic and not YEAR.fullmatch(clean(x)) and not re.fullmatch(r"\d{4}[-_]\d{4}",x)]
@@ -115,8 +127,8 @@ def movie(url):
                 break
     if not title:title=ft
     key=norm(title)+":"+str(y or "")
-    return {"id":sid("movie",key),"title":title or ft,"year":y,"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1]),"addedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z")}
-def episode(url):
+    return {"id":sid("movie",key),"title":title or ft,"year":y,"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1]),"addedAt":added_at or "1970-01-01T00:00:00Z"}
+def episode(url,added_at=""):
     p=parts(url)
     if len(p)<3:return None
     fn=p[-1];m=EP.search(fn) or EP_WORD.search(fn);season=ep=None
@@ -135,7 +147,7 @@ def episode(url):
     
     show,sy=title_year(showparts[-1] if showparts else fn)
     et,_=title_year(fn);et=re.sub(r"(?i)\bS\d{1,2}[\s._-]*E\d{1,3}\b"," ",et);et=NOISE.sub("",et).strip(" -_.")
-    return {"id":sid("episode",norm(show)+":"+str(season)+":"+str(ep)+":"+url),"showId":sid("show",norm(show)+":"+str(sy or "")),"showTitle":show,"showYear":sy,"seasonNumber":season,"episodeNumber":ep,"episodeTitle":et or "Episode "+str(ep),"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1]),"addedAt":datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z")}
+    return {"id":sid("episode",norm(show)+":"+str(season)+":"+str(ep)+":"+url),"showId":sid("show",norm(show)+":"+str(sy or "")),"showTitle":show,"showYear":sy,"seasonNumber":season,"episodeNumber":ep,"episodeTitle":et or "Episode "+str(ep),"fileName":fn,"directUrl":url,"extension":Path(fn).suffix.lower().lstrip("."),"quality":quality(fn),"sourceDirectory":"/".join(p[:-1]),"addedAt":added_at or "1970-01-01T00:00:00Z"}
 def git_publish(path):
     subprocess.run(["git","add",str(path)],check=True)
     staged=subprocess.run(["git","diff","--cached","--quiet"])
@@ -245,12 +257,12 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
             for u in batch:
                 try:
                     ds,fs,ps=list_page(u,futures[u].result());queue.extend(x for x in ds+ps if not is_excluded_pakistani_url(x) and x not in seen and x not in queue)
-                    for v in fs:
+                    for v,modified_at in fs:
                         if "/TV-Series/" in urllib.parse.unquote(urllib.parse.urlsplit(v).path):
-                            e=episode(v)
+                            e=episode(v,modified_at)
                             if e:episodes[v]=e
                         else:
-                            item=movie(v)
+                            item=movie(v,modified_at)
                             if keep_movie(item):movies[v]=item
                 except Exception as e:errors.append({"directory":u,"error":str(e)[:400]})
         if len(seen)-last_checkpoint>=checkpoint_every:
@@ -286,6 +298,8 @@ def publish(data,path):
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
 def self_test():
+    assert parse_modified_at("A movie 2026-12-17 06:18 1703203 KB")=="2026-12-17T06:18:00Z"
+    assert parse_modified_at("Parent Directory")==""
     assert title_year("The.Dark.Knight [2008].1080p.mkv")==("The Dark Knight",2008)
     assert title_year("Interstellar (2014)")==("Interstellar",2014)
     assert quality("Film.2160p.WEB-DL.mkv")=="2160p"
