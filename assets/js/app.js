@@ -712,7 +712,7 @@ function playSource(sourceId,title,fileName,url){startPlayer(sourceId,title,file
 function playTvSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"tv",url);}
 async function openTVDetails(id){
   activeTvId=id;const show=mediaShows.find(x=>String(x.id)===String(id));if(!show)return;
-  detailsModal.hidden=false;detailsModal.setAttribute("aria-hidden","false");document.body.classList.add("details-open");updateSponsorCountdown();
+  detailsModal.hidden=false;detailsModal.setAttribute("aria-hidden","false");document.body.classList.add("details-open");updateSponsorCountdown();updateSponsorCountdown();
   const eyebrow=document.querySelector("#detailsEyebrow");if(eyebrow)eyebrow.textContent="TV SERIES";
   detailsTitle.textContent=show.tmdb?.name||show.title;detailsMeta.textContent=[show.year,(show.episodeCount||0)+" episodes",(show.seasonNumbers||[]).length+" seasons"].join(" · ");
   detailsOverview.textContent=show.tmdb?.overview||"Loading series information…";detailsBackdrop.style.backgroundImage=show.tmdb?.backdrop_path?'url("'+TMDB_IMAGE+'w1280'+show.tmdb.backdrop_path+'")':"none";
@@ -742,7 +742,7 @@ function closeDetails() {
 
 async function openDetails(id){
   activeMovieId=id;const movie=mediaMovies.find(x=>String(x.id)===String(id));if(!movie)return;
-  detailsModal.hidden=false;detailsModal.setAttribute("aria-hidden","false");document.body.classList.add("details-open");
+  detailsModal.hidden=false;detailsModal.setAttribute("aria-hidden","false");document.body.classList.add("details-open");updateSponsorCountdown();
   const eyebrow=document.querySelector("#detailsEyebrow");if(eyebrow)eyebrow.textContent="CINEMATE MOVIE COLLECTION";
   detailsTitle.textContent=movie.title;detailsMeta.textContent=[movie.year,movie.sources.length+" FS Plus files"].filter(Boolean).join(" · ");detailsOverview.textContent="Loading movie information…";detailsBackdrop.style.backgroundImage="none";
   const sources=movie.sources.slice().sort((a,b)=>(parseInt(b.quality)||0)-(parseInt(a.quality)||0));
