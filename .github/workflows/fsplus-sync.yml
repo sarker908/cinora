@@ -156,6 +156,22 @@ jobs:
               "moviesWithTmdb": movies_with_tmdb,
           })
           PY
+      - name: Upload catalogue JSON to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          aws --version
+          aws s3 sync data/ s3://cinemate-data/ \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --exclude "*" \
+            --include "fsplus-*.json" \
+            --delete \
+            --cache-control "public, max-age=300, s-maxage=3600" \
+            --only-show-errors
+
       - name: Publish completed chunked index once
         run: |
           git config user.name "github-actions[bot]"
