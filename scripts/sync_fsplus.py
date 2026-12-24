@@ -211,6 +211,29 @@ def load_scan_state(path):
         raise RuntimeError("scan checkpoint has an unsupported or invalid format")
     return state
 
+def recover_checkpoint(queue, seen, errors):
+    """Make an interrupted/failed checkpoint runnable again without losing indexed rows."""
+    failed=[]
+    for item in errors:
+        url=item.get("directory") if isinstance(item,dict) else None
+        if url and url not in failed:
+            failed.append(url)
+    if failed:
+        for url in failed:
+            seen.discard(url)
+            if url not in queue:
+                queue.append(url)
+        return len(failed),False
+    if not queue:
+        # An empty queue with no recorded errors means the process stopped after
+        # its last checkpoint but before final publication. Rewalk from the roots;
+        # existing media rows are keyed by directUrl and therefore deduplicate.
+        seen.clear()
+        queue.extend(urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/"))
+        return 0,True
+    return 0,False
+
+
 def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
     started=time.monotonic()
     state_path=output.with_name("fsplus-scan-state.json.gz")
@@ -220,7 +243,8 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
         movies={x["directUrl"]:x for x in state.get("movies",[])}
         episodes={x["directUrl"]:x for x in state.get("episodes",[])}
         errors=list(state.get("errors",[]))
-        print(json.dumps({"resume":True,"queuedDirectories":len(queue),"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes)}),flush=True)
+        retried,restarted=recover_checkpoint(queue,seen,errors)
+        print(json.dumps({"resume":True,"queuedDirectories":len(queue),"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"retriedFailedDirectories":retried,"restartedTraversal":restarted}),flush=True)
     else:
         queue=[urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")]
         seen=set();movies={};episodes={};errors=[]
@@ -256,7 +280,10 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
             futures={u:pool.submit(get_html,u) for u in batch}
             for u in batch:
                 try:
-                    ds,fs,ps=list_page(u,futures[u].result());queue.extend(x for x in ds+ps if not is_excluded_pakistani_url(x) and x not in seen and x not in queue)
+                    ds,fs,ps=list_page(u,futures[u].result())
+                    # A successful listing resolves any error saved for this URL.
+                    errors=[item for item in errors if item.get("directory")!=u]
+                    queue.extend(x for x in ds+ps if not is_excluded_pakistani_url(x) and x not in seen and x not in queue)
                     for v,modified_at in fs:
                         if "/TV-Series/" in urllib.parse.unquote(urllib.parse.urlsplit(v).path):
                             e=episode(v,modified_at)
@@ -264,7 +291,9 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
                         else:
                             item=movie(v,modified_at)
                             if keep_movie(item):movies[v]=item
-                except Exception as e:errors.append({"directory":u,"error":str(e)[:400]})
+                except Exception as e:
+                    errors=[item for item in errors if item.get("directory")!=u]
+                    errors.append({"directory":u,"error":str(e)[:400]})
         if len(seen)-last_checkpoint>=checkpoint_every:
             snapshot(False);last_checkpoint=len(seen)
     if errors:
@@ -298,6 +327,16 @@ def publish(data,path):
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
 def self_test():
+    # Failed checkpoint directories must be requeued even when the saved queue is empty.
+    failed_roots=[urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")]
+    recovered_queue=[];recovered_seen=set(failed_roots)
+    recovered_count,restarted=recover_checkpoint(recovered_queue,recovered_seen,[{"directory":u,"error":"timeout"} for u in failed_roots])
+    assert recovered_count==3 and not restarted
+    assert set(recovered_queue)==set(failed_roots) and not (set(failed_roots)&recovered_seen)
+    # An empty checkpoint without errors is an interrupted final traversal; restart safely.
+    empty_queue=[];empty_seen={"https://fs.plus.net.bd/Movies/English/"}
+    recovered_count,restarted=recover_checkpoint(empty_queue,empty_seen,[])
+    assert recovered_count==0 and restarted and not empty_seen and len(empty_queue)==3
     assert parse_modified_at("A movie 2026-12-17 06:18 1703203 KB")=="2026-12-17T06:18:00Z"
     assert parse_modified_at("Parent Directory")==""
     assert title_year("The.Dark.Knight [2008].1080p.mkv")==("The Dark Knight",2008)
