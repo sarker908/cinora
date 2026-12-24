@@ -1,0 +1,36 @@
+name: FS Plus 2026 movies scan
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/sync_fsplus.py"
+      - ".github/workflows/fsplus-2026-movies.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fsplus-2026-movies-scan
+  cancel-in-progress: true
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Scanner self-tests
+        run: python scripts/sync_fsplus.py --self-test
+      - name: Scan all movie categories for 2026 releases
+        run: python scripts/sync_fsplus.py --year 2026 --output data/fsplus-2026-movies.json --checkpoint-every 100
+      - name: Publish scan result as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fsplus-2026-movies
+          path: data/fsplus-2026-movies.json
+          if-no-files-found: error
+          retention-days: 30
