@@ -616,12 +616,11 @@ async function loadShelves(){
   if(activeGenreName)openGenreModal(activeGenreName);
 }
 function primeMovieGenreMetadata(){
-  // Scan-time metadata covers most movies. Without it (no TMDB secret) every movie is looked up, as before,
-  // because genre shelves cannot exist until genres are known. With it, the few movies TMDB could not
-  // identify are looked up lazily when they scroll into view instead of on every visit.
+  // Warm a small first batch. Remaining cards are matched lazily as they enter view,
+  // avoiding thousands of simultaneous TMDB lookups for a large imported catalogue.
   const baked=mediaMovies.filter(movie=>movie.tmdbBaked).length;
   if(mediaMovies.length&&baked/mediaMovies.length>=0.5)return;
-  mediaMovies.forEach(movie=>{if(!movie.tmdb)ensureMovieMetadata(movie);});
+  mediaMovies.filter(movie=>!movie.tmdb).slice(0,60).forEach(movie=>ensureMovieMetadata(movie));
 }
 async function loadCatalog(){movies=mediaMovies;total=movies.length;renderMovies();}
 async function runSearch(value){
@@ -735,7 +734,7 @@ async function openDetails(id){
   const sources=movie.sources.slice().sort((a,b)=>((b.provider==="CTG Fun")-(a.provider==="CTG Fun"))||((parseInt(b.quality)||0)-(parseInt(a.quality)||0)));
   if(sources[0]){detailsDownload.href="#";detailsDownload.dataset.sourceId=sources[0].id;detailsDownload.dataset.sourceUrl=sources[0].directUrl;detailsDownload.dataset.movieTitle=movie.title;detailsDownload.hidden=false;detailsDownload.textContent="▶ Play movie";}
   const markup=sources.map((source,index)=>'<button class="version-button source-button" type="button" data-source-id="'+escapeHtml(source.id||index)+'" data-source-url="'+escapeHtml(source.directUrl)+'" data-file-name="'+escapeHtml(source.fileName)+'" data-movie-title="'+escapeHtml(movie.title)+'"><span>'+escapeHtml((source.provider==="CTG Fun"?"CTG Fun · ":"")+(source.quality||("Source "+(index+1))))+'</span><small>'+escapeHtml(source.fileName)+'</small><b>▶</b></button>').join("");
-  detailsLower.innerHTML='<div id="movieExtraDetails"><p class="details-loading">Loading title details…</p></div><div class="details-block"><h3>Available FS Plus files <span>('+sources.length+')</span></h3><div class="version-list source-list">'+markup+'</div></div>';
+  detailsLower.innerHTML='<div id="movieExtraDetails"><p class="details-loading">Loading title details…</p></div><div class="details-block"><h3>Available sources <span>('+sources.length+')</span></h3><div class="version-list source-list">'+markup+'</div></div>';
   const tmdb=await ensureMovieMetadata(movie);if(String(activeMovieId)!==String(movie.id))return;if(!tmdb){detailsOverview.textContent="Movie details are temporarily unavailable. You can still play the available sources below.";return;}writeRoute(CINORA_BASE+"movie/"+encodeURIComponent(tmdb.id)+"/");
   const d=await fetchTMDBDetails(tmdb,"movie");if(String(activeMovieId)!==String(movie.id))return;const info=d||tmdb;
   detailsTitle.textContent=info.title||tmdb.title||movie.title;detailsMeta.textContent=[String(info.release_date||movie.year||"").slice(0,4),info.vote_average?'★ '+Number(info.vote_average).toFixed(1):"",info.status,movie.sources.length+" source files"].filter(Boolean).join(" · ");
