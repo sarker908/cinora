@@ -50,24 +50,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Normalize and validate movie and TV inventory
+      - name: Normalize and validate chunked inventory
         run: |
-          python scripts/prepare_ctgfun.py source/ctgfun-inventory.json data/ctgfun-catalog.json
+          python scripts/prepare_ctgfun.py source/ctgfun-inventory.json data/ctgfun
           python - <<'PY'
           import json
-          d=json.load(open("data/ctgfun-catalog.json"))
-          assert d["movies"], "No movie sources were found in the scan."
-          print("Validated CTG Fun source catalogue:", d["stats"])
+          d=json.load(open("data/ctgfun/ctgfun-manifest.json"))
+          assert d["chunks"]["movies"], "No movie chunks were generated."
+          print("Validated chunked CTG Fun catalogue:", d["stats"])
           PY
-      - name: Upload CTG Fun sources to Cinemate data
+      - name: Upload CTG Fun chunks and manifest to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
         run: |
-          aws s3 cp data/ctgfun-catalog.json s3://cinemate-data/ctgfun-catalog.json \
+          aws s3 sync data/ctgfun/ s3://cinemate-data/ctgfun/ \
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --exclude "*" --include "*.json" \
             --content-type "application/json" \
             --cache-control "public, max-age=300, s-maxage=1800" \
+            --only-show-errors
+          aws s3 cp data/ctgfun/ctgfun-manifest.json s3://cinemate-data/ctgfun-manifest.json \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --content-type "application/json" \
+            --cache-control "public, max-age=60, s-maxage=300" \
             --only-show-errors
