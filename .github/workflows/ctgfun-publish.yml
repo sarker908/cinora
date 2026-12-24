@@ -66,7 +66,7 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
         run: |
-          aws s3 sync data/ctgfun/ s3://cinemate-data/ctgfun/ \
+          aws s3 sync data/ctgfun/ s3://cinemate-data/ \
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
             --exclude "*" --include "*.json" \
             --content-type "application/json" \
