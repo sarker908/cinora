@@ -67,3 +67,5 @@ jobs:
           else
             echo "CTG Fun inventory scan was incomplete. Check the uploaded report and logs."
           fi
+
+# Manual continuation trigger: resume the saved CTG Fun checkpoint.
