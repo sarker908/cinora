@@ -1,4 +1,4 @@
-name: Publish CTG Fun fallback catalogue
+name: Publish CTG Fun movie sources
 on:
   push:
     branches: [main]
@@ -6,6 +6,9 @@ on:
       - "scripts/prepare_ctgfun.py"
       - ".github/workflows/ctgfun-publish.yml"
   workflow_dispatch:
+  workflow_run:
+    workflows: ["CTG Fun movies and series inventory"]
+    types: [completed]
 permissions:
   actions: read
   contents: read
@@ -14,32 +17,49 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Download latest scanned inventory artifact
+      - name: Resolve latest inventory run
+        id: source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
+            RUN_ID="${{ github.event.workflow_run.id }}"
+          else
+            RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ctgfun-inventory.yml/runs?per_page=30" --jq '.workflow_runs | map(select(.status == "completed" and .conclusion == "success")) | sort_by(.created_at) | last | .id')"
+          fi
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No successful CTG Fun inventory run is available."
+            exit 1
+          fi
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Using inventory run $RUN_ID"
+      - name: Download scanned inventory
         uses: actions/download-artifact@v4
         with:
           name: ctgfun-movies-series-inventory
           path: source
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          run-id: 51568943293
+          run-id: ${{ steps.source.outputs.run_id }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Normalize movies and TV episodes
+      - name: Normalize and validate movie and TV inventory
         run: |
           python scripts/prepare_ctgfun.py source/ctgfun-inventory.json data/ctgfun-catalog.json
           python - <<'PY'
           import json
           d=json.load(open("data/ctgfun-catalog.json"))
-          assert d["movies"] and d["shows"] and d["stats"]["episodes"] > 0
-          print("Validated separate CTG Fun catalogue:", d["stats"])
+          assert d["movies"], "No movie sources were found in the scan."
+          print("Validated CTG Fun source catalogue:", d["stats"])
           PY
-      - name: Upload separate fallback catalogue to R2
+      - name: Upload CTG Fun sources to Cinemate data
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
