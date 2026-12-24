@@ -7,9 +7,12 @@ on:
       - "scripts/scan_ctgfun.py"
       - ".github/workflows/ctgfun-inventory.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ctgfun-inventory
@@ -18,7 +21,7 @@ concurrency:
 jobs:
   inventory:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 65
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,13 +34,21 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restore previous scan checkpoint
+        uses: actions/cache@v4
+        with:
+          path: .ctgfun-state
+          key: ctgfun-state-${{ github.run_id }}
+          restore-keys: |
+            ctgfun-state-
+
       - name: Run scanner self-tests
         run: python scripts/scan_ctgfun.py --self-test
 
       - name: Scan all five CTG Fun roots
         id: scan
         continue-on-error: true
-        run: python scripts/scan_ctgfun.py --output data/ctgfun-inventory.json
+        run: python scripts/scan_ctgfun.py --output data/ctgfun-inventory.json --checkpoint .ctgfun-state/checkpoint.json
 
       - name: Upload inventory and scan report
         if: always()
