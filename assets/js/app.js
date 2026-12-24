@@ -1,5 +1,4 @@
 const DATA_BASE="https://pub-84b088de470c4dcb92d9283c1963e790.r2.dev";
-const INDEX_URL=DATA_BASE+"/fsplus-manifest.json";
 const CTG_INDEX_URL=DATA_BASE+"/ctgfun-catalog.json";
 const CTG_HOSTS=new Set(["dl.ctgfun.com","movie.ctgfun.com","data.ctgfun.com","ftp.ctgfun.com","media.ctgfun.com"]);
 let ctgMoviesLoaded=false;
@@ -17,47 +16,32 @@ let metadataObserver=null;
 let mediaIndex=null,mediaMovies=[],mediaShows=[];
 function normalizedTitle(value){return String(value||"").normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"");}
 function directMediaUrl(value,type){
-  try{const u=new URL(value),validFile=/\.(mp4|mkv|m4v|webm|avi|mov|ts|mpg|mpeg)$/i.test(u.pathname);if(u.protocol!=="https:"||!validFile)return "";if(u.hostname==="fs.plus.net.bd"){const root=type==="tv"?"/TV-Series/":"/Movies/";return u.pathname.startsWith(root)?u.href:"";}return CTG_HOSTS.has(u.hostname)?u.href:"";}catch{return "";}
-}
-async function loadMediaIndex({background=false}={}) {
-  const previousUpdatedAt=mediaIndex?.updatedAt||null,previousMovies=mediaMovies,previousShows=mediaShows,cacheKey=Date.now();
-  const response=await fetch(INDEX_URL+"?v="+cacheKey,{cache:"no-store"});
-  if(!response.ok)throw new Error("FS Plus index manifest could not be loaded ("+response.status+").");
-  const manifest=await response.json();
-  const legacyManifest=manifest.schemaVersion===1;
-  if((!legacyManifest&&manifest.schemaVersion!==2)||!manifest.complete||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||(legacyManifest?!Array.isArray(manifest.chunks.episodes):!manifest.tvShows))throw new Error("FS Plus index manifest has an unsupported format.");
-  if(background&&manifest.updatedAt===previousUpdatedAt){mediaIndex=manifest;return false;}
-  if(manifest.updatedAt!==previousUpdatedAt)episodeChunkCache.clear();
-  const version=encodeURIComponent(manifest.updatedAt||cacheKey);
-  const loadJSON=async(file,label)=>{const r=await fetch(DATA_BASE+"/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("FS Plus "+label+" failed ("+r.status+"): "+file);return r.json();};
-  const moviePartsPromise=Promise.all(manifest.chunks.movies.map(file=>loadJSON(file,"movie chunk")));
-  const [movieParts,showRows]=legacyManifest?await Promise.all([moviePartsPromise,Promise.all(manifest.chunks.episodes.map(file=>loadJSON(file,"episode chunk"))).then(parts=>{
-    const grouped=new Map();for(const ep of parts.flat()){const id=String(ep.showId||normalizedTitle(ep.showTitle)+"|"+String(ep.showYear||""));if(!grouped.has(id))grouped.set(id,{id,title:ep.showTitle,year:ep.showYear||"",episodes:[],episodeCount:0,seasonNumbers:[],addedAt:"",tmdbId:""});const show=grouped.get(id);show.episodes.push(ep);show.episodeCount++;const season=Number(ep.seasonNumber);if(!show.seasonNumbers.includes(season))show.seasonNumbers.push(season);if(Date.parse(ep.addedAt||"")>(Date.parse(show.addedAt||"")||0))show.addedAt=ep.addedAt;const tmdb=String(ep.sourceDirectory||ep.directUrl||"").match(/\[tmdb-(\d+)\]/i)?.[1]||"";if(!show.tmdbId&&tmdb)show.tmdbId=tmdb;}return [...grouped.values()].map(show=>({...show,episodesLoaded:true,seasonNumbers:show.seasonNumbers.sort((a,b)=>a-b)}));
-  })]):await Promise.all([moviePartsPromise,loadJSON(manifest.tvShows,"TV show index")]);
-  const movieRows=movieParts.flat();if(!Array.isArray(movieRows)||!Array.isArray(showRows)||(!movieRows.length&&!showRows.length))throw new Error("FS Plus catalogue is empty or invalid.");
-  mediaIndex=manifest;const movieMap=new Map();
-  for(const item of movieRows){const key=normalizedTitle(item.title)+"|"+String(item.year||"");if(!movieMap.has(key))movieMap.set(key,{id:item.id||key,title:item.title,year:item.year||"",source_count:0,sources:[]});const group=movieMap.get(key);if(!group.tmdb&&item.tmdb)group.tmdb=item.tmdb;if(!group.sources.some(s=>s.directUrl===item.directUrl))group.sources.push(item);}
-  const previousMovieMetadata=new Map(previousMovies.map(movie=>[String(movie.id),movie.tmdb]));
-  const incomingMovies=[...movieMap.values()].map(m=>({...m,source_count:m.sources.length,addedAt:m.sources.reduce((latest,s)=>Date.parse(s.addedAt||"")>(Date.parse(latest)||0)?s.addedAt:latest,"1970-01-01T00:00:00Z"),tmdbBaked:Boolean(m.tmdb),tmdb:m.tmdb||(()=>{const cached=readMovieMetaCache(m.id),previous=previousMovieMetadata.get(String(m.id));return isTrustedMovieMetadata(m,cached)?cached:isTrustedMovieMetadata(m,previous)?previous:null;})()})).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
-  const incomingShows=showRows.map(row=>({...row,episodes:row.episodes||[],episodesLoaded:row.episodesLoaded===true,tmdb:row.tmdb||null,tmdbBaked:Boolean(row.tmdb),tmdbId:row.tmdbId||"",episodeChunks:manifest.showChunks?.[String(row.id)]||[]}));
-  if(background){const existingMovies=new Map(previousMovies.map(movie=>[normalizedTitle(movie.title)+"|"+String(movie.year||""),movie]));mediaMovies=previousMovies.slice();
-    for(const incoming of incomingMovies){const key=normalizedTitle(incoming.title)+"|"+String(incoming.year||"");const existing=existingMovies.get(key)||previousMovies.find(movie=>String(movie.id)===String(incoming.id));if(existing){const merged=[...incoming.sources,...existing.sources.filter(source=>!incoming.sources.some(row=>row.directUrl===source.directUrl))];existing.sources=merged;existing.source_count=merged.length;if(incoming.tmdbBaked){existing.tmdb=incoming.tmdb;existing.tmdbBaked=true;}else if(!existing.tmdb&&incoming.tmdb)existing.tmdb=incoming.tmdb;}else{mediaMovies.push(incoming);existingMovies.set(key,incoming);}}
-    const existingShows=new Map(previousShows.map(show=>[String(show.id),show]));mediaShows=previousShows.slice();
-    for(const incoming of incomingShows){const existing=existingShows.get(String(incoming.id));if(existing){existing.episodeCount=incoming.episodeCount;existing.seasonNumbers=incoming.seasonNumbers;existing.addedAt=incoming.addedAt;existing.episodeChunks=incoming.episodeChunks;existing.sourceDirectory=incoming.sourceDirectory;existing.excludeFromGenres=incoming.excludeFromGenres;existing.episodes=[];existing.episodesLoaded=false;existing.episodesPromise=null;if(incoming.tmdb){existing.tmdb=incoming.tmdb;existing.tmdbBaked=true;}}else mediaShows.push(incoming);}
-  }else{mediaMovies=incomingMovies;mediaShows=incomingShows;}
-  return manifest.updatedAt!==previousUpdatedAt;
+  try{const u=new URL(value),validFile=/\.(mp4|mkv|m4v|webm|avi|mov|ts|mpg|mpeg)$/i.test(u.pathname);if(u.protocol!=="https:"||!validFile)return "";return CTG_HOSTS.has(u.hostname)?u.href:"";}catch{return "";}
 }
 async function loadCTGMovies(){
   if(ctgMoviesLoaded)return false;
   const response=await fetch(CTG_INDEX_URL+"?v="+Date.now(),{cache:"no-store"});
-  if(!response.ok)throw new Error("CTG Fun movie index could not be loaded ("+response.status+").");
-  const catalog=await response.json();if(!Array.isArray(catalog.movies))throw new Error("CTG Fun movie index has an invalid format.");
-  const byKey=new Map(mediaMovies.map(movie=>[normalizedTitle(movie.title)+"|"+String(movie.year||""),movie]));
-  for(const row of catalog.movies){const title=String(row.title||"").trim();if(!title)continue;const year=row.year||"";const key=normalizedTitle(title)+"|"+String(year);const sources=(row.sources||[]).filter(source=>{try{return source.directUrl&&CTG_HOSTS.has(new URL(source.directUrl).hostname);}catch{return false;}}).map((source,index)=>({...source,id:"ctg-"+index,provider:"CTG Fun"}));if(!sources.length)continue;
-    let movie=byKey.get(key);if(movie){movie.sources=[...sources,...movie.sources.filter(source=>!sources.some(ctg=>ctg.directUrl===source.directUrl))];movie.source_count=movie.sources.length;movie.ctgFun=true;}
-    else{movie={id:"ctg-"+String(row.id||key),title,year,source_count:sources.length,sources,addedAt:"1970-01-01T00:00:00Z",tmdb:null,tmdbBaked:false,ctgFun:true};mediaMovies.push(movie);byKey.set(key,movie);}
-  }
-  ctgMoviesLoaded=true;mediaMovies.sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));return true;
+  if(!response.ok)throw new Error("CTG Fun catalogue could not be loaded ("+response.status+").");
+  const catalog=await response.json();
+  if(!Array.isArray(catalog.movies)||!Array.isArray(catalog.shows))throw new Error("CTG Fun catalogue has an invalid format.");
+  mediaMovies=catalog.movies.flatMap(row=>{
+    const title=String(row.title||"").trim();if(!title)return [];
+    const sources=(row.sources||[]).filter(source=>directMediaUrl(source.directUrl,"movie")).map((source,index)=>({...source,id:"ctg-movie-"+String(row.id)+"-"+index,provider:"CTG Fun"}));
+    if(!sources.length)return [];
+    return [{id:"ctg-movie-"+String(row.id),title,year:row.year||"",source_count:sources.length,sources,addedAt:catalog.updatedAt||"",tmdb:null,tmdbBaked:false,ctgFun:true}];
+  });
+  mediaShows=catalog.shows.flatMap(row=>{
+    const title=String(row.title||"").trim();if(!title)return [];
+    const episodes=(row.episodes||[]).filter(ep=>directMediaUrl(ep.directUrl,"tv")).map((ep,index)=>({...ep,id:"ctg-episode-"+String(row.id)+"-"+index,episodeTitle:ep.episodeTitle||ep.fileName||("Episode "+ep.episodeNumber),provider:"CTG Fun"}));
+    if(!episodes.length)return [];
+    const seasonNumbers=[...new Set(episodes.map(ep=>Number(ep.seasonNumber)||1))].sort((a,b)=>a-b);
+    return [{id:"ctg-show-"+String(row.id),title,year:row.year||"",episodes,episodeCount:episodes.length,seasonNumbers,addedAt:catalog.updatedAt||"",tmdb:null,tmdbBaked:false,tmdbId:"",episodesLoaded:true,episodeChunks:[],sourceDirectory:"CTG Fun"}];
+  });
+  mediaIndex={complete:catalog.complete===true,updatedAt:catalog.updatedAt||null,source:"CTG Fun"};
+  ctgMoviesLoaded=true;
+  mediaMovies.sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
+  mediaShows.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
+  return true;
 }
 const episodeChunkCache=new Map();
 async function loadTVShowEpisodes(show){
@@ -558,7 +542,7 @@ async function loadTVCatalog(value=""){
   const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.hidden=Boolean(value);
   movieGrid.hidden=!value;
   if(value){movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(""):'<p class="empty-state">No matching TV shows found.</p>';observeTVPosters(movieGrid);}else renderTVShelves();
-  if(libraryCount)libraryCount.textContent=tvShows.length.toLocaleString()+" TV shows"+(mediaIndex?.complete===false?" · scanning…":"");
+  if(libraryCount)libraryCount.textContent=tvShows.length.toLocaleString()+" TV shows"+(mediaIndex?.complete===false?"":"");
   if(loadMoreButton)loadMoreButton.hidden=true;
   // Visible TV cards request metadata through IntersectionObserver.
   // Do not enqueue lookups for the entire 10k+ show catalogue at once.
@@ -703,7 +687,7 @@ async function openTVDetails(id){
   detailsTitle.textContent=show.tmdb?.name||show.title;detailsMeta.textContent=[show.year,(show.episodeCount||0)+" episodes",(show.seasonNumbers||[]).length+" seasons"].join(" · ");
   detailsOverview.textContent=show.tmdb?.overview||"Loading series information…";detailsBackdrop.style.backgroundImage=show.tmdb?.backdrop_path?'url("'+TMDB_IMAGE+'w1280'+show.tmdb.backdrop_path+'")':"none";
   detailsDownload.hidden=true;delete detailsDownload.dataset.sourceId;delete detailsDownload.dataset.tvSourceId;
-  detailsLower.innerHTML='<div id="movieExtraDetails"><p class="details-loading">Loading title details…</p></div><div class="details-block"><h3>Available sources <span>('+sources.length+')</span></h3><div class="version-list source-list">'+markup+'</div></div>';
+  detailsLower.innerHTML='<div id="movieExtraDetails"><p class="details-loading">Loading title details…</p></div>';
   const tmdbTask=ensureTVMetadata(show);
   try{await loadTVShowEpisodes(show);if(String(activeTvId)!==String(show.id))return;
     const seasons=[...new Set(show.episodes.map(ep=>Number(ep.seasonNumber)))].sort((a,b)=>a-b),select=document.querySelector("#tvSeasonSelect");
@@ -712,9 +696,9 @@ async function openTVDetails(id){
     select?.addEventListener("change",()=>renderSeason(select.value));if(select&&seasons.length)renderSeason(select.value);else if(!seasons.length){const list=document.querySelector("#tvEpisodeList");if(list)list.innerHTML='<p class="details-note">No episodes found for this series.</p>';}const episodeMatch=routePath().match(/\/s(\d{2})e(\d{2})$/i);if(episodeMatch){const season=Number(episodeMatch[1]),episode=Number(episodeMatch[2]);if(select&&seasons.includes(season)){select.value=String(season);renderSeason(season);const target=show.episodes.find(ep=>Number(ep.seasonNumber)===season&&Number(ep.episodeNumber)===episode);if(target){const button=document.querySelector('[data-tv-source-id="'+CSS.escape(String(target.id))+'"]');button?.click();}}}
   }catch(error){if(String(activeTvId)===String(show.id)){const list=document.querySelector("#tvEpisodeList");if(list)list.innerHTML='<p class="details-note">'+escapeHtml(error.message)+'</p>';}}
   const tmdb=await tmdbTask;if(String(activeTvId)!==String(show.id)||!tmdb)return;const episodeSuffix=routePath().match(/\/s\d{2}e\d{2}$/i)?.[0]||"";writeRoute(CINORA_BASE+"tvshows/"+encodeURIComponent(tmdb.id)+"/"+episodeSuffix);const d=await fetchTMDBDetails(tmdb,"tv");if(String(activeTvId)!==String(show.id)||!d)return;
-  detailsTitle.textContent=d.name||tmdb.name||show.title;detailsMeta.textContent=[String(d.first_air_date||show.year||"").slice(0,4),d.vote_average?'★ '+Number(d.vote_average).toFixed(1):"",d.status,(show.episodeCount||(show.episodeCount||0))+" FS Plus episodes"].filter(Boolean).join(" · ");
+  detailsTitle.textContent=d.name||tmdb.name||show.title;detailsMeta.textContent=[String(d.first_air_date||show.year||"").slice(0,4),d.vote_average?'★ '+Number(d.vote_average).toFixed(1):"",d.status,(show.episodeCount||0)+" CTG Fun episodes"].filter(Boolean).join(" · ");
   detailsOverview.textContent=d.overview||tmdb.overview||"No synopsis is available for this series.";if(d.backdrop_path)detailsBackdrop.style.backgroundImage='url("'+TMDB_IMAGE+'w1280'+d.backdrop_path+'")';
-  const extra=document.querySelector("#tvExtraDetails");if(extra)extra.innerHTML=(d.tagline?'<p class="details-tagline">“'+escapeHtml(d.tagline)+'”</p>':"")+detailGenres(d,"tv")+detailFactsMarkup(d,"tv",show)+detailCastMarkup(d,"tv");
+  const extra=document.querySelector("#movieExtraDetails");if(extra)extra.innerHTML=(d.tagline?'<p class="details-tagline">“'+escapeHtml(d.tagline)+'”</p>':"")+detailGenres(d,"tv")+detailFactsMarkup(d,"tv",show)+detailCastMarkup(d,"tv");
 }
 function closeDetails() {
   detailsModal.hidden = true;
@@ -774,7 +758,7 @@ document.querySelector("#playInBrowser")?.addEventListener("click",playInBrowser
 audioSelect?.addEventListener("change",()=>{const tracks=moviePlayer?.audioTracks,index=Number(audioSelect.value);if(!tracks||!Number.isInteger(index))return;for(let i=0;i<tracks.length;i++)tracks[i].enabled=i===index;});
 subtitleSelect?.addEventListener("change",()=>{const wanted=subtitleSelect.value;const nodes=[...(moviePlayer?.querySelectorAll("track")||[])];nodes.forEach((node,index)=>{if(moviePlayer.textTracks[index])moviePlayer.textTracks[index].mode=wanted&&node.dataset.file===wanted?"showing":"disabled";});});
 playerModal?.addEventListener("click",event=>{if(event.target===playerModal)closePlayer();});
-moviePlayer?.addEventListener("error",()=>{const note=document.querySelector("#playerError");if(note){note.hidden=false;note.textContent="Playback failed. This format may not be supported by your browser, or the FS Plus file may be unavailable.";}});
+moviePlayer?.addEventListener("error",()=>{const note=document.querySelector("#playerError");if(note){note.hidden=false;note.textContent="Playback failed. This format may not be supported by your browser, or the source file may be unavailable.";}});
 moviePlayer?.addEventListener("playing",()=>{ const note=document.querySelector("#playerError"); if(note) note.hidden=true; });
 detailsModal?.addEventListener("click",event=>{if(event.target===detailsModal)closeDetails();});
 document.addEventListener("keydown",event=>{
@@ -805,14 +789,4 @@ document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventL
 
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
-(async()=>{let fsError=null;try{await loadMediaIndex();}catch(error){fsError=error;console.warn("FS Plus index unavailable; trying CTG Fun movie sources:",error);}try{await loadCTGMovies();}catch(error){console.warn("CTG Fun movie index unavailable:",error);if(fsError)throw fsError;}if(!mediaMovies.length&&!mediaShows.length)throw fsError||new Error("No media catalogue is currently available.");restoreRoute();primeMovieGenreMetadata();})().catch(error=>{console.error(error);const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent="Index unavailable";});
-window.setInterval(async()=>{try{
-  // Background catalogue updates are merged into memory only. Never redraw the
-  // active shelves or search results while someone is browsing or watching.
-  const changed=await loadMediaIndex({background:true});
-  if(!changed)return;
-  if(libraryCount){
-    const count=activeMode==="tv"?mediaShows.length:mediaMovies.length;
-    libraryCount.textContent=count.toLocaleString()+(activeMode==="tv"?" TV shows":" movies")+(mediaIndex?.complete===false?" · scanning…":"");
-  }
-}catch(error){console.warn("FS Plus background index refresh failed:",error);}},45000);
+(async()=>{await loadCTGMovies();if(!mediaMovies.length&&!mediaShows.length)throw new Error("The CTG Fun catalogue contains no playable movies or TV episodes.");restoreRoute();primeMovieGenreMetadata();})().catch(error=>{console.error(error);const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent="Index unavailable";});
