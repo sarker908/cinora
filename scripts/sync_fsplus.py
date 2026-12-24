@@ -234,7 +234,7 @@ def recover_checkpoint(queue, seen, errors):
     return 0,False
 
 
-def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
+def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT, year_filter=None):
     started=time.monotonic()
     state_path=output.with_name("fsplus-scan-state.json.gz")
     if state_path.exists():
@@ -246,7 +246,7 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
         retried,restarted=recover_checkpoint(queue,seen,errors)
         print(json.dumps({"resume":True,"queuedDirectories":len(queue),"directoriesScanned":len(seen),"movieFiles":len(movies),"episodeFiles":len(episodes),"retriedFailedDirectories":retried,"restartedTraversal":restarted}),flush=True)
     else:
-        queue=[urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")]
+        queue=[urllib.parse.urljoin(BASE,"Movies/") ] if year_filter is not None else [urllib.parse.urljoin(BASE,x) for x in ("TV-Series/English/","TV-Series/","Movies/")]
         seen=set();movies={};episodes={};errors=[]
         print('{"resume":false,"message":"Starting a new full scan"}',flush=True)
     last_checkpoint=len(seen)
@@ -290,7 +290,7 @@ def scan(checkpoint_every=8, git_publish_enabled=False, output=OUTPUT):
                             if e:episodes[v]=e
                         else:
                             item=movie(v,modified_at)
-                            if keep_movie(item):movies[v]=item
+                            if keep_movie(item) and (year_filter is None or item.get("year")==year_filter):movies[v]=item
                 except Exception as e:
                     errors=[item for item in errors if item.get("directory")!=u]
                     errors.append({"directory":u,"error":str(e)[:400]})
@@ -366,10 +366,10 @@ def self_test():
     assert keep_movie(movie("https://fs.plus.net.bd/Movies/English/2022/Small%20Film%20(2022)/Small.Film.2022.1080p.mkv"))
     print("FS Plus scanner self-tests passed.")
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--output",type=Path,default=OUTPUT);p.add_argument("--checkpoint-every",type=int,default=8);p.add_argument("--git-publish",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--self-test",action="store_true");p.add_argument("--output",type=Path,default=OUTPUT);p.add_argument("--checkpoint-every",type=int,default=8);p.add_argument("--git-publish",action="store_true");p.add_argument("--year",type=int,help="Scan only movies matching this release year");a=p.parse_args()
     if a.self_test:self_test();return 0
     try:
         if a.output!=OUTPUT and a.git_publish:raise RuntimeError("--git-publish requires the default output path")
-        scan(max(1,a.checkpoint_every),a.git_publish,a.output);return 0
+        scan(max(1,a.checkpoint_every),a.git_publish,a.output,a.year);return 0
     except Exception as e:print("Scan failed: "+str(e),file=sys.stderr);return 1
 if __name__=="__main__":raise SystemExit(main())
