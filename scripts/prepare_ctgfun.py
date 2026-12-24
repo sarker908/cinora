@@ -7,19 +7,19 @@ data = json.loads(src.read_text(encoding="utf-8"))
 def norm(s): return re.sub(r"[^a-z0-9]+", "", str(s).lower())
 def show_parts(row):
     stem = Path(row.get("fileName", "")).stem
-    match = re.search(r"(?i)\\bS(\\d{1,2})[ ._-]*E(\\d{1,3})\\b", stem)
+    match = re.search(r"(?i)\bS(\d{1,2})[ ._-]*E(\d{1,3})\b", stem)
     if match:
         prefix = stem[:match.start()].strip(" ._-")
-        year_match = re.search(r"\\(((?:19|20)\\d{2})\\)", prefix)
+        year_match = re.search(r"\(((?:19|20)\d{2})\)", prefix)
         year = int(year_match.group(1)) if year_match else None
-        prefix = re.sub(r"\\s*\\(?((?:19|20)\\d{2})\\)?\\s*$", "", prefix).strip(" ._-")
+        prefix = re.sub(r"\s*\(?((?:19|20)\d{2})\)?\s*$", "", prefix).strip(" ._-")
         if len(prefix) > 1:
             return prefix, year, int(match.group(1)), int(match.group(2))
     folder = str(row.get("sourceDirectory", "")).split("/")[-1]
-    year_match = re.search(r"\\(((?:19|20)\\d{2})\\)", folder)
+    year_match = re.search(r"\(((?:19|20)\d{2})\)", folder)
     year = int(year_match.group(1)) if year_match else row.get("showYear")
-    folder = re.sub(r"(?i)\\s*(?:season|series)\\s*\\d+.*$", "", folder)
-    folder = re.sub(r"\\s*\\(?((?:19|20)\\d{2})\\)?\\s*$", "", folder).strip(" ._-")
+    folder = re.sub(r"(?i)\s*(?:season|series)\s*\d+.*$", "", folder)
+    folder = re.sub(r"\s*\(?((?:19|20)\d{2})\)?\s*$", "", folder).strip(" ._-")
     return folder or row.get("showTitle") or "Unknown series", year, int(row.get("seasonNumber") or 1), int(row.get("episodeNumber") or 0)
 movies = {}
 for row in data.get("movies", []):
