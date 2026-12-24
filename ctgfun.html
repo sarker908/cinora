@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#080808">
+<title>CTG Fun fallback | Cinemate</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/css/styles.css?v=svg-brand-logo-20261218-1">
+<style>
+.ctg-wrap{max-width:1180px;margin:0 auto;padding:42px 22px 80px}.ctg-top{display:flex;justify-content:space-between;align-items:end;gap:20px;flex-wrap:wrap}.ctg-kicker{font-size:11px;letter-spacing:.18em;color:#e34b4b}.ctg-title{font:800 clamp(30px,5vw,48px) Manrope,sans-serif;margin:8px 0}.ctg-note{color:#999;max-width:720px;line-height:1.6}.ctg-tools{display:flex;gap:10px;flex-wrap:wrap;margin:26px 0}.ctg-tools input{flex:1;min-width:220px;background:#151515;border:1px solid #333;border-radius:8px;color:#fff;padding:13px 15px}.ctg-tools button,.ctg-card a{border:1px solid #444;background:#171717;color:#fff;border-radius:8px;padding:11px 15px;text-decoration:none;cursor:pointer}.ctg-tools button.active{border-color:#e34b4b;background:#281414}.ctg-status{color:#aaa;font-size:13px;margin:14px 0}.ctg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:13px}.ctg-card{background:#111;border:1px solid #292929;border-radius:10px;padding:17px;min-width:0}.ctg-card h3{font:700 16px Manrope,sans-serif;margin:0 0 7px}.ctg-meta{color:#999;font-size:12px;margin-bottom:12px}.ctg-sources{display:flex;flex-wrap:wrap;gap:8px}.ctg-card a{display:inline-block;font-size:12px;padding:8px 11px}.ctg-card a:hover{border-color:#e34b4b}.ctg-empty{color:#aaa;padding:32px 0}.ctg-pager{display:flex;justify-content:center;gap:12px;margin:28px}.ctg-warning{border-left:2px solid #b88b35;padding:10px 14px;background:#17140e;color:#c9b98e;font-size:13px;line-height:1.5;margin-top:20px}
+</style>
+</head>
+<body>
+<header class="site-header">
+<a class="brand" href="index.html" aria-label="Cinemate home"><img class="brand-mark" src="favicon.svg" alt=""><span>cinemate</span></a>
+<nav class="main-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="index.html#library">Movies</a><a href="index.html#library">TV Shows</a><a class="active" href="ctgfun.html">CTG Fun</a></nav>
+</header>
+<main class="ctg-wrap">
+<div class="ctg-top"><div><p class="ctg-kicker">TEMPORARY MEDIA SOURCE</p><h1 class="ctg-title">CTG Fun catalogue<span style="color:#e34b4b">.</span></h1><p class="ctg-note">A separate fallback index of movies and TV episodes discovered on CTG Fun hosts. FS Plus remains Cinemate's primary catalogue.</p></div></div>
+<div class="ctg-warning" id="ctgWarning">This inventory is incomplete and may contain unavailable links. Sources open on their original hosts. Availability can change without notice.</div>
+<div class="ctg-tools"><button class="active" data-kind="movie">Movies</button><button data-kind="tv">TV Shows</button><input id="ctgSearch" type="search" placeholder="Search titles..." autocomplete="off"></div>
+<p class="ctg-status" id="ctgStatus">Loading CTG Fun inventory…</p>
+<section class="ctg-grid" id="ctgGrid"></section>
+<div class="ctg-pager"><button id="ctgPrev" disabled>Previous</button><button id="ctgNext" disabled>Next</button></div>
+</main>
+<footer class="site-footer"><a class="brand footer-brand" href="index.html"><img class="brand-mark" src="favicon.svg" alt=""><span>cinemate</span></a><p>Every story, closer.</p><div class="footer-bottom"><span>© <span id="year"></span> CINEMATE</span><span>CTG FUN TEMPORARY FALLBACK</span><a href="#">BACK TO TOP ↑</a></div></footer>
+<script>
+(()=> {
+ const DATA="https://pub-84b088de470c4dcb92d9283c1963e790.r2.dev/ctgfun-catalog.json";
+ const $=s=>document.querySelector(s), grid=$("#ctgGrid"),status=$("#ctgStatus"),search=$("#ctgSearch");
+ let catalog=null,kind="movie",page=0;const size=48;
+ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+ function rows(){const list=kind==="movie"?catalog.movies:catalog.shows,q=search.value.trim().toLowerCase();return list.filter(x=>(x.title+" "+(x.year||"")).toLowerCase().includes(q));}
+ function render(){if(!catalog)return;const all=rows(),pages=Math.max(1,Math.ceil(all.length/size));page=Math.min(page,pages-1);const slice=all.slice(page*size,(page+1)*size);status.textContent=(kind==="movie"?catalog.stats.movies+" movies":" "+catalog.stats.shows+" shows")+(kind==="movie"?" · "+catalog.stats.movieFiles+" source files":" · "+catalog.stats.episodes+" episodes")+" · "+all.length+" results";grid.innerHTML=slice.map(item=>{const meta=item.year||"Year unknown";if(kind==="movie"){const links=item.sources.slice(0,8).map((s,i)=>'<a href="'+esc(s.directUrl)+'" target="_blank" rel="noopener noreferrer">Play source '+(i+1)+(s.quality?" · "+esc(s.quality):"")+'</a>').join("");return '<article class="ctg-card"><h3>'+esc(item.title)+'</h3><div class="ctg-meta">'+esc(meta)+' · '+item.sources.length+' source file(s)</div><div class="ctg-sources">'+links+'</div></article>';}const episodes=item.episodes||[];const links=episodes.slice(0,30).map(ep=>'<a href="'+esc(ep.directUrl)+'" target="_blank" rel="noopener noreferrer">S'+String(ep.seasonNumber).padStart(2,"0")+' E'+String(ep.episodeNumber).padStart(2,"0")+(ep.quality?" · "+esc(ep.quality):"")+'</a>').join("");return '<article class="ctg-card"><h3>'+esc(item.title)+'</h3><div class="ctg-meta">'+esc(meta)+' · '+episodes.length+' episode file(s)'+(episodes.length>30?' · first 30 shown':'')+'</div><div class="ctg-sources">'+links+'</div></article>';}).join("")||'<p class="ctg-empty">No matching titles found.</p>';$("#ctgPrev").disabled=page===0;$("#ctgNext").disabled=page>=pages-1;}
+ document.querySelectorAll("[data-kind]").forEach(b=>b.addEventListener("click",()=>{kind=b.dataset.kind;page=0;document.querySelectorAll("[data-kind]").forEach(x=>x.classList.toggle("active",x===b));render();}));
+ search.addEventListener("input",()=>{page=0;render();});$("#ctgPrev").addEventListener("click",()=>{page--;render();window.scrollTo({top:0,behavior:"smooth"});});$("#ctgNext").addEventListener("click",()=>{page++;render();window.scrollTo({top:0,behavior:"smooth"});});$("#year").textContent=new Date().getFullYear();
+ fetch(DATA+"?v=20261224",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("HTTP "+r.status);return r.json();}).then(data=>{catalog=data;$("#ctgWarning").textContent=(data.complete?"Inventory scan marked complete.":"Inventory is incomplete: "+data.stats.directoriesScanned.toLocaleString()+" directories scanned, "+data.stats.directoriesRemaining.toLocaleString()+" remaining, "+data.stats.scanErrors+" errors.")+" CTG Fun is a temporary fallback. FS Plus remains separate and unchanged.";render();}).catch(e=>{status.textContent="CTG Fun inventory is not published yet. Please try again later.";grid.innerHTML='<p class="ctg-empty">Catalogue unavailable ('+esc(e.message)+').</p>';});
+})();
+</script>
+</body>
+</html>
