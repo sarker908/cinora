@@ -69,3 +69,4 @@ jobs:
           fi
 
 # Manual continuation trigger: resume the saved CTG Fun checkpoint.
+# Resume batch request: continue from the latest cached checkpoint.
