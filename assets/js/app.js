@@ -57,7 +57,7 @@ async function loadCTGMovies(){
   })).filter(movie=>movie.source_count>0).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
   mediaShows=showRows.map(row=>({
     ...row,
-    id:"ctg-show-"+String(row.id),
+    id:String(row.id),
     episodes:[],
     episodesLoaded:false,
     tmdb:row.tmdb||null,
