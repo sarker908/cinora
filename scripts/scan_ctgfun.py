@@ -19,9 +19,9 @@ ROOTS = (
 HOSTS = {urllib.parse.urlsplit(x).hostname for x in ROOTS}
 VIDEO_EXTS = {".mp4", ".mkv", ".m4v", ".webm", ".avi", ".mov", ".ts", ".mpg", ".mpeg"}
 SKIP_DIRS = {"software", "games", "game", "apps", "application", "android", "windows", "music", "songs"}
-EP_RE = re.compile(r"(?i)(?:^|[ ._\\-\\[])s(\\d{1,2})[ ._\\-]*e(\\d{1,3})(?!\\d)")
-EP_WORD_RE = re.compile(r"(?i)\\b(?:season|series)\\s*(\\d{1,2})\\D{0,8}(?:episode|ep)\\s*(\\d{1,3})\\b")
-YEAR_RE = re.compile(r"(?<!\\d)(?:19|20)\\d{2}(?!\\d)")
+EP_RE = re.compile(r"(?i)(?:^|[ ._\-\[])s(\d{1,2})[ ._\-]*e(\d{1,3})(?!\d)")
+EP_WORD_RE = re.compile(r"(?i)\b(?:season|series)\s*(\d{1,2})\D{0,8}(?:episode|ep)\s*(\d{1,3})\b")
+YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 QUALITY_RE = re.compile(r"(?i)(2160p|4k|1080p|720p|576p|540p|480p|360p|8k)")
 UA = "Cinemate-CTGFun-Inventory/1.0 (+https://github.com/sarker908/cinora)"
 TIMEOUT = 18
@@ -37,16 +37,16 @@ def norm(value: str) -> str:
 
 def clean_title(value: str):
     value = urllib.parse.unquote(value)
-    value = re.sub(r"\\.[a-z0-9]{2,5}$", "", value, flags=re.I)
-    value = re.sub(r"[\\[\\](){}]", " ", value)
+    value = re.sub(r"\.[a-z0-9]{2,5}$", "", value, flags=re.I)
+    value = re.sub(r"[\[\](){}]", " ", value)
     value = re.sub(r"[._]+", " ", value)
-    value = re.sub(r"(?i)\\b(tmdb[-_ ]?\\d+|2160p|4k|1080p|720p|576p|540p|480p|360p|8k|bluray|blu.?ray|web.?dl|web.?rip|hdtv|hdrip|brrip|dvdrip|x264|x265|h264|h265|hevc|av1|aac|dts)\\b.*$", "", value)
-    value = re.sub(r"\\s+", " ", value).strip(" -_.")
+    value = re.sub(r"(?i)\b(tmdb[-_ ]?\d+|2160p|4k|1080p|720p|576p|540p|480p|360p|8k|bluray|blu.?ray|web.?dl|web.?rip|hdtv|hdrip|brrip|dvdrip|x264|x265|h264|h265|hevc|av1|aac|dts)\b.*$", "", value)
+    value = re.sub(r"\s+", " ", value).strip(" -_.")
     year_match = YEAR_RE.search(value)
     year = int(year_match.group()) if year_match else None
     if year_match:
         value = (value[:year_match.start()] + " " + value[year_match.end():]).strip()
-    return re.sub(r"\\s+", " ", value).strip(" -_."), year
+    return re.sub(r"\s+", " ", value).strip(" -_."), year
 
 class ListingParser(HTMLParser):
     def __init__(self):
@@ -118,7 +118,7 @@ def path_parts(url):
 
 def is_series_path(parts, filename):
     path = "/".join(parts)
-    if re.search(r"(?i)(tv[ _-]?series|web[ _-]?series|tv[ _-]?shows|series|season[ _.-]*\\d+|\\bs\\d{1,2}\\b)", path):
+    if re.search(r"(?i)(tv[ _-]?series|web[ _-]?series|tv[ _-]?shows|series|season[ _.-]*\d+|\bs\d{1,2}\b)", path):
         return True
     return bool(EP_RE.search(filename) or EP_WORD_RE.search(filename))
 
@@ -136,7 +136,7 @@ def make_record(url, root_host, kind):
         key = norm(title) + ":" + str(year or "")
         return {"kind":"movie","id":hashlib.sha1(("movie:"+key).encode()).hexdigest()[:16],"title":title,"year":year,"fileName":filename,"directUrl":url,"sourceHost":root_host,"extension":Path(filename).suffix.lower().lstrip("."),"quality":quality,"sourceDirectory":"/".join(parts[:-1])}
     show_parts = parts[:-1]
-    season_index = next((i for i, part in enumerate(show_parts) if re.search(r"(?i)(season[ _.-]*\\d+|specials|\\bs\\d{1,2}\\b)", part)), None)
+    season_index = next((i for i, part in enumerate(show_parts) if re.search(r"(?i)(season[ _.-]*\d+|specials|\bs\d{1,2}\b)", part)), None)
     if season_index is not None:
         show_parts = show_parts[:season_index]
     show_candidates = [p for p in reversed(show_parts) if norm(p) not in {"tvseries", "tvshows", "series", "english", "hindi", "indian", "disk1", "disk2", "disk3", "disk4", "disk5", "disk6", "disk7", "disk8", "disk9", "disk10", "disk11"}]
@@ -145,7 +145,7 @@ def make_record(url, root_host, kind):
     season = int(ep_match.group(1)) if ep_match else None
     episode = int(ep_match.group(2)) if ep_match else None
     if season is None:
-        sm = re.search(r"(?i)season[ _.-]*(\\d+)", "/".join(parts[:-1]))
+        sm = re.search(r"(?i)season[ _.-]*(\d+)", "/".join(parts[:-1]))
         season = int(sm.group(1)) if sm else 1
     return {"kind":"episode","showId":hashlib.sha1(("show:"+norm(show_title)+":"+str(show_year or "")).encode()).hexdigest()[:16],"showTitle":show_title,"showYear":show_year,"seasonNumber":season,"episodeNumber":episode,"fileName":filename,"directUrl":url,"sourceHost":root_host,"extension":Path(filename).suffix.lower().lstrip("."),"quality":quality,"sourceDirectory":"/".join(parts[:-1])}
 
