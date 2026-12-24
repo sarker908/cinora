@@ -1,0 +1,53 @@
+name: Publish CTG Fun fallback catalogue
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/prepare_ctgfun.py"
+      - ".github/workflows/ctgfun-publish.yml"
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ctgfun-catalog-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download latest scanned inventory artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ctgfun-movies-series-inventory
+          path: source
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 51568943293
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Normalize movies and TV episodes
+        run: |
+          python scripts/prepare_ctgfun.py source/ctgfun-inventory.json data/ctgfun-catalog.json
+          python - <<'PY'
+          import json
+          d=json.load(open("data/ctgfun-catalog.json"))
+          assert d["movies"] and d["shows"] and d["stats"]["episodes"] > 0
+          print("Validated separate CTG Fun catalogue:", d["stats"])
+          PY
+      - name: Upload separate fallback catalogue to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          aws s3 cp data/ctgfun-catalog.json s3://cinemate-data/ctgfun-catalog.json \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --content-type "application/json" \
+            --cache-control "public, max-age=300, s-maxage=1800" \
+            --only-show-errors
