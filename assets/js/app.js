@@ -20,27 +20,54 @@ function directMediaUrl(value,type){
 }
 async function loadCTGMovies(){
   if(ctgMoviesLoaded)return false;
-  const response=await fetch(CTG_INDEX_URL+"?v="+Date.now(),{cache:"no-store"});
-  if(!response.ok)throw new Error("CTG Fun catalogue could not be loaded ("+response.status+").");
-  const catalog=await response.json();
-  if(!Array.isArray(catalog.movies)||!Array.isArray(catalog.shows))throw new Error("CTG Fun catalogue has an invalid format.");
-  mediaMovies=catalog.movies.flatMap(row=>{
-    const title=String(row.title||"").trim();if(!title)return [];
-    const sources=(row.sources||[]).filter(source=>directMediaUrl(source.directUrl,"movie")).map((source,index)=>({...source,id:"ctg-movie-"+String(row.id)+"-"+index,provider:"CTG Fun"}));
-    if(!sources.length)return [];
-    return [{id:"ctg-movie-"+String(row.id),title,year:row.year||"",source_count:sources.length,sources,addedAt:catalog.updatedAt||"",tmdb:null,tmdbBaked:false,ctgFun:true}];
-  });
-  mediaShows=catalog.shows.flatMap(row=>{
-    const title=String(row.title||"").trim();if(!title)return [];
-    const episodes=(row.episodes||[]).filter(ep=>directMediaUrl(ep.directUrl,"tv")).map((ep,index)=>({...ep,id:"ctg-episode-"+String(row.id)+"-"+index,episodeTitle:ep.episodeTitle||ep.fileName||("Episode "+ep.episodeNumber),provider:"CTG Fun"}));
-    if(!episodes.length)return [];
-    const seasonNumbers=[...new Set(episodes.map(ep=>Number(ep.seasonNumber)||1))].sort((a,b)=>a-b);
-    return [{id:"ctg-show-"+String(row.id),title,year:row.year||"",episodes,episodeCount:episodes.length,seasonNumbers,addedAt:catalog.updatedAt||"",tmdb:null,tmdbBaked:false,tmdbId:"",episodesLoaded:true,episodeChunks:[],sourceDirectory:"CTG Fun"}];
-  });
-  mediaIndex={complete:catalog.complete===true,updatedAt:catalog.updatedAt||null,source:"CTG Fun"};
+  const response=await fetch(DATA_BASE+"/ctgfun-manifest.json?v="+Date.now(),{cache:"no-store"});
+  if(!response.ok)throw new Error("CTG Fun catalogue manifest could not be loaded ("+response.status+").");
+  const manifest=await response.json();
+  if(manifest.schemaVersion!==2||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!manifest.tvShows||!manifest.showChunks)throw new Error("CTG Fun catalogue manifest has an unsupported format.");
+  const version=encodeURIComponent(manifest.updatedAt||Date.now());
+  const loadJSON=async(file,label)=>{const r=await fetch(DATA_BASE+"/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("CTG Fun "+label+" failed ("+r.status+"): "+file);return r.json();};
+  const [movieParts,showRows]=await Promise.all([
+    Promise.all(manifest.chunks.movies.map(file=>loadJSON(file,"movie chunk"))),
+    loadJSON(manifest.tvShows,"TV show index")
+  ]);
+  const movieRows=movieParts.flat();
+  if(!Array.isArray(movieRows)||!Array.isArray(showRows)||(!movieRows.length&&!showRows.length))throw new Error("CTG Fun catalogue is empty or invalid.");
+  const movieMap=new Map();
+  for(const item of movieRows){
+    const title=String(item.title||"").trim();if(!title)continue;
+    const year=item.year||"",key=normalizedTitle(title)+"|"+String(year);
+    if(!movieMap.has(key))movieMap.set(key,{id:"ctg-"+(item.id||key),title,year,source_count:0,sources:[]});
+    const group=movieMap.get(key);
+    if(item.directUrl&&!group.sources.some(source=>source.directUrl===item.directUrl)){
+      group.sources.push({...item,id:"ctg-"+String(item.id||key)+"-"+group.sources.length,provider:"CTG Fun"});
+    }
+  }
+  const previousMovieMetadata=new Map(mediaMovies.map(movie=>[String(movie.id),movie.tmdb]));
+  const addedAt=manifest.updatedAt||"";
+  mediaMovies=[...movieMap.values()].map(movie=>({
+    ...movie,
+    source_count:movie.sources.length,
+    addedAt,
+    tmdbBaked:Boolean(movie.tmdb),
+    tmdb:movie.tmdb||(()=>{
+      const cached=readMovieMetaCache(movie.id),previous=previousMovieMetadata.get(String(movie.id));
+      return isTrustedMovieMetadata(movie,cached)?cached:isTrustedMovieMetadata(movie,previous)?previous:null;
+    })(),
+    ctgFun:true
+  })).filter(movie=>movie.source_count>0).sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
+  mediaShows=showRows.map(row=>({
+    ...row,
+    id:"ctg-show-"+String(row.id),
+    episodes:[],
+    episodesLoaded:false,
+    tmdb:row.tmdb||null,
+    tmdbBaked:Boolean(row.tmdb),
+    tmdbId:row.tmdbId||"",
+    episodeChunks:manifest.showChunks[String(row.id)]||[],
+    sourceDirectory:"CTG Fun"
+  }));
+  mediaIndex=manifest;
   ctgMoviesLoaded=true;
-  mediaMovies.sort((a,b)=>(Date.parse(b.addedAt)||0)-(Date.parse(a.addedAt)||0));
-  mediaShows.sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
   return true;
 }
 const episodeChunkCache=new Map();
