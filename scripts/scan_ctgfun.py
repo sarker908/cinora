@@ -149,14 +149,30 @@ def make_record(url, root_host, kind):
         season = int(sm.group(1)) if sm else 1
     return {"kind":"episode","showId":hashlib.sha1(("show:"+norm(show_title)+":"+str(show_year or "")).encode()).hexdigest()[:16],"showTitle":show_title,"showYear":show_year,"seasonNumber":season,"episodeNumber":episode,"fileName":filename,"directUrl":url,"sourceHost":root_host,"extension":Path(filename).suffix.lower().lstrip("."),"quality":quality,"sourceDirectory":"/".join(parts[:-1])}
 
-def scan(output: Path):
+def save_checkpoint(path, queue, seen, files, errors, last_dir):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({
+        "queue": queue, "seen": sorted(seen), "files": files,
+        "errors": errors, "lastScannedDirectory": last_dir
+    }, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+def scan(output: Path, checkpoint: Path):
     started = time.monotonic()
-    queue = list(ROOTS)
-    seen = set()
-    files = {}
-    errors = []
+    if checkpoint.exists():
+        state = json.loads(checkpoint.read_text(encoding="utf-8"))
+        queue = state["queue"]
+        seen = set(state["seen"])
+        files = state["files"]
+        errors = state["errors"]
+        last_dir = state.get("lastScannedDirectory")
+        print(json.dumps({"resumed": True, "lastScannedDirectory": last_dir,
+                          "directoriesScanned": len(seen), "queued": len(queue)}), flush=True)
+    else:
+        queue, seen, files, errors, last_dir = list(ROOTS), set(), {}, [], None
     while queue:
-        if time.monotonic() - started > MAX_SECONDS:
+        if time.monotonic() - started > 3500:
             errors.append({"url":"scan","error":"maximum scan time reached"})
             break
         if len(seen) >= MAX_DIRS:
@@ -199,6 +215,8 @@ def scan(output: Path):
                         files[media_url] = record
                 except Exception as exc:
                     errors.append({"url":url,"error":str(exc)[:300]})
+                last_dir = url
+        save_checkpoint(checkpoint, queue, seen, files, errors, last_dir)
         if len(seen) % 100 == 0:
             print(json.dumps({"directoriesScanned":len(seen),"videoFiles":len(files),"queued":len(queue),"errors":len(errors)}), flush=True)
     movie_files = [x for x in files.values() if x["kind"] == "movie"]
@@ -228,7 +246,8 @@ def scan(output: Path):
             "uniqueEpisodes":len(unique_episodes),
             "uniqueShows":len(unique_shows),
             "errors":len(errors),
-            "queuedDirectories":len(queue)
+            "queuedDirectories":len(queue),
+            "lastScannedDirectory": last_dir
         },
         "movies":sorted(movie_files,key=lambda x:(x["title"].casefold(),x.get("year") or 0,x["sourceHost"])),
         "episodes":sorted(episode_files,key=lambda x:(x["showTitle"].casefold(),x["seasonNumber"],x["episodeNumber"] or 0,x["sourceHost"])),
@@ -239,6 +258,8 @@ def scan(output: Path):
     print(json.dumps({"complete":result["complete"],**result["stats"]},indent=2),flush=True)
     if not files:
         raise RuntimeError("No video files discovered; check BDIX reachability and listing format")
+    if result["complete"]:
+        checkpoint.unlink(missing_ok=True)
     return result
 
 def self_test():
@@ -256,8 +277,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--output", default="data/ctgfun-inventory.json")
+    parser.add_argument("--checkpoint", default=".ctgfun-state/checkpoint.json")
     args = parser.parse_args()
     if args.self_test:
         self_test()
     else:
-        scan(Path(args.output))
+        scan(Path(args.output), Path(args.checkpoint))
