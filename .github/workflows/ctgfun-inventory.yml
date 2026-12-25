@@ -75,3 +75,5 @@ jobs:
 # User-requested continuation: movies only.
 
 # Resume requested: trigger another checkpointed movies-only scan.
+
+# Continue user-requested CTG Fun movies-only inventory from checkpoint.
