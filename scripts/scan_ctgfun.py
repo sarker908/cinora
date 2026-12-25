@@ -27,7 +27,7 @@ UA = "Cinemate-CTGFun-Inventory/1.0 (+https://github.com/sarker908/cinora)"
 TIMEOUT = 18
 RETRIES = 2
 WORKERS = 3
-MAX_DIRS = 50000
+MAX_DIRS = 250000
 MAX_SECONDS = 6900
 MAX_BYTES = 6 * 1024 * 1024
 
@@ -122,6 +122,9 @@ def is_series_path(parts, filename):
         return True
     return bool(EP_RE.search(filename) or EP_WORD_RE.search(filename))
 
+def is_series_directory(url):
+    return is_series_path(path_parts(url), "")
+
 def make_record(url, root_host, kind):
     parts = path_parts(url)
     filename = parts[-1] if parts else ""
@@ -158,11 +161,13 @@ def save_checkpoint(path, queue, seen, files, errors, last_dir):
     }, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
 
-def scan(output: Path, checkpoint: Path):
+def scan(output: Path, checkpoint: Path, movies_only: bool = False):
     started = time.monotonic()
     if checkpoint.exists():
         state = json.loads(checkpoint.read_text(encoding="utf-8"))
         queue = state["queue"]
+        if movies_only:
+            queue = [url for url in queue if not is_series_directory(url)]
         seen = set(state["seen"])
         files = state["files"]
         errors = state["errors"]
@@ -203,7 +208,7 @@ def scan(output: Path, checkpoint: Path):
                             if norm(name) in SKIP_DIRS:
                                 continue
                             child = safe_url(href, final_url)
-                            if child and child not in seen and child not in queue:
+                            if child and (not movies_only or not is_series_directory(child)) and child not in seen and child not in queue:
                                 queue.append(child)
                             continue
                         media_url = safe_url(href, final_url)
@@ -211,6 +216,8 @@ def scan(output: Path, checkpoint: Path):
                             continue
                         parts = path_parts(media_url)
                         kind = "series" if is_series_path(parts, name) else "movie"
+                        if movies_only and kind == "series":
+                            continue
                         record = make_record(media_url, host, "episode" if kind == "series" else "movie")
                         files[media_url] = record
                 except Exception as exc:
@@ -278,8 +285,9 @@ if __name__ == "__main__":
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--output", default="data/ctgfun-inventory.json")
     parser.add_argument("--checkpoint", default=".ctgfun-state/checkpoint.json")
+    parser.add_argument("--movies-only", action="store_true", help="Skip TV-series directories and episode files")
     args = parser.parse_args()
     if args.self_test:
         self_test()
     else:
-        scan(Path(args.output), Path(args.checkpoint))
+        scan(Path(args.output), Path(args.checkpoint), movies_only=args.movies_only)
