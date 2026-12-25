@@ -45,10 +45,10 @@ jobs:
       - name: Run scanner self-tests
         run: python scripts/scan_ctgfun.py --self-test
 
-      - name: Scan all five CTG Fun roots
+      - name: Scan CTG Fun movie directories only
         id: scan
         continue-on-error: true
-        run: python scripts/scan_ctgfun.py --output data/ctgfun-inventory.json --checkpoint .ctgfun-state/checkpoint.json
+        run: python scripts/scan_ctgfun.py --output data/ctgfun-inventory.json --checkpoint .ctgfun-state/checkpoint.json --movies-only
 
       - name: Upload inventory and scan report
         if: always()
