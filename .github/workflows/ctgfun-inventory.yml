@@ -72,3 +72,4 @@ jobs:
 # Resume batch request: continue from the latest cached checkpoint.
 
 # Resume trigger: preserve scanner checkpoint and continue the inventory on push.
+# User-requested continuation: movies only.
