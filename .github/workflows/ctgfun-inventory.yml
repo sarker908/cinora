@@ -73,3 +73,5 @@ jobs:
 
 # Resume trigger: preserve scanner checkpoint and continue the inventory on push.
 # User-requested continuation: movies only.
+
+# Resume requested: trigger another checkpointed movies-only scan.
