@@ -36,8 +36,10 @@ async function loadCTGMovies(){
   for(const item of movieRows){
     const title=String(item.title||"").trim();if(!title)continue;
     const year=item.year||"",key=normalizedTitle(title)+"|"+String(year);
-    if(!movieMap.has(key))movieMap.set(key,{id:"ctg-"+(item.id||key),title,year,tmdb:item.tmdb||null,source_count:0,sources:[]});
+    if(!movieMap.has(key))movieMap.set(key,{id:"ctg-"+(item.id||key),title,year,addedAt:item.addedAt||"",tmdb:item.tmdb||null,source_count:0,sources:[]});
     const group=movieMap.get(key);
+    if(!group.tmdb&&item.tmdb)group.tmdb=item.tmdb;
+    if(!group.addedAt&&item.addedAt)group.addedAt=item.addedAt;
     if(item.directUrl&&!group.sources.some(source=>source.directUrl===item.directUrl)){
       group.sources.push({...item,id:"ctg-"+String(item.id||key)+"-"+group.sources.length,provider:"CTG Fun"});
     }
