@@ -33,7 +33,8 @@ MAX_BYTES = 6 * 1024 * 1024
 
 def norm(value: str) -> str:
     value = urllib.parse.unquote(str(value)).lower()
-    return re.sub(r"[^a-z0-9]+", "", value)
+    value = "".join(ch for ch in value if not 0x0300 <= ord(ch) <= 0x036F)
+    return "".join(ch for ch in value if __import__("unicodedata").category(ch)[0] in "LMN")
 
 def clean_title(value: str):
     value = urllib.parse.unquote(value)
@@ -170,6 +171,14 @@ def scan(output: Path, checkpoint: Path, movies_only: bool = False):
             queue = [url for url in queue if not is_series_directory(url)]
         seen = set(state["seen"])
         files = state["files"]
+        # Migrate stored IDs after switching to Unicode-aware title normalization.
+        for record in files.values():
+            if record.get("kind") == "movie":
+                key = norm(record.get("title", "")) + ":" + str(record.get("year") or "")
+                record["id"] = hashlib.sha1(("movie:" + key).encode()).hexdigest()[:16]
+            elif record.get("kind") == "episode":
+                key = norm(record.get("showTitle", "")) + ":" + str(record.get("showYear") or "")
+                record["showId"] = hashlib.sha1(("show:" + key).encode()).hexdigest()[:16]
         errors = state["errors"]
         last_dir = state.get("lastScannedDirectory")
         print(json.dumps({"resumed": True, "lastScannedDirectory": last_dir,
@@ -278,6 +287,8 @@ def self_test():
     assert is_series_path(["disk1","TV Series","Show","Season 1","Show S01E01.mkv"],"Show S01E01.mkv")
     assert not is_series_path(["disk1","English Movies","2024","Film.mkv"],"Film.mkv")
     assert make_record("https://movie.ctgfun.com/disk1/English/Film.2024.1080p.mp4","movie.ctgfun.com","movie")["kind"] == "movie"
+    assert norm("বাংলা সিনেমা") == "বাংলাসিনেমা"
+    assert norm("Amélie") == "amelie"
     print("CTG Fun scanner self-tests passed")
 
 if __name__ == "__main__":
