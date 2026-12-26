@@ -93,12 +93,12 @@ def find_override(overrides: dict, key: str, group: dict):
 def search_movie(client: TmdbClient, group: dict):
     title = clean_title(group.get("title"))
     year = parse_year(group.get("year"))
-    wanted = {norm(title), norm(group.get("title"))} - {""}
+    wanted = {group_key(title, ""), group_key(group.get("title"), "")} - {"|"}
     if not wanted:
         return None
 
     def accepts(result):
-        names = {norm(result.get("title")), norm(result.get("original_title"))} - {""}
+        names = {group_key(result.get("title"), ""), group_key(result.get("original_title"), "")} - {"|"}
         if not names & wanted:
             return False
         result_year = parse_year(result.get("release_date"))
