@@ -66,7 +66,7 @@ jobs:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
         run: |
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          mkdir -p previous-movies
+          mkdir -p previous-movies data
           aws s3 sync s3://cinemate-data/ previous-movies/ --endpoint-url "$ENDPOINT" --exclude "*" --include "ctgfun-movies-*.json" --only-show-errors
           if aws s3api head-object --bucket cinemate-data --key ctgfun-first-seen.json >/dev/null 2>head.err; then
             aws s3 cp s3://cinemate-data/ctgfun-first-seen.json data/ctgfun-first-seen.json --endpoint-url "$ENDPOINT" --only-show-errors
@@ -94,7 +94,19 @@ jobs:
           assert d["chunks"]["movies"], "No movie chunks were generated."
           print("Validated chunked CTG Fun catalogue:", d["stats"])
           PY
-      - name: Upload CTG Fun chunks and first-seen history to R2
+      - name: Upload first-seen history to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          aws s3 cp data/ctgfun-first-seen.json s3://cinemate-data/ctgfun-first-seen.json \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --content-type "application/json" \
+            --cache-control "public, max-age=300, s-maxage=1800" \
+            --only-show-errors
+      - name: Upload CTG Fun chunks and manifest to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
