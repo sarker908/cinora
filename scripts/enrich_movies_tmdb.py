@@ -45,8 +45,12 @@ FOLDER_ID = re.compile(r"\[tmdb(?:id)?-(\d+)\]", re.IGNORECASE)
 def group_key(title, year) -> str:
     """Same grouping key the website uses (letters and digits only, plus year)."""
     text = unicodedata.normalize("NFKD", str(title or "")).lower()
-    text = re.sub(r"[\u0300-\u036f]", "", text)
-    return "".join(ch for ch in text if unicodedata.category(ch)[0] in "LMN") + "|" + str(year or "")
+    chars = []
+    for ch in text:
+        if 0x0300 <= ord(ch) <= 0x036F and chars and "LATIN" in unicodedata.name(chars[-1], ""):
+            continue
+        chars.append(ch)
+    return "".join(ch for ch in chars if unicodedata.category(ch)[0] in "LMN") + "|" + str(year or "")
 
 
 def compact_movie(raw: dict) -> dict:
@@ -91,7 +95,7 @@ def find_override(overrides: dict, key: str, group: dict):
 
 
 def search_movie(client: TmdbClient, group: dict):
-    title = clean_title(group.get("title"))
+    title = str(group.get("title") or "").strip()
     year = parse_year(group.get("year"))
     wanted = {group_key(title, ""), group_key(group.get("title"), "")} - {"|"}
     if not wanted:
