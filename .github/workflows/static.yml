@@ -40,6 +40,10 @@ jobs:
           python-version: "3.12"
       - name: Generate and validate SEO detail pages
         run: |
+          node --check assets/js/app.js
+          python scripts/scan_ctgfun.py --self-test
+          python scripts/prepare_ctgfun.py --self-test
+          python scripts/enrich_movies_tmdb.py --self-test
           python scripts/generate_seo_pages.py --self-test
           python scripts/generate_seo_pages.py --catalogue-base https://pub-84b088de470c4dcb92d9283c1963e790.r2.dev
       - name: Upload artifact
