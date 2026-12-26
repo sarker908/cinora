@@ -28,7 +28,7 @@ TIMEOUT = 18
 RETRIES = 2
 WORKERS = 3
 MAX_DIRS = 250000
-MAX_SECONDS = 6900
+MAX_SECONDS = 3300
 MAX_BYTES = 6 * 1024 * 1024
 
 def norm(value: str) -> str:
@@ -177,7 +177,7 @@ def scan(output: Path, checkpoint: Path, movies_only: bool = False):
     else:
         queue, seen, files, errors, last_dir = list(ROOTS), set(), {}, [], None
     while queue:
-        if time.monotonic() - started > 3500:
+        if time.monotonic() - started >= MAX_SECONDS:
             errors.append({"url":"scan","error":"maximum scan time reached"})
             break
         if len(seen) >= MAX_DIRS:
