@@ -14,7 +14,7 @@ const metadataQueues={movie:[],tv:[]};
 let metadataActive=0;
 let metadataObserver=null;
 let mediaIndex=null,mediaMovies=[],mediaShows=[];
-function normalizedTitle(value){return String(value||"").normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"");}
+function normalizedTitle(value){return String(value||"").normalize("NFKD").toLowerCase().replace(/(?<=\p{Script=Latin})[\u0300-\u036f]/gu,"").replace(/[^\p{L}\p{M}\p{N}]+/gu,"");}
 function directMediaUrl(value,type){
   try{const u=new URL(value),validFile=/\.(mp4|mkv|m4v|webm|avi|mov|ts|mpg|mpeg)$/i.test(u.pathname);if(u.protocol!=="https:"||!validFile)return "";return CTG_HOSTS.has(u.hostname)?u.href:"";}catch{return "";}
 }
@@ -36,18 +36,20 @@ async function loadCTGMovies(){
   for(const item of movieRows){
     const title=String(item.title||"").trim();if(!title)continue;
     const year=item.year||"",key=normalizedTitle(title)+"|"+String(year);
-    if(!movieMap.has(key))movieMap.set(key,{id:"ctg-"+(item.id||key),title,year,source_count:0,sources:[]});
+    if(!movieMap.has(key))movieMap.set(key,{id:"ctg-"+(item.id||key),title,year,addedAt:item.addedAt||"",tmdb:item.tmdb||null,source_count:0,sources:[]});
     const group=movieMap.get(key);
+    if(!group.tmdb&&item.tmdb)group.tmdb=item.tmdb;
+    if(!group.addedAt&&item.addedAt)group.addedAt=item.addedAt;
     if(item.directUrl&&!group.sources.some(source=>source.directUrl===item.directUrl)){
       group.sources.push({...item,id:"ctg-"+String(item.id||key)+"-"+group.sources.length,provider:"CTG Fun"});
     }
   }
   const previousMovieMetadata=new Map(mediaMovies.map(movie=>[String(movie.id),movie.tmdb]));
-  const addedAt=manifest.updatedAt||"";
+
   mediaMovies=[...movieMap.values()].map(movie=>({
     ...movie,
     source_count:movie.sources.length,
-    addedAt,
+    addedAt:movie.addedAt||"",
     tmdbBaked:Boolean(movie.tmdb),
     tmdb:movie.tmdb||(()=>{
       const cached=readMovieMetaCache(movie.id),previous=previousMovieMetadata.get(String(movie.id));
@@ -258,7 +260,7 @@ function runMetadataQueue() {
     const lanes=activeMode==="tv"?[metadataQueues.tv,metadataQueues.movie]:[metadataQueues.movie,metadataQueues.tv];
     const lane=lanes.find(items=>items.length);if(!lane)break;
     const job=lane.shift();metadataActive++;
-    job().finally(()=>{metadataActive--;if(!metadataActive&&!metadataQueues.movie.length&&!metadataQueues.tv.length&&activeMode==="movie"&&!query)loadShelves();runMetadataQueue();});
+    job().finally(()=>{metadataActive--;runMetadataQueue();});
   }
 }
 function readMovieMetaCache(id){try{const raw=localStorage.getItem(MOVIE_META_CACHE_PREFIX+String(id));return raw?JSON.parse(raw):null;}catch{return null;}}
@@ -278,7 +280,7 @@ async function ensureMovieMetadata(movie) {
         if(!response.ok)throw new Error('TMDB metadata request failed ('+response.status+').');
         const data=await response.json();const candidate=data?.tmdb||null;movie.tmdb=isTrustedMovieMetadata(movie,candidate)?candidate:null;
         if(candidate&&!movie.tmdb)console.warn("Rejected mismatched TMDB result:",movie.title,candidate.title,candidate.original_title,candidate.release_date);
-        if(movie.tmdb){writeMovieMetaCache(movie.id,movie.tmdb);refreshMovieCard(movie);const currentMovie=mediaMovies.find(item=>String(item.id)===key);if(currentMovie&&currentMovie!==movie){currentMovie.tmdb=movie.tmdb;refreshMovieCard(currentMovie);}genreRefreshCount++;if(genreRefreshCount%5===0&&activeMode==="movie"&&!query)loadShelves();}
+        if(movie.tmdb){writeMovieMetaCache(movie.id,movie.tmdb);refreshMovieCard(movie);const currentMovie=mediaMovies.find(item=>String(item.id)===key);if(currentMovie&&currentMovie!==movie){currentMovie.tmdb=movie.tmdb;refreshMovieCard(currentMovie);}genreRefreshCount++;}
         resolve(movie.tmdb);
       }catch(error){console.warn('Cinemate metadata lookup failed:',movie.title,error);resolve(null);}
     });
@@ -816,4 +818,4 @@ document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventL
 
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
-(async()=>{await loadCTGMovies();if(!mediaMovies.length&&!mediaShows.length)throw new Error("The CTG Fun catalogue contains no playable movies or TV episodes.");restoreRoute();primeMovieGenreMetadata();})().catch(error=>{console.error(error);const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent="Index unavailable";});
+(async()=>{await loadCTGMovies();if(!mediaMovies.length&&!mediaShows.length)throw new Error("The CTG Fun catalogue contains no playable movies or TV episodes.");restoreRoute();})().catch(error=>{console.error(error);const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent="Index unavailable";});

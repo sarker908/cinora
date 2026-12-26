@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - "scripts/prepare_ctgfun.py"
+      - "scripts/enrich_movies_tmdb.py"
       - ".github/workflows/ctgfun-publish.yml"
   workflow_dispatch:
   workflow_run:
@@ -50,15 +51,63 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Configure R2 access
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          echo "R2_ENDPOINT=https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
+      - name: Download previous CTG movie metadata cache and first-seen history
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          mkdir -p previous-movies data
+          aws s3 sync s3://cinemate-data/ previous-movies/ --endpoint-url "$ENDPOINT" --exclude "*" --include "ctgfun-movies-*.json" --only-show-errors
+          if aws s3api head-object --bucket cinemate-data --key ctgfun-first-seen.json >/dev/null 2>head.err; then
+            aws s3 cp s3://cinemate-data/ctgfun-first-seen.json data/ctgfun-first-seen.json --endpoint-url "$ENDPOINT" --only-show-errors
+          elif grep -Eq '404|Not Found|NoSuchKey' head.err; then
+            echo "No first-seen history exists yet; the current catalogue will be the undated baseline."
+          else
+            cat head.err
+            echo "Could not verify first-seen history in R2; refusing to reset it."
+            exit 1
+          fi
+      - name: Enrich CTG Fun movies with TMDB metadata
+        env:
+          TMDB_API_READ_ACCESS_TOKEN: ${{ secrets.TMDB_API_READ_ACCESS_TOKEN }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          python scripts/scan_ctgfun.py --self-test
+          python scripts/prepare_ctgfun.py --self-test
+          python scripts/enrich_movies_tmdb.py --self-test
+          python scripts/enrich_movies_tmdb.py --index source/ctgfun-inventory.json --previous previous-movies --deadline-minutes 25
       - name: Normalize and validate chunked inventory
         run: |
-          python scripts/prepare_ctgfun.py source/ctgfun-inventory.json data/ctgfun
+          python scripts/prepare_ctgfun.py source/ctgfun-inventory.json data/ctgfun --first-seen data/ctgfun-first-seen.json
           python - <<'PY'
           import json
           d=json.load(open("data/ctgfun/ctgfun-manifest.json"))
           assert d["chunks"]["movies"], "No movie chunks were generated."
           print("Validated chunked CTG Fun catalogue:", d["stats"])
           PY
+      - name: Upload first-seen history to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          aws s3 cp data/ctgfun-first-seen.json s3://cinemate-data/ctgfun-first-seen.json \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --content-type "application/json" \
+            --cache-control "public, max-age=300, s-maxage=1800" \
+            --only-show-errors
       - name: Upload CTG Fun chunks and manifest to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

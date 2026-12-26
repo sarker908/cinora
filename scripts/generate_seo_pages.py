@@ -8,11 +8,14 @@ import json
 import re
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SITE = "https://cinemate.fun"
 IMAGE_BASE = "https://image.tmdb.org/t/p/"
+CTG_CATALOGUE_BASE = "https://pub-84b088de470c4dcb92d9283c1963e790.r2.dev"
 MOVIE_GENRES = {
     28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy",
     80: "Crime", 99: "Documentary", 18: "Drama", 10751: "Family",
@@ -204,19 +207,27 @@ def build_detail_page(template: str, item: dict, kind: str) -> tuple[str, str]:
     return document, canonical
 
 
-def read_catalogue(root: Path) -> tuple[list[dict], list[dict]]:
-    data_dir = root / "data"
-    manifest = json.loads((data_dir / "fsplus-manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("schemaVersion") != 2 or manifest.get("complete") is not True:
-        raise ValueError("Refusing to generate SEO pages from an incomplete or unsupported media index.")
+def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tuple[list[dict], list[dict]]:
+    base = catalogue_base.rstrip("/")
+    def read_json(name: str):
+        url = base + "/" + urllib.parse.quote(name)
+        request = urllib.request.Request(url, headers={"User-Agent": "Cinemate-SEO/1.0"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    manifest = read_json("ctgfun-manifest.json")
+    if manifest.get("schemaVersion") != 2:
+        raise ValueError("The CTG Fun manifest has an unsupported format.")
+    if manifest.get("complete") is not True:
+        print("::warning::CTG Fun inventory is marked incomplete; generating SEO pages from the currently published chunks.", file=sys.stderr)
     movie_files = manifest.get("chunks", {}).get("movies")
     tv_file = manifest.get("tvShows")
-    if not isinstance(movie_files, list) or not movie_files or not isinstance(tv_file, str):
-        raise ValueError("The media manifest is missing movie chunks or the TV index.")
+    if not isinstance(movie_files, list) or not isinstance(tv_file, str):
+        raise ValueError("The CTG Fun manifest is missing movie chunks or the TV index.")
 
     movies_by_id: dict[str, dict] = {}
     for filename in movie_files:
-        rows = json.loads((data_dir / filename).read_text(encoding="utf-8"))
+        rows = read_json(filename)
         if not isinstance(rows, list):
             raise ValueError(f"Movie chunk is not a JSON list: {filename}")
         for row in rows:
@@ -230,9 +241,9 @@ def read_catalogue(root: Path) -> tuple[list[dict], list[dict]]:
             if existing is None or score > old_score:
                 movies_by_id[identifier] = {"title": row.get("title", ""), "year": row.get("year", ""), "tmdb": tmdb}
 
-    tv_rows = json.loads((data_dir / tv_file).read_text(encoding="utf-8"))
+    tv_rows = read_json(tv_file)
     if not isinstance(tv_rows, list):
-        raise ValueError("TV show index is not a JSON list.")
+        raise ValueError("CTG Fun TV show index is not a JSON list.")
     shows_by_id: dict[str, dict] = {}
     for row in tv_rows:
         tmdb = row.get("tmdb") if isinstance(row, dict) else None
@@ -248,7 +259,6 @@ def read_catalogue(root: Path) -> tuple[list[dict], list[dict]]:
             shows_by_id[identifier] = candidate
     return list(movies_by_id.values()), list(shows_by_id.values())
 
-
 def write_sitemap(root: Path, urls: list[str]) -> None:
     unique_urls = sorted(set(urls))
     if not unique_urls or len(unique_urls) > 50000:
@@ -263,9 +273,9 @@ def write_sitemap(root: Path, urls: list[str]) -> None:
     (root / "sitemap.xml").write_bytes(payload + b"\n")
 
 
-def generate(root: Path) -> dict:
+def generate(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> dict:
     template = (root / "index.html").read_text(encoding="utf-8")
-    movies, shows = read_catalogue(root)
+    movies, shows = read_catalogue(root, catalogue_base)
     urls = [SITE + "/"]
     counts = {"movies": 0, "tvShows": 0}
     for kind, records, route in (("movie", movies, "movie"), ("tv", shows, "tvshows")):
@@ -321,12 +331,13 @@ def self_test() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true", help="run offline safety checks")
+    parser.add_argument("--catalogue-base", default=CTG_CATALOGUE_BASE, help="public CTG Fun R2 base URL")
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return 0
     try:
-        result = generate(Path("."))
+        result = generate(Path("."), args.catalogue_base)
     except Exception as error:
         print(f"SEO page generation failed: {error}", file=sys.stderr)
         return 1

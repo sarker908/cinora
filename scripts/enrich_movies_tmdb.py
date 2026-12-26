@@ -2,7 +2,7 @@
 """Add TMDB genres, posters and ratings to the movie catalogue at scan time.
 
 Runs after the scanner and before the catalogue is split into chunks. It reads
-data/fsplus.json and stores a small `tmdb` object on every movie row it can identify,
+a CTG Fun or FS Plus JSON index and stores a small `tmdb` object on every movie row it can identify,
 so the website can build movie genre shelves without asking the metadata worker about
 each of the ~15,000 movies on every visit.
 
@@ -45,8 +45,12 @@ FOLDER_ID = re.compile(r"\[tmdb(?:id)?-(\d+)\]", re.IGNORECASE)
 def group_key(title, year) -> str:
     """Same grouping key the website uses (letters and digits only, plus year)."""
     text = unicodedata.normalize("NFKD", str(title or "")).lower()
-    text = re.sub(r"[\u0300-\u036f]", "", text)
-    return re.sub(r"[^a-z0-9]+", "", text) + "|" + str(year or "")
+    chars = []
+    for ch in text:
+        if 0x0300 <= ord(ch) <= 0x036F and chars and "LATIN" in unicodedata.name(chars[-1], ""):
+            continue
+        chars.append(ch)
+    return "".join(ch for ch in chars if unicodedata.category(ch)[0] in "LMN") + "|" + str(year or "")
 
 
 def compact_movie(raw: dict) -> dict:
@@ -91,14 +95,14 @@ def find_override(overrides: dict, key: str, group: dict):
 
 
 def search_movie(client: TmdbClient, group: dict):
-    title = clean_title(group.get("title"))
+    title = str(group.get("title") or "").strip()
     year = parse_year(group.get("year"))
-    wanted = {norm(title), norm(group.get("title"))} - {""}
+    wanted = {group_key(title, ""), group_key(group.get("title"), "")} - {"|"}
     if not wanted:
         return None
 
     def accepts(result):
-        names = {norm(result.get("title")), norm(result.get("original_title"))} - {""}
+        names = {group_key(result.get("title"), ""), group_key(result.get("original_title"), "")} - {"|"}
         if not names & wanted:
             return False
         result_year = parse_year(result.get("release_date"))
@@ -131,30 +135,27 @@ def lookup_movie(client: TmdbClient, group: dict, override=None):
 
 
 def load_previous(directory) -> dict:
-    """Map group key -> {"tmdb": dict or None, "checked": 'YYYY-MM-DD' or None} from published chunks.
-
-    A row with "tmdb": null records "looked up, no match" so misses are not searched every run.
-    """
+    """Map group key to cached metadata from previously published movie chunks."""
     cache = {}
     if not directory:
         return cache
-    for path in sorted(Path(directory).glob("fsplus-movies-*.json")):
-        try:
-            rows = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError:
-            continue
-        for row in rows if isinstance(rows, list) else []:
-            if not isinstance(row, dict) or "tmdb" not in row:
+    for pattern in ("fsplus-movies-*.json", "ctgfun-movies-*.json"):
+        for path in sorted(Path(directory).glob(pattern)):
+            try:
+                rows = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
                 continue
-            key = group_key(row.get("title"), row.get("year"))
-            if key.startswith("|"):
-                key = "title:" + str(row.get("title")) + key
-            if isinstance(row["tmdb"], dict):
-                cache[key] = {"tmdb": row["tmdb"], "checked": None}  # a hit always wins
-            elif key not in cache:
-                cache[key] = {"tmdb": None, "checked": row.get("tmdbCheckedAt")}
+            for row in rows if isinstance(rows, list) else []:
+                if not isinstance(row, dict) or "tmdb" not in row:
+                    continue
+                key = group_key(row.get("title"), row.get("year"))
+                if key.startswith("|"):
+                    key = "title:" + str(row.get("title")) + key
+                if isinstance(row["tmdb"], dict):
+                    cache[key] = {"tmdb": row["tmdb"], "checked": None}
+                elif key not in cache:
+                    cache[key] = {"tmdb": None, "checked": row.get("tmdbCheckedAt")}
     return cache
-
 
 def recently_checked(checked, today: dt.date, days: int) -> bool:
     try:
@@ -271,7 +272,7 @@ def validate_movies(movies):
 
 
 def encode(value) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    return (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n    ").encode("utf-8")
 
 
 def read_json(path: Path, default):
@@ -393,8 +394,8 @@ def self_test() -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--index", type=Path, default=Path("data/fsplus.json"))
-    parser.add_argument("--previous", type=Path, help="directory with the previously published fsplus-movies-*.json (cache)")
+    parser.add_argument("--index", type=Path, default=Path("source/ctgfun-inventory.json"))
+    parser.add_argument("--previous", type=Path, help="directory with previously published movie chunks (FS Plus or CTG Fun)")
     parser.add_argument("--overrides", type=Path, default=Path("scripts/tmdb_movie_overrides.json"))
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--rps", type=float, default=25.0)
