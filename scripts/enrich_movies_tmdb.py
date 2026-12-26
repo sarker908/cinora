@@ -2,7 +2,7 @@
 """Add TMDB genres, posters and ratings to the movie catalogue at scan time.
 
 Runs after the scanner and before the catalogue is split into chunks. It reads
-data/fsplus.json and stores a small `tmdb` object on every movie row it can identify,
+a CTG Fun or FS Plus JSON index and stores a small `tmdb` object on every movie row it can identify,
 so the website can build movie genre shelves without asking the metadata worker about
 each of the ~15,000 movies on every visit.
 
@@ -46,7 +46,7 @@ def group_key(title, year) -> str:
     """Same grouping key the website uses (letters and digits only, plus year)."""
     text = unicodedata.normalize("NFKD", str(title or "")).lower()
     text = re.sub(r"[\u0300-\u036f]", "", text)
-    return re.sub(r"[^a-z0-9]+", "", text) + "|" + str(year or "")
+    return "".join(ch for ch in text if unicodedata.category(ch)[0] in "LMN") + "|" + str(year or "")
 
 
 def compact_movie(raw: dict) -> dict:
@@ -138,7 +138,7 @@ def load_previous(directory) -> dict:
     cache = {}
     if not directory:
         return cache
-    for path in sorted(Path(directory).glob("fsplus-movies-*.json")):
+    for pattern in ("fsplus-movies-*.json", "ctgfun-movies-*.json"):\n            for path in sorted(Path(directory).glob(pattern)):
         try:
             rows = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
@@ -271,7 +271,7 @@ def validate_movies(movies):
 
 
 def encode(value) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    return (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n    ").encode("utf-8")
 
 
 def read_json(path: Path, default):
@@ -393,8 +393,8 @@ def self_test() -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--index", type=Path, default=Path("data/fsplus.json"))
-    parser.add_argument("--previous", type=Path, help="directory with the previously published fsplus-movies-*.json (cache)")
+    parser.add_argument("--index", type=Path, default=Path("source/ctgfun-inventory.json"))
+    parser.add_argument("--previous", type=Path, help="directory with previously published movie chunks (FS Plus or CTG Fun)")
     parser.add_argument("--overrides", type=Path, default=Path("scripts/tmdb_movie_overrides.json"))
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--rps", type=float, default=25.0)
