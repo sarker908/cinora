@@ -14,7 +14,7 @@ const metadataQueues={movie:[],tv:[]};
 let metadataActive=0;
 let metadataObserver=null;
 let mediaIndex=null,mediaMovies=[],mediaShows=[];
-function normalizedTitle(value){return String(value||"").normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g,"").replace(/[^\p{L}\p{M}\p{N}]+/gu,"");}
+function normalizedTitle(value){return String(value||"").normalize("NFKD").toLowerCase().replace(/(?<=\p{Script=Latin})[\u0300-\u036f]/gu,"").replace(/[^\p{L}\p{M}\p{N}]+/gu,"");}
 function directMediaUrl(value,type){
   try{const u=new URL(value),validFile=/\.(mp4|mkv|m4v|webm|avi|mov|ts|mpg|mpeg)$/i.test(u.pathname);if(u.protocol!=="https:"||!validFile)return "";return CTG_HOSTS.has(u.hostname)?u.href:"";}catch{return "";}
 }
