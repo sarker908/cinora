@@ -72,8 +72,7 @@ jobs:
           if aws s3api head-object --bucket cinemate-data --key ctgfun-first-seen.json >/dev/null 2>head.err; then
             aws s3 cp s3://cinemate-data/ctgfun-first-seen.json data/ctgfun-first-seen.json --endpoint-url "$ENDPOINT" --only-show-errors
           elif grep -Eq '404|Not Found|NoSuchKey' head.err; then
-            mkdir -p data
-            printf '{}\n' > data/ctgfun-first-seen.json
+            echo "No first-seen history exists yet; the current catalogue will be the undated baseline."
           else
             cat head.err
             echo "Could not verify first-seen history in R2; refusing to reset it."
