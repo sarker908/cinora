@@ -4,7 +4,8 @@ on:
     branches: [main]
     paths:
       - "scripts/prepare_ctgfun.py"
-      - "scripts/enrich_movies_tmdb.py"\n      - ".github/workflows/ctgfun-publish.yml"
+      - "scripts/enrich_movies_tmdb.py"
+      - ".github/workflows/ctgfun-publish.yml"
   workflow_dispatch:
   workflow_run:
     workflows: ["CTG Fun movies and series inventory"]
