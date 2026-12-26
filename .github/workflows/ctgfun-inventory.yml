@@ -35,7 +35,7 @@ jobs:
           python-version: "3.12"
 
       - name: Restore previous scan checkpoint
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .ctgfun-state
           key: ctgfun-state-${{ github.run_id }}
@@ -58,6 +58,13 @@ jobs:
           path: data/ctgfun-inventory.json
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Save scan checkpoint
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ctgfun-state
+          key: ctgfun-state-${{ github.run_id }}
 
       - name: Report scan outcome
         if: always()
