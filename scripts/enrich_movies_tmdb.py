@@ -131,30 +131,27 @@ def lookup_movie(client: TmdbClient, group: dict, override=None):
 
 
 def load_previous(directory) -> dict:
-    """Map group key -> {"tmdb": dict or None, "checked": 'YYYY-MM-DD' or None} from published chunks.
-
-    A row with "tmdb": null records "looked up, no match" so misses are not searched every run.
-    """
+    """Map group key to cached metadata from previously published movie chunks."""
     cache = {}
     if not directory:
         return cache
-    for pattern in ("fsplus-movies-*.json", "ctgfun-movies-*.json"):\n            for path in sorted(Path(directory).glob(pattern)):
-        try:
-            rows = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError:
-            continue
-        for row in rows if isinstance(rows, list) else []:
-            if not isinstance(row, dict) or "tmdb" not in row:
+    for pattern in ("fsplus-movies-*.json", "ctgfun-movies-*.json"):
+        for path in sorted(Path(directory).glob(pattern)):
+            try:
+                rows = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
                 continue
-            key = group_key(row.get("title"), row.get("year"))
-            if key.startswith("|"):
-                key = "title:" + str(row.get("title")) + key
-            if isinstance(row["tmdb"], dict):
-                cache[key] = {"tmdb": row["tmdb"], "checked": None}  # a hit always wins
-            elif key not in cache:
-                cache[key] = {"tmdb": None, "checked": row.get("tmdbCheckedAt")}
+            for row in rows if isinstance(rows, list) else []:
+                if not isinstance(row, dict) or "tmdb" not in row:
+                    continue
+                key = group_key(row.get("title"), row.get("year"))
+                if key.startswith("|"):
+                    key = "title:" + str(row.get("title")) + key
+                if isinstance(row["tmdb"], dict):
+                    cache[key] = {"tmdb": row["tmdb"], "checked": None}
+                elif key not in cache:
+                    cache[key] = {"tmdb": None, "checked": row.get("tmdbCheckedAt")}
     return cache
-
 
 def recently_checked(checked, today: dt.date, days: int) -> bool:
     try:
