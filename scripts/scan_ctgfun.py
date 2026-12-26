@@ -33,8 +33,12 @@ MAX_BYTES = 6 * 1024 * 1024
 
 def norm(value: str) -> str:
     value = urllib.parse.unquote(str(value)).lower()
-    value = "".join(ch for ch in value if not 0x0300 <= ord(ch) <= 0x036F)
-    return "".join(ch for ch in value if __import__("unicodedata").category(ch)[0] in "LMN")
+    chars = []
+    for ch in value:
+        if 0x0300 <= ord(ch) <= 0x036F and chars and "LATIN" in __import__("unicodedata").name(chars[-1], ""):
+            continue
+        chars.append(ch)
+    return "".join(ch for ch in chars if __import__("unicodedata").category(ch)[0] in "LMN")
 
 def clean_title(value: str):
     value = urllib.parse.unquote(value)
