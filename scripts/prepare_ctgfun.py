@@ -56,8 +56,8 @@ def build(data, out, first_seen_path=None):
             raise ValueError("First-seen history must be a JSON object; refusing to reset it.")
     today = datetime.now(timezone.utc).date().isoformat()
     for movie in movies.values():
-        if history_exists and movie["id"] not in history:
-            history[movie["id"]] = today
+        if movie["id"] not in history:
+            history[movie["id"]] = today if history_exists else ""
         movie["addedAt"] = history.get(movie["id"], "")
 
     shows = {}
