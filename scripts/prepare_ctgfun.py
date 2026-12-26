@@ -12,8 +12,12 @@ from pathlib import Path
 
 def norm(value):
     text = unicodedata.normalize("NFKD", str(value or "")).lower()
-    text = "".join(ch for ch in text if not 0x0300 <= ord(ch) <= 0x036F)
-    return "".join(ch for ch in text if unicodedata.category(ch)[0] in "LMN")
+    chars = []
+    for ch in text:
+        if 0x0300 <= ord(ch) <= 0x036F and chars and "LATIN" in unicodedata.name(chars[-1], ""):
+            continue
+        chars.append(ch)
+    return "".join(ch for ch in chars if unicodedata.category(ch)[0] in "LMN")
 
 
 def show_parts(row):
