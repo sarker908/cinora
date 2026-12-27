@@ -95,7 +95,7 @@ def find_override(overrides: dict, key: str, group: dict):
 
 
 def search_movie(client: TmdbClient, group: dict):
-    title = str(group.get("title") or "").strip()
+    title = clean_title(group.get("title"))
     year = parse_year(group.get("year"))
     wanted = {group_key(title, ""), group_key(group.get("title"), "")} - {"|"}
     if not wanted:
