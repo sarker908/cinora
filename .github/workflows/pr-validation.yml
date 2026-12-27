@@ -1,0 +1,36 @@
+name: Validate CTG Fun shelf changes
+
+on:
+  push:
+    branches:
+      - "fix/ctgfun-metadata-seo-history"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Syntax checks
+        run: |
+          node --check assets/js/app.js
+          python -m py_compile scripts/scan_ctgfun.py scripts/prepare_ctgfun.py scripts/enrich_movies_tmdb.py scripts/generate_seo_pages.py
+      - name: Run all workflow self-tests
+        run: |
+          python scripts/scan_ctgfun.py --self-test
+          python scripts/prepare_ctgfun.py --self-test
+          python scripts/enrich_movies_tmdb.py --self-test
+          python scripts/generate_seo_pages.py --self-test
