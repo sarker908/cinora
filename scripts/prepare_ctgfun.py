@@ -69,15 +69,22 @@ def build_genre_indexes(movies, out, updated_at):
     grouped = {name: [] for name in MOVIE_GENRES.values()}
     unclassified = []
     compact_by_id = {}
+    without_genre_count = 0
+    today = datetime.now(timezone.utc).date()
     for movie in movies:
         ids = movie_genre_ids(movie)
         compact = compact_shelf_movie(movie, include_sources=True)
         compact_by_id[compact["id"]] = compact
-        if ids:
-            for genre_id in ids:
-                grouped[MOVIE_GENRES[genre_id]].append(compact)
-        else:
-            unclassified.append(compact)
+        if not ids:
+            without_genre_count += 1
+        release_date = str((movie.get("tmdb") or {}).get("release_date") or
+                           (str(movie.get("year")) + "-01-01" if movie.get("year") else ""))
+        if release_date and release_date[:10] <= today.isoformat():
+            if ids:
+                for genre_id in ids:
+                    grouped[MOVIE_GENRES[genre_id]].append(compact)
+            else:
+                unclassified.append(compact)
 
     def sort_rows(rows):
         return sorted(rows, key=lambda item: (
@@ -113,9 +120,8 @@ def build_genre_indexes(movies, out, updated_at):
         other_pages.append(filename)
         files.append(filename)
 
-    today = datetime.now(timezone.utc).date()
     cutoff = (today - timedelta(days=7)).isoformat()
-    recent = [item for item in compact_by_id.values() if item.get("addedAt") and item["addedAt"][:10] >= cutoff]
+    recent = [item for item in compact_by_id.values() if item.get("addedAt") and cutoff <= item["addedAt"][:10] <= today.isoformat()]
     recent = sorted(recent, key=lambda item: (item.get("addedAt", ""), item.get("title", "").casefold()), reverse=True)
     index = {
         "schemaVersion": 1, "updatedAt": updated_at, "homeLimit": 24, "pageSize": 100,
@@ -124,7 +130,7 @@ def build_genre_indexes(movies, out, updated_at):
         "other": {"name": "Other Movies", "count": len(unclassified),
                   "items": [{key: value for key, value in item.items() if key != "sources"} for item in unclassified[:24]],
                   "pages": other_pages},
-        "stats": {"movies": len(movies), "withoutGenre": len(unclassified)},
+        "stats": {"movies": len(movies), "withoutGenre": without_genre_count},
     }
     (out / "ctgfun-home-index.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return index, files
