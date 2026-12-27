@@ -117,7 +117,7 @@ jobs:
         run: |
           aws s3 sync data/ctgfun/ s3://cinemate-data/ \
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
-            --exclude "*" --include "*.json" \
+            --exclude "*" --include "*.json" --exclude "ctgfun-manifest.json" \
             --content-type "application/json" \
             --cache-control "public, max-age=300, s-maxage=1800" \
             --only-show-errors
