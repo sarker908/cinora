@@ -69,6 +69,8 @@ jobs:
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           mkdir -p previous-movies data
           aws s3 sync s3://cinemate-data/ previous-movies/ --endpoint-url "$ENDPOINT" --exclude "*" --include "ctgfun-movies-*.json" --only-show-errors
+          aws s3 cp s3://cinemate-data/ctgfun-tvshows.json previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
+          aws s3 cp s3://cinemate-data/ctgfun-manifest.json previous-movies/ctgfun-manifest.json --endpoint-url "$ENDPOINT" --only-show-errors
           if aws s3api head-object --bucket cinemate-data --key ctgfun-first-seen.json >/dev/null 2>head.err; then
             aws s3 cp s3://cinemate-data/ctgfun-first-seen.json data/ctgfun-first-seen.json --endpoint-url "$ENDPOINT" --only-show-errors
           elif grep -Eq '404|Not Found|NoSuchKey' head.err; then
@@ -86,6 +88,7 @@ jobs:
           python scripts/scan_ctgfun.py --self-test
           python scripts/prepare_ctgfun.py --self-test
           python scripts/enrich_movies_tmdb.py --self-test
+          python scripts/generate_seo_pages.py --self-test
           python scripts/enrich_movies_tmdb.py --index source/ctgfun-inventory.json --previous previous-movies --deadline-minutes 25
       - name: Normalize and validate chunked inventory
         run: |
@@ -96,6 +99,13 @@ jobs:
           assert d["chunks"]["movies"], "No movie chunks were generated."
           print("Validated chunked CTG Fun catalogue:", d["stats"])
           PY
+          echo "Startup request/data comparison (bytes):"
+          old_chunks=$(find previous-movies -maxdepth 1 -name 'ctgfun-movies-*.json' | wc -l)
+          old_bytes=$(du -cb previous-movies/ctgfun-movies-*.json previous-movies/ctgfun-tvshows.json previous-movies/ctgfun-manifest.json 2>/dev/null | tail -1 | awk '{print $1}')
+          new_bytes=$(($(stat -c%s data/ctgfun/ctgfun-manifest.json)+$(stat -c%s data/ctgfun/ctgfun-home-index.json)))
+          echo "Before: $((old_chunks + 2)) requests; ${old_bytes:-0} bytes (manifest + movie chunks + TV index)"
+          echo "After:  2 requests; $new_bytes bytes (manifest + compact home index)"
+          echo "Movies without TMDB genre: $(python -c 'import json; print(json.load(open("data/ctgfun/ctgfun-manifest.json"))["moviesWithoutGenre"])')"
       - name: Upload first-seen history to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
