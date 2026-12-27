@@ -81,7 +81,7 @@ def build_genre_indexes(movies, out, updated_at):
 
     def sort_rows(rows):
         return sorted(rows, key=lambda item: (
-            str(item.get("tmdb", {}).get("release_date") or str(item.get("year") or "") + "-01-01"),
+            str((item.get("tmdb") or {}).get("release_date") or str(item.get("year") or "") + "-01-01"),
             item.get("title", "").casefold()
         ), reverse=True)
 
