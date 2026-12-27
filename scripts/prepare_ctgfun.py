@@ -6,7 +6,7 @@ import json
 import re
 import sys
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -19,6 +19,115 @@ def norm(value):
         chars.append(ch)
     return "".join(ch for ch in chars if unicodedata.category(ch)[0] in "LMN")
 
+
+
+MOVIE_GENRES = {
+    28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy",
+    80: "Crime", 99: "Documentary", 18: "Drama", 10751: "Family",
+    14: "Fantasy", 36: "History", 27: "Horror", 10402: "Music",
+    9648: "Mystery", 10749: "Romance", 878: "Science Fiction",
+    10770: "TV Movie", 53: "Thriller", 10752: "War", 37: "Western",
+}
+
+
+def movie_genre_ids(movie):
+    tmdb = movie.get("tmdb") if isinstance(movie.get("tmdb"), dict) else {}
+    values = tmdb.get("genre_ids") or [g.get("id") for g in tmdb.get("genres", []) if isinstance(g, dict)]
+    return sorted({int(value) for value in values if str(value).isdigit() and int(value) in MOVIE_GENRES})
+
+
+def compact_shelf_movie(movie, include_sources=False):
+    tmdb = movie.get("tmdb") if isinstance(movie.get("tmdb"), dict) else {}
+    item = {
+        "id": "ctg-" + str(movie["id"]), "title": movie["title"],
+        "year": movie.get("year"), "addedAt": movie.get("addedAt", ""),
+        "source_count": len(movie.get("sources", [])),
+        "tmdb": {
+            "id": tmdb.get("id"), "title": tmdb.get("title") or movie["title"],
+            "release_date": tmdb.get("release_date", ""),
+            "poster_path": tmdb.get("poster_path"), "vote_average": tmdb.get("vote_average", 0),
+            "genre_ids": movie_genre_ids(movie),
+        } if tmdb.get("id") else None,
+    }
+    if include_sources:
+        item["sources"] = [
+            {"id": "ctg-" + str(movie["id"]) + "-" + str(i), "directUrl": row.get("directUrl", ""),
+             "fileName": row.get("fileName", ""), "quality": row.get("quality", ""),
+             "sourceHost": row.get("sourceHost", ""), "provider": "CTG Fun"}
+            for i, row in enumerate(movie.get("sources", [])) if row.get("directUrl")
+        ]
+    return item
+
+
+def slugify(value):
+    slug = re.sub(r"[^a-z0-9]+", "-", str(value).lower()).strip("-")
+    return slug or "other"
+
+
+def build_genre_indexes(movies, out, updated_at):
+    """Write compact home shelves and paged genre catalogues after TMDB enrichment."""
+    grouped = {name: [] for name in MOVIE_GENRES.values()}
+    unclassified = []
+    compact_by_id = {}
+    for movie in movies:
+        ids = movie_genre_ids(movie)
+        compact = compact_shelf_movie(movie, include_sources=True)
+        compact_by_id[compact["id"]] = compact
+        if ids:
+            for genre_id in ids:
+                grouped[MOVIE_GENRES[genre_id]].append(compact)
+        else:
+            unclassified.append(compact)
+
+    def sort_rows(rows):
+        return sorted(rows, key=lambda item: (
+            str(item.get("tmdb", {}).get("release_date") or str(item.get("year") or "") + "-01-01"),
+            item.get("title", "").casefold()
+        ), reverse=True)
+
+    genres = []
+    files = []
+    for name, rows in grouped.items():
+        rows = sort_rows(rows)
+        if not rows:
+            continue
+        slug = slugify(name)
+        pages = []
+        for start in range(0, len(rows), 100):
+            filename = f"ctgfun-genre-{slug}-{start // 100 + 1:04d}.json"
+            (out / filename).write_text(json.dumps(rows[start:start + 100], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            pages.append(filename)
+            files.append(filename)
+        genres.append({
+            "id": next(key for key, value in MOVIE_GENRES.items() if value == name),
+            "name": name, "count": len(rows), "items": [compact_shelf_movie(row, False) for row in []] or [
+                {key: value for key, value in item.items() if key != "sources"} for item in rows[:24]
+            ], "pages": pages,
+        })
+
+    unclassified = sort_rows(unclassified)
+    other_pages = []
+    for start in range(0, len(unclassified), 100):
+        filename = f"ctgfun-genre-other-movies-{start // 100 + 1:04d}.json"
+        (out / filename).write_text(json.dumps(unclassified[start:start + 100], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        other_pages.append(filename)
+        files.append(filename)
+
+    today = datetime.now(timezone.utc).date()
+    cutoff = (today - timedelta(days=7)).isoformat()
+    recent = [item for item in compact_by_id.values() if item.get("addedAt") and item["addedAt"][:10] >= cutoff]
+    recent = sorted(recent, key=lambda item: (item.get("addedAt", ""), item.get("title", "").casefold()), reverse=True)
+    index = {
+        "schemaVersion": 1, "updatedAt": updated_at, "homeLimit": 24, "pageSize": 100,
+        "recentlyAdded": {"count": len(recent), "items": [{key: value for key, value in item.items() if key != "sources"} for item in recent[:10]]},
+        "genres": genres,
+        "other": {"name": "Other Movies", "count": len(unclassified),
+                  "items": [{key: value for key, value in item.items() if key != "sources"} for item in unclassified[:24]],
+                  "pages": other_pages},
+        "stats": {"movies": len(movies), "withoutGenre": len(unclassified)},
+    }
+    (out / "ctgfun-home-index.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return index, files
 
 def show_parts(row):
     stem = Path(row.get("fileName", "")).stem
@@ -104,7 +213,10 @@ def build(data, out, first_seen_path=None):
 
     (out / "ctgfun-tvshows.json").write_text(json.dumps(show_rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     stats = data.get("stats", {})
-    manifest = {"schemaVersion": 2, "source": "CTG Fun", "complete": bool(data.get("complete")), "updatedAt": data.get("updatedAt"), "stats": {"movies": len(movies), "movieFiles": len(movie_rows), "shows": len(shows), "episodes": sum(len(x["episodes"]) for x in shows.values()), "scanErrors": len(data.get("scanErrors", [])), "directoriesScanned": stats.get("directoriesScanned", 0), "directoriesRemaining": stats.get("queuedDirectories", 0)}, "chunks": {"movies": movie_chunks}, "tvShows": "ctgfun-tvshows.json", "showChunks": show_chunks}
+    genre_index, genre_files = build_genre_indexes(list(movies.values()), out, data.get("updatedAt"))
+    manifest = {"schemaVersion": 2, "genreIndex": "ctgfun-home-index.json", "genreFiles": genre_files,
+                "genreCounts": {item["name"]: item["count"] for item in genre_index["genres"]},
+                "moviesWithoutGenre": genre_index["stats"]["withoutGenre"], "source": "CTG Fun", "complete": bool(data.get("complete")), "updatedAt": data.get("updatedAt"), "stats": {"movies": len(movies), "movieFiles": len(movie_rows), "shows": len(shows), "episodes": sum(len(x["episodes"]) for x in shows.values()), "scanErrors": len(data.get("scanErrors", [])), "directoriesScanned": stats.get("directoriesScanned", 0), "directoriesRemaining": stats.get("queuedDirectories", 0)}, "chunks": {"movies": movie_chunks}, "tvShows": "ctgfun-tvshows.json", "showChunks": show_chunks}
     (out / "ctgfun-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     if first_seen_path:
         first_seen_path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,6 +244,14 @@ def self_test():
         build(source, third, root / "history.json")
         rows = json.loads((third / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
         assert next(x for x in rows if x["title"] == "New Movie")["addedAt"]
+        home = json.loads((third / "ctgfun-home-index.json").read_text(encoding="utf-8"))
+        assert home["stats"]["withoutGenre"] == 1, home["stats"]
+        assert home["genres"][0]["items"][0]["tmdb"]["id"] == 9
+        assert home["genres"][0]["count"] == 1
+        assert home["genres"][0]["pages"] and (third / home["genres"][0]["pages"][0]).exists()
+        assert "sources" not in home["genres"][0]["items"][0], "home cards stay compact"
+        page = json.loads((third / home["genres"][0]["pages"][0]).read_text(encoding="utf-8"))
+        assert page[0]["sources"][0]["directUrl"].startswith("https://")
     print("CTG Fun preparation self-tests passed.")
 
 
