@@ -122,7 +122,7 @@ def build_genre_indexes(movies, out, updated_at):
         files.append(filename)
 
     cutoff = (today - timedelta(days=7)).isoformat()
-    recent = [item for item in compact_by_id.values() if item.get("addedAt") and cutoff <= item["addedAt"][:10] <= today.isoformat()]
+    recent = [item for item in compact_by_id.values() if item.get("addedAt") and item.get("tmdb") and item["tmdb"].get("id") and cutoff <= item["addedAt"][:10] <= today.isoformat()]
     recent = sorted(recent, key=lambda item: (item.get("addedAt", ""), item.get("title", "").casefold()), reverse=True)
     index = {
         "schemaVersion": 1, "updatedAt": updated_at, "homeLimit": 24, "pageSize": 100,
