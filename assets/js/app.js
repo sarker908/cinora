@@ -707,7 +707,8 @@ async function loadShelves(){
     shelves.innerHTML=latest+genres+other;
     if(libraryCount)libraryCount.textContent=Number(index.stats?.movies||0).toLocaleString()+" movies"+(mediaIndex?.complete===false?" · scanning…":"");
     if(loadMoreButton)loadMoreButton.hidden=true;
-    observeMovieCards(shelves);
+    // Every genre/recent card already carries baked metadata. Do not queue
+    // per-movie lookups while the compact home index is being displayed.
     return;
   }
   const releasedMovies=mediaMovies.filter(isReleasedMovie);
