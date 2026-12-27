@@ -616,7 +616,7 @@ async function loadTVCatalog(value=""){
   movieGrid.innerHTML='<p class="empty-state">Loading the TV catalogue…</p>';
   await ensureFullCatalogue();
   const q=normalizedTitle(value);tvShows=mediaShows.filter(show=>!q||normalizedTitle(show.title).includes(q));
-  const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.hidden=Boolean(value);
+  if(shelves)shelves.hidden=Boolean(value);
   movieGrid.hidden=!value;
   if(value){movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(""):'<p class="empty-state">No matching TV shows found.</p>';observeTVPosters(movieGrid);}else renderTVShelves();
   if(libraryCount)libraryCount.textContent=tvShows.length.toLocaleString()+" TV shows"+(mediaIndex?.complete===false?"":"");
