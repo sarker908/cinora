@@ -68,6 +68,18 @@ jobs:
         run: |
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           mkdir -p previous-movies data
+          # Reuse the last complete FS Plus metadata snapshot committed in the repo.
+          # These files are read-only input for TMDB metadata only; FS playback URLs
+          # are never copied into the CTG catalogue or exposed by the site.
+          shopt -s nullglob
+          fs_cache=(data/fsplus-movies-*.json)
+          if (("${#fs_cache[@]}" > 0)); then
+            cp "${fs_cache[@]}" previous-movies/
+            echo "Imported ${#fs_cache[@]} FS Plus metadata chunks for reuse."
+          else
+            echo "::error::The preserved FS Plus metadata chunks are missing; refusing to publish an incomplete genre index."
+            exit 1
+          fi
           aws s3 sync s3://cinemate-data/ previous-movies/ --endpoint-url "$ENDPOINT" --exclude "*" --include "ctgfun-movies-*.json" --only-show-errors
           aws s3 cp s3://cinemate-data/ctgfun-tvshows.json previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
           aws s3 cp s3://cinemate-data/ctgfun-manifest.json previous-movies/ctgfun-manifest.json --endpoint-url "$ENDPOINT" --only-show-errors
@@ -85,11 +97,21 @@ jobs:
           TMDB_API_READ_ACCESS_TOKEN: ${{ secrets.TMDB_API_READ_ACCESS_TOKEN }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
+          if [ -z "$TMDB_API_READ_ACCESS_TOKEN" ] && [ -z "$TMDB_API_KEY" ]; then
+            echo "::error::TMDB credentials are required to publish complete genre metadata."
+            exit 1
+          fi
+          fs_cache_count=$(find previous-movies -maxdepth 1 -name 'fsplus-movies-*.json' | wc -l)
+          if [ "$fs_cache_count" -eq 0 ]; then
+            echo "::error::No preserved FS Plus metadata was imported."
+            exit 1
+          fi
+          echo "Using $fs_cache_count preserved FS Plus metadata chunks."
           python scripts/scan_ctgfun.py --self-test
           python scripts/prepare_ctgfun.py --self-test
           python scripts/enrich_movies_tmdb.py --self-test
           python scripts/generate_seo_pages.py --self-test
-          python scripts/enrich_movies_tmdb.py --index source/ctgfun-inventory.json --previous previous-movies --deadline-minutes 25
+          python scripts/enrich_movies_tmdb.py --index source/ctgfun-inventory.json --previous previous-movies --deadline-minutes 25 --max-lookups 100000 --miss-retry-days 3
       - name: Normalize and validate chunked inventory
         run: |
           python scripts/prepare_ctgfun.py source/ctgfun-inventory.json data/ctgfun --first-seen data/ctgfun-first-seen.json
