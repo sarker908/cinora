@@ -119,17 +119,39 @@ def search_movie(client: TmdbClient, group: dict):
     return None
 
 
-def lookup_movie(client: TmdbClient, group: dict, override=None):
-    """Return (compact tmdb or None, method). Raises on auth/transport errors."""
+def has_genre_metadata(tmdb: dict | None) -> bool:
+    """True only when cached TMDB metadata can actually populate a genre shelf."""
+    if not isinstance(tmdb, dict):
+        return False
+    values = tmdb.get("genre_ids") or [
+        item.get("id") for item in tmdb.get("genres", [])
+        if isinstance(item, dict)
+    ]
+    return any(isinstance(value, int) and value in {
+        28, 12, 16, 35, 80, 99, 18, 10751, 14, 36, 27, 10402,
+        9648, 10749, 878, 10770, 53, 10752, 37
+    } for value in values)
+
+
+def lookup_movie(client: TmdbClient, group: dict, override=None, previous_tmdb=None):
+    """Return (compact tmdb or None, method). Repairs cached records missing genre IDs."""
     candidates = []
     if override:
         candidates.append(("override", str(override)))
     if group.get("tmdbId"):
         candidates.append(("folder-id", str(group["tmdbId"])))
+    if isinstance(previous_tmdb, dict) and previous_tmdb.get("id"):
+        candidates.append(("cached-id", str(previous_tmdb["id"])))
+    seen = set()
     for method, tmdb_id in candidates:
+        if tmdb_id in seen:
+            continue
+        seen.add(tmdb_id)
         raw = client.get(f"/movie/{urllib.parse.quote(tmdb_id)}", language="en-US")
         if raw and raw.get("id"):
-            return compact_movie(raw), method
+            compact = compact_movie(raw)
+            if has_genre_metadata(compact):
+                return compact, method
     found = search_movie(client, group)
     return (found, "search") if found else (None, "none")
 
@@ -175,17 +197,21 @@ def enrich(groups, previous, overrides, client, today=None, workers=6, max_looku
            refresh=False, miss_retry_days=14, log=print):
     """Fill row['tmdb'] on every row of each group. Returns a stats dict."""
     today = today or dt.datetime.now(dt.timezone.utc).date()
-    stats = {"reused": 0, "misses-skipped": 0, "folder-id": 0, "override": 0, "search": 0, "none": 0, "errors": 0,
-             "deferred": 0, "stale-kept": 0, "aborted": 0}
+    stats = {"reused": 0, "genre-repair": 0, "misses-skipped": 0, "folder-id": 0, "cached-id": 0, "override": 0,
+             "search": 0, "none": 0, "errors": 0, "deferred": 0, "stale-kept": 0, "aborted": 0}
     pending = []
     for key, group in groups.items():
         forced = find_override(overrides, key, group)
         old = previous.get(key)
         if old and not refresh:
             if old["tmdb"] and (forced is None or old["tmdb"].get("id") == forced):
-                apply_result(group, old["tmdb"])
-                stats["reused"] += 1
-                continue
+                if has_genre_metadata(old["tmdb"]):
+                    apply_result(group, old["tmdb"])
+                    stats["reused"] += 1
+                    continue
+                # Older FS records sometimes have a TMDB ID but no genre_ids.
+                # Re-fetch that exact TMDB ID so genres are restored from /movie/{id}.
+                stats["genre-repair"] += 1
             if old["tmdb"] is None and forced is None and not group["tmdbId"] and recently_checked(old["checked"], today, miss_retry_days):
                 apply_result(group, None, old["checked"])
                 stats["misses-skipped"] += 1
@@ -211,7 +237,8 @@ def enrich(groups, previous, overrides, client, today=None, workers=6, max_looku
         if abort.is_set() or (deadline is not None and time.monotonic() > deadline):
             raise Aborted()
         try:
-            return lookup_movie(client, group, forced)
+            old_tmdb = old.get("tmdb") if old else None
+            return lookup_movie(client, group, forced, old_tmdb)
         except AuthError:
             abort.set()
             raise
@@ -292,7 +319,8 @@ def self_test() -> int:
 
     calls = []
     movies_db = {"/movie/100": {"id": 100, "title": "Folder Movie", "release_date": "2019-05-01", "genres": [{"id": 35, "name": "Comedy"}]},
-                 "/movie/300": {"id": 300, "title": "Override Movie", "release_date": "2000-01-01", "genre_ids": [27]}}
+                 "/movie/300": {"id": 300, "title": "Override Movie", "release_date": "2000-01-01", "genre_ids": [27]},
+                 "/movie/444": {"id": 444, "title": "Genre Repair", "release_date": "2020-01-01", "genres": [{"id": 28, "name": "Action"}]}}
     searches = {
         "Noisy Movie": {"results": [
             {"id": 11, "title": "Noisy Movie", "release_date": "2010-01-01", "genre_ids": [18], "popularity": 99},
@@ -346,6 +374,16 @@ def self_test() -> int:
     assert by_id["r7"].get("tmdb") is None, "unknown id and no title match stays unmatched"
     assert stats["folder-id"] == 1 and stats["override"] == 1 and stats["search"] == 2, stats
     validate_movies(movies)
+
+    # Existing FS metadata without genre_ids must be repaired from its exact TMDB ID.
+    repair_row = row(10, "Genre Repair", 2020)
+    repair_cache = {group_key("Genre Repair", 2020): {
+        "tmdb": {"id": 444, "title": "Genre Repair", "release_date": "2020-01-01"},
+        "checked": None
+    }}
+    repair_stats = enrich(build_groups([repair_row]), repair_cache, {}, make_client(), log=lambda *_: None)
+    assert repair_row["tmdb"]["genre_ids"] == [28], repair_row
+    assert repair_stats["genre-repair"] == 1 and repair_stats["cached-id"] == 1, repair_stats
 
     import tempfile
     today = dt.date(2026, 12, 13)
