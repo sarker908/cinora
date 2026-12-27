@@ -100,7 +100,7 @@ def build_genre_indexes(movies, out, updated_at):
             files.append(filename)
         genres.append({
             "id": next(key for key, value in MOVIE_GENRES.items() if value == name),
-            "name": name, "count": len(rows), "items": [compact_shelf_movie(row, False) for row in []] or [
+            "name": name, "count": len(rows), "items": [
                 {key: value for key, value in item.items() if key != "sources"} for item in rows[:24]
             ], "pages": pages,
         })
@@ -231,7 +231,7 @@ def self_test():
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা"}}], "episodes": []}
+        source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা", "genre_ids": [28]}}], "episodes": []}
         first, second = root / "first", root / "second"
         build(source, first, root / "history.json")
         rows = json.loads((first / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
