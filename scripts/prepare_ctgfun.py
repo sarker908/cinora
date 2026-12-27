@@ -94,7 +94,8 @@ def build_genre_indexes(movies, out, updated_at):
 
     genres = []
     files = []
-    for name, rows in grouped.items():
+    for name in sorted(grouped, key=str.casefold):
+        rows = grouped[name]
         rows = sort_rows(rows)
         if not rows:
             continue
