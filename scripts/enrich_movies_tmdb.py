@@ -410,7 +410,7 @@ def self_test() -> int:
 
     # time limit: stop early and keep previous metadata
     timed = [row(100 + i, f"Movie {i}", 2020) for i in range(20)]
-    old = {group_key("Movie 0", 2020): {"tmdb": {"id": 1, "title": "Movie 0"}, "checked": None}}
+    old = {group_key("Movie 0", 2020): {"tmdb": {"id": 1, "title": "Movie 0", "genre_ids": [18]}, "checked": None}}
     stats4 = enrich(build_groups(timed), old, {}, make_client(), workers=1, deadline=time.monotonic() - 1, log=lambda *_: None)
     assert stats4["aborted"] == 19 and stats4["reused"] == 1, stats4
     # outage: circuit breaker
