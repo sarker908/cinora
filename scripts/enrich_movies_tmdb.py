@@ -233,7 +233,7 @@ def enrich(groups, previous, overrides, client, today=None, workers=6, max_looku
     failures = {"count": 0}
 
     def work(item):
-        _, group, forced, _ = item
+        _, group, forced, old = item
         if abort.is_set() or (deadline is not None and time.monotonic() > deadline):
             raise Aborted()
         try:
@@ -271,7 +271,12 @@ def enrich(groups, previous, overrides, client, today=None, workers=6, max_looku
                         stats["stale-kept"] += 1
                     continue
                 stats[method] += 1
-                apply_result(group, tmdb, None if tmdb else today.isoformat())
+                if tmdb is None and old and old.get("tmdb"):
+                    # A failed genre refresh must not erase a previously usable poster/title.
+                    keep_previous(group, old)
+                    stats["stale-kept"] += 1
+                else:
+                    apply_result(group, tmdb, None if tmdb else today.isoformat())
         except AuthError:
             for future in futures:
                 future.cancel()
