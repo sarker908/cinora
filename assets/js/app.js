@@ -610,6 +610,10 @@ function renderTVShelves(){
   else if(activeTVGenreName)openTVGenreModal(activeTVGenreName);
 }
 async function loadTVCatalog(value=""){
+  const shelves=document.querySelector("#shelvesContainer");
+  if(shelves)shelves.hidden=true;
+  movieGrid.hidden=false;
+  movieGrid.innerHTML='<p class="empty-state">Loading the TV catalogue…</p>';
   await ensureFullCatalogue();
   const q=normalizedTitle(value);tvShows=mediaShows.filter(show=>!q||normalizedTitle(show.title).includes(q));
   const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.hidden=Boolean(value);
