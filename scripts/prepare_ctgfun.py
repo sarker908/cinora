@@ -214,9 +214,11 @@ def build(data, out, first_seen_path=None):
     (out / "ctgfun-tvshows.json").write_text(json.dumps(show_rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     stats = data.get("stats", {})
     genre_index, genre_files = build_genre_indexes(list(movies.values()), out, data.get("updatedAt"))
+    genre_index_bytes = (out / "ctgfun-home-index.json").stat().st_size
+    genre_pages_bytes = sum((out / filename).stat().st_size for filename in genre_files)
     manifest = {"schemaVersion": 2, "genreIndex": "ctgfun-home-index.json", "genreFiles": genre_files,
                 "genreCounts": {item["name"]: item["count"] for item in genre_index["genres"]},
-                "moviesWithoutGenre": genre_index["stats"]["withoutGenre"], "source": "CTG Fun", "complete": bool(data.get("complete")), "updatedAt": data.get("updatedAt"), "stats": {"movies": len(movies), "movieFiles": len(movie_rows), "shows": len(shows), "episodes": sum(len(x["episodes"]) for x in shows.values()), "scanErrors": len(data.get("scanErrors", [])), "directoriesScanned": stats.get("directoriesScanned", 0), "directoriesRemaining": stats.get("queuedDirectories", 0)}, "chunks": {"movies": movie_chunks}, "tvShows": "ctgfun-tvshows.json", "showChunks": show_chunks}
+                "moviesWithoutGenre": genre_index["stats"]["withoutGenre"], "source": "CTG Fun", "complete": bool(data.get("complete")), "updatedAt": data.get("updatedAt"), "stats": {"movies": len(movies), "movieFiles": len(movie_rows), "shows": len(shows), "episodes": sum(len(x["episodes"]) for x in shows.values()), "scanErrors": len(data.get("scanErrors", [])), "directoriesScanned": stats.get("directoriesScanned", 0), "directoriesRemaining": stats.get("queuedDirectories", 0), "genreIndexBytes": genre_index_bytes, "genrePagesBytes": genre_pages_bytes, "genrePageFiles": len(genre_files)}, "chunks": {"movies": movie_chunks}, "tvShows": "ctgfun-tvshows.json", "showChunks": show_chunks}
     (out / "ctgfun-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     if first_seen_path:
         first_seen_path.parent.mkdir(parents=True, exist_ok=True)
