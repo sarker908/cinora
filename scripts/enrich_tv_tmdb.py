@@ -342,14 +342,14 @@ def validate_index(shows):
         assert sid and sid not in seen, f"Duplicate or missing show id: {sid}"
         seen.add(sid)
         tmdb = show.get("tmdb")
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(show.get("tmdbCheckedAt", ""))), f"Missing tmdbCheckedAt for {sid}"
+        assert show.get("tmdbSearchVersion") == TV_SEARCH_VERSION, f"Bad TMDB search cache version for {sid}"
         if tmdb is None:
             continue
         assert isinstance(tmdb, dict) and isinstance(tmdb.get("id"), int) and tmdb["id"] > 0, f"Bad tmdb id for {sid}"
         assert isinstance(tmdb.get("name"), str), f"Bad tmdb name for {sid}"
         assert all(isinstance(i, int) for i in tmdb.get("genre_ids", [])), f"Bad genre_ids for {sid}"
         assert all(isinstance(n, str) and n for n in tmdb.get("genres", [])), f"Bad genres for {sid}"
-        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(show.get("tmdbCheckedAt", ""))), f"Missing tmdbCheckedAt for {sid}"
-        assert show.get("tmdbSearchVersion") == TV_SEARCH_VERSION, f"Bad TMDB search cache version for {sid}"
 
 
 def encode(value) -> bytes:
