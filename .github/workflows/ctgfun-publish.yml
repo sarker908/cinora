@@ -83,7 +83,7 @@ jobs:
           aws s3 sync s3://cinemate-data/ previous-movies/ --endpoint-url "$ENDPOINT" --exclude "*" --include "ctgfun-movies-*.json" --only-show-errors
           aws s3 cp s3://cinemate-data/ctgfun-tvshows.json previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
           aws s3 cp s3://cinemate-data/ctgfun-manifest.json previous-movies/ctgfun-manifest.json --endpoint-url "$ENDPOINT" --only-show-errors
-          if aws s3api head-object --bucket cinemate-data --key ctgfun-first-seen.json >/dev/null 2>head.err; then
+          if aws s3api head-object --bucket cinemate-data --key ctgfun-first-seen.json --endpoint-url "$ENDPOINT" >/dev/null 2>head.err; then
             aws s3 cp s3://cinemate-data/ctgfun-first-seen.json data/ctgfun-first-seen.json --endpoint-url "$ENDPOINT" --only-show-errors
           elif grep -Eq '404|Not Found|NoSuchKey' head.err; then
             echo "No first-seen history exists yet; the current catalogue will be the undated baseline."
