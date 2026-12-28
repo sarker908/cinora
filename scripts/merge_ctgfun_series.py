@@ -88,6 +88,22 @@ def previous_episode_rows(index_path, manifest_path, chunks_dir):
     return rows
 
 
+def previous_movie_rows(directory):
+    rows = []
+    for path in sorted(Path(directory).glob("ctgfun-movies-*.json")):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, list):
+            raise ValueError(f"Previous movie chunk is invalid: {path.name}")
+        for row in payload:
+            if isinstance(row, dict) and row.get("title") and row.get("directUrl"):
+                rows.append(dict(row))
+    return rows
+
+
+def movie_key(row):
+    return norm(row.get("title") or "Unknown movie"), str(row.get("year") or "")
+
+
 def episode_key(row):
     title = clean_show_group_title(row.get("showTitle") or row.get("title") or "Unknown series")
     year = row.get("showYear") or row.get("year") or ""
@@ -97,52 +113,87 @@ def episode_key(row):
     return norm(title), str(year), season, number, fallback
 
 
-def merge(movie_path, series_path, previous_index, previous_manifest, previous_chunks, output):
+def merge(movie_path, series_path, previous_movie_dir, previous_index, previous_manifest, previous_chunks, output):
     movies = read_json(movie_path)
     if not isinstance(movies, dict) or not isinstance(movies.get("movies"), list):
         raise ValueError("Movie inventory is missing or invalid; refusing to publish.")
     series = read_json(series_path, None)
     series_present = isinstance(series, dict) and isinstance(series.get("episodes"), list)
-    previous_rows = previous_episode_rows(previous_index, previous_manifest, previous_chunks)
-    current_rows = series.get("episodes", []) if series_present else []
-    complete = bool(series_present and series.get("complete") and not series.get("scanErrors")
-                    and not (series.get("stats") or {}).get("queuedDirectories", 0))
-    if complete and previous_rows and not current_rows:
+
+    current_movie_rows = movies.get("movies", [])
+    old_movie_rows = previous_movie_rows(previous_movie_dir)
+    movie_stats_in = movies.get("stats") or {}
+    movie_complete = bool(movies.get("complete") and not movies.get("scanErrors")
+                          and not movie_stats_in.get("queuedDirectories", 0))
+    if movie_complete and old_movie_rows and not current_movie_rows:
+        raise ValueError("Movie scan claims complete but returned zero files; refusing destructive replacement.")
+    selected_movies = current_movie_rows if movie_complete else current_movie_rows + old_movie_rows
+    movie_groups = {}
+    for row in selected_movies:
+        if not isinstance(row, dict) or not row.get("directUrl"):
+            continue
+        bucket = movie_groups.setdefault(movie_key(row), {})
+        bucket.setdefault(str(row["directUrl"]), row)
+    movie_rows = []
+    for key in sorted(movie_groups):
+        movie_rows.extend(movie_groups[key].values())
+
+    old_episode_rows = previous_episode_rows(previous_index, previous_manifest, previous_chunks)
+    current_episode_rows = series.get("episodes", []) if series_present else []
+    series_complete = bool(series_present and series.get("complete") and not series.get("scanErrors")
+                           and not (series.get("stats") or {}).get("queuedDirectories", 0))
+    if series_complete and old_episode_rows and not current_episode_rows:
         raise ValueError("Series scan claims complete but returned zero episodes; refusing destructive replacement.")
 
-    selected = current_rows if complete else previous_rows + current_rows
-    grouped = {}
-    for row in selected:
+    selected_episodes = current_episode_rows if series_complete else old_episode_rows + current_episode_rows
+    episode_groups = {}
+    for row in selected_episodes:
         if not isinstance(row, dict) or not row.get("directUrl"):
             continue
         key = episode_key(row)
-        bucket = grouped.setdefault(key, {})
+        bucket = episode_groups.setdefault(key, {})
         bucket.setdefault(str(row["directUrl"]), row)
-    episodes = []
-    for key in sorted(grouped):
-        episodes.extend(grouped[key].values())
+    episode_rows = []
+    for key in sorted(episode_groups):
+        episode_rows.extend(episode_groups[key].values())
 
     merged = dict(movies)
-    merged["episodes"] = episodes
-    movie_complete = bool(movies.get("complete"))
-    merged["complete"] = movie_complete and complete
-    movie_stats = dict(movies.get("stats") or {})
-    movie_stats.update({
-        "seriesScanComplete": complete,
+    merged["movies"] = movie_rows
+    merged["episodes"] = episode_rows
+    merged["complete"] = movie_complete and series_complete
+    stats = dict(movie_stats_in)
+    stats.update({
+        "movieScanComplete": movie_complete,
+        "movieInventoryFiles": len(current_movie_rows),
+        "preservedPreviousMovieFiles": len(old_movie_rows) if not movie_complete else 0,
+        "mergedMovieFiles": len(movie_rows),
+        "uniqueMovies": len(movie_groups),
+        "seriesScanComplete": series_complete,
         "seriesInventoryPresent": series_present,
-        "seriesEpisodeFiles": len(current_rows),
-        "preservedPreviousEpisodeFiles": len(previous_rows) if not complete else 0,
-        "mergedEpisodeFiles": len(episodes),
-        "uniqueSeriesEpisodes": len(grouped),
+        "seriesEpisodeFiles": len(current_episode_rows),
+        "preservedPreviousEpisodeFiles": len(old_episode_rows) if not series_complete else 0,
+        "mergedEpisodeFiles": len(episode_rows),
+        "uniqueSeriesEpisodes": len(episode_groups),
     })
-    merged["stats"] = movie_stats
+    merged["stats"] = stats
     merged["seriesScanErrors"] = (series.get("scanErrors") or []) if series_present else [{"url": "series-scan", "error": "series inventory artifact unavailable"}]
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     Path(output).write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({"seriesInventoryPresent": series_present, "seriesScanComplete": complete,
-                      "currentEpisodeFiles": len(current_rows), "preservedPreviousEpisodeFiles": len(previous_rows) if not complete else 0,
-                      "mergedEpisodeFiles": len(episodes), "uniqueEpisodes": len(grouped),
-                      "movieFiles": len(merged.get("movies", []))}, ensure_ascii=False))
+    print(json.dumps({
+        "movieScanComplete": movie_complete,
+        "currentMovieFiles": len(current_movie_rows),
+        "preservedPreviousMovieFiles": len(old_movie_rows) if not movie_complete else 0,
+        "mergedMovieFiles": len(movie_rows),
+        "uniqueMovies": len(movie_groups),
+        "seriesInventoryPresent": series_present,
+        "seriesScanComplete": series_complete,
+        "currentEpisodeFiles": len(current_episode_rows),
+        "preservedPreviousEpisodeFiles": len(old_episode_rows) if not series_complete else 0,
+        "mergedEpisodeFiles": len(episode_rows),
+        "uniqueEpisodes": len(episode_groups),
+    }, ensure_ascii=False))
+
+
 
 
 def self_test():
