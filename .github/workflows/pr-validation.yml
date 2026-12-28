@@ -11,6 +11,7 @@ on:
       - "fix/preserve-tmdb-search-version"
       - "fix/ctgfun-sdtv-werip-release-tags"
       - "fix/ctgfun-dvd-rip-release-tag"
+      - "feat/ctgfun-series-pipeline"
 
 permissions:
   contents: read
@@ -35,12 +36,14 @@ jobs:
       - name: Syntax checks
         run: |
           node --check assets/js/app.js
-          python -m py_compile scripts/scan_ctgfun.py scripts/prepare_ctgfun.py scripts/enrich_movies_tmdb.py scripts/generate_seo_pages.py
+          python -m py_compile scripts/scan_ctgfun.py scripts/prepare_ctgfun.py scripts/enrich_movies_tmdb.py scripts/enrich_tv_tmdb.py scripts/merge_ctgfun_series.py scripts/generate_seo_pages.py
       - name: Run all workflow self-tests
         run: |
           python scripts/scan_ctgfun.py --self-test
           python scripts/prepare_ctgfun.py --self-test
           python scripts/enrich_movies_tmdb.py --self-test
+          python scripts/enrich_tv_tmdb.py --self-test
+          python scripts/merge_ctgfun_series.py --self-test
           python scripts/generate_seo_pages.py --self-test
 # Also validates the restored full-chunk startup path.
 # Keep release-tag cleanup regression checks on this branch.
