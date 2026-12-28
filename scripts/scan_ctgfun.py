@@ -168,34 +168,38 @@ def save_checkpoint(path, queue, seen, files, errors, last_dir):
 
 def scan(output: Path, checkpoint: Path, movies_only: bool = False, series_only: bool = False):
     started = time.monotonic()
+    if movies_only and series_only:
+        raise ValueError("--movies-only and --series-only cannot be used together")
     if checkpoint.exists():
         state = json.loads(checkpoint.read_text(encoding="utf-8"))
-        queue = state["queue"]
-        if movies_only:
-            queue = [url for url in queue if not is_series_directory(url)]
-        seen = set(state["seen"])
-        files = state["files"]
-        if movies_only and series_only:
-            raise ValueError("--movies-only and --series-only cannot be used together")
-        if movies_only:
-            files = {url: row for url, row in files.items() if row.get("kind") == "movie"}
-        elif series_only:
-            files = {url: row for url, row in files.items() if row.get("kind") == "episode"}
-        # Migrate stored IDs after switching to Unicode-aware title normalization.
-        for record in files.values():
-            if record.get("kind") == "movie":
-                key = norm(record.get("title", "")) + ":" + str(record.get("year") or "")
-                record["id"] = hashlib.sha1(("movie:" + key).encode()).hexdigest()[:16]
-            elif record.get("kind") == "episode":
-                key = norm(record.get("showTitle", "")) + ":" + str(record.get("showYear") or "")
-                record["showId"] = hashlib.sha1(("show:" + key).encode()).hexdigest()[:16]
-        errors = state["errors"]
-        last_dir = state.get("lastScannedDirectory")
-        print(json.dumps({"resumed": True, "lastScannedDirectory": last_dir,
-                          "directoriesScanned": len(seen), "queued": len(queue)}), flush=True)
+        if state.get("queue"):
+            queue = state["queue"]
+            if movies_only:
+                queue = [url for url in queue if not is_series_directory(url)]
+            seen = set(state["seen"])
+            files = state["files"]
+            if movies_only:
+                files = {url: row for url, row in files.items() if row.get("kind") == "movie"}
+            elif series_only:
+                files = {url: row for url, row in files.items() if row.get("kind") == "episode"}
+            # Migrate stored IDs after switching to Unicode-aware title normalization.
+            for record in files.values():
+                if record.get("kind") == "movie":
+                    key = norm(record.get("title", "")) + ":" + str(record.get("year") or "")
+                    record["id"] = hashlib.sha1(("movie:" + key).encode()).hexdigest()[:16]
+                elif record.get("kind") == "episode":
+                    key = norm(record.get("showTitle", "")) + ":" + str(record.get("showYear") or "")
+                    record["showId"] = hashlib.sha1(("show:" + key).encode()).hexdigest()[:16]
+            errors = state["errors"]
+            last_dir = state.get("lastScannedDirectory")
+            print(json.dumps({"resumed": True, "lastScannedDirectory": last_dir,
+                              "directoriesScanned": len(seen), "queued": len(queue)}), flush=True)
+        else:
+            # A completed sweep remains on disk as an audit checkpoint. Start a new
+            # sweep on the next scheduled run instead of silently doing zero work.
+            queue, seen, files, errors, last_dir = list(ROOTS), set(), {}, [], None
+            print(json.dumps({"resumed": False, "newSweep": True}), flush=True)
     else:
-        if movies_only and series_only:
-            raise ValueError("--movies-only and --series-only cannot be used together")
         queue, seen, files, errors, last_dir = list(ROOTS), set(), {}, [], None
     while queue:
         if time.monotonic() - started >= MAX_SECONDS:
