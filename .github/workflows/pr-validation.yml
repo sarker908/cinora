@@ -1,6 +1,8 @@
 name: Validate CTG Fun shelf changes
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches:
       - "fix/ctgfun-metadata-seo-history"
