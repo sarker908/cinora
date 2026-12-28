@@ -8,6 +8,7 @@ on:
       - "fix/ctgfun-empty-tmdb-genres"
       - "fix/ctgfun-tmdb-release-tag-cleanup"
       - "fix/ctgfun-tmdb-release-tag-cleanup-v3"
+      - "fix/preserve-tmdb-search-version"
 
 permissions:
   contents: read
@@ -41,3 +42,4 @@ jobs:
           python scripts/generate_seo_pages.py --self-test
 # Also validates the restored full-chunk startup path.
 # Keep release-tag cleanup regression checks on this branch.
+# Revalidate after isolating the cache-version test fixture.

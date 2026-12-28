@@ -195,7 +195,7 @@ def build(data, out, first_seen_path=None):
             url = source.get("directUrl")
             if url and url not in seen:
                 seen.add(url)
-                movie_rows.append({"id": movie["id"], "title": movie["title"], "year": movie["year"], "addedAt": movie["addedAt"], "tmdb": movie.get("tmdb"), "tmdbCheckedAt": source.get("tmdbCheckedAt"), **{k: source.get(k) for k in ("directUrl", "fileName", "sourceHost", "extension", "quality", "sourceDirectory")}})
+                movie_rows.append({"id": movie["id"], "title": movie["title"], "year": movie["year"], "addedAt": movie["addedAt"], "tmdb": movie.get("tmdb"), "tmdbCheckedAt": source.get("tmdbCheckedAt"), "tmdbSearchVersion": source.get("tmdbSearchVersion"), **{k: source.get(k) for k in ("directUrl", "fileName", "sourceHost", "extension", "quality", "sourceDirectory")}})
     movie_rows.sort(key=lambda x: (x["title"].casefold(), x.get("year") or 0, x.get("fileName") or ""))
     movie_chunks = []
     for start in range(0, len(movie_rows), 1000):
@@ -243,6 +243,13 @@ def self_test():
         build(source, first, root / "history.json")
         rows = json.loads((first / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
         assert rows[0]["addedAt"] == "" and rows[0]["tmdb"]["id"] == 9
+        cache_source = {"complete": True, "stats": {}, "movies": [{"title": "Unmatched Cache", "year": 2025, "directUrl": "https://movie.ctgfun.com/cache.mp4", "tmdb": None, "tmdbCheckedAt": "2026-12-28", "tmdbSearchVersion": 3}], "episodes": []}
+        cache_out = root / "cache-version"
+        build(cache_source, cache_out)
+        cache_rows = json.loads((cache_out / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        cached_miss = next(x for x in cache_rows if x["title"] == "Unmatched Cache")
+        assert cached_miss["tmdb"] is None and cached_miss["tmdbSearchVersion"] == 3
+        assert cached_miss["tmdbCheckedAt"] == "2026-12-28"
         build(source, second, root / "history.json")
         rows = json.loads((second / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
         assert rows[0]["addedAt"] == ""
