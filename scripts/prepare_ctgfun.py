@@ -189,7 +189,7 @@ def build(data, out, first_seen_path=None):
             continue
         title, year, season, number = show_parts(row)
         key = norm(title) + "|" + str(year or "")
-        show_id = hashlib.sha1(("show:" + norm(title) + ":" + str(year or "")).encode()).hexdigest()[:16]
+        show_id = hashlib.sha1(("show:" + key).encode()).hexdigest()[:16]
         show = shows.setdefault(key, {
             "id": show_id, "title": title, "year": year, "episodes": {},
             "tmdb": row.get("tmdb"), "tmdbId": row.get("tmdbId") or "",
@@ -328,7 +328,7 @@ def self_test():
         build(series_source, series_out)
         tv_rows = json.loads((series_out / "ctgfun-tvshows.json").read_text(encoding="utf-8"))
         assert len(tv_rows) == 1 and tv_rows[0]["episodeCount"] == 2
-        assert tv_rows[0]["id"] == hashlib.sha1(("show:" + norm("Dark") + ":2017").encode()).hexdigest()[:16]
+        assert tv_rows[0]["id"] == hashlib.sha1(("show:" + norm("Dark") + "|2017").encode()).hexdigest()[:16]
         series_manifest = json.loads((series_out / "ctgfun-manifest.json").read_text(encoding="utf-8"))
         episode_chunk = json.loads((series_out / series_manifest["showChunks"][tv_rows[0]["id"]][0]).read_text(encoding="utf-8"))
         grouped = episode_chunk[tv_rows[0]["id"]]
