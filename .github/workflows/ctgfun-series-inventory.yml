@@ -1,0 +1,80 @@
+name: CTG Fun series inventory
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/scan_ctgfun.py"
+      - ".github/workflows/ctgfun-series-inventory.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ctgfun-series-inventory
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore series-only checkpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: .ctgfun-series-state
+          key: ctgfun-series-state-${{ github.run_id }}
+          restore-keys: |
+            ctgfun-series-state-
+
+      - name: Run scanner self-tests
+        run: python scripts/scan_ctgfun.py --self-test
+
+      - name: Scan CTG Fun series only
+        id: scan
+        continue-on-error: true
+        run: |
+          python scripts/scan_ctgfun.py \
+            --series-only \
+            --output data/ctgfun-series-inventory.json \
+            --checkpoint .ctgfun-series-state/checkpoint.json
+
+      - name: Upload series inventory and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctgfun-series-inventory
+          path: data/ctgfun-series-inventory.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Save series-only checkpoint
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ctgfun-series-state
+          key: ctgfun-series-state-${{ github.run_id }}
+
+      - name: Report scan outcome
+        if: always()
+        run: |
+          if [ "${{ steps.scan.outcome }}" = "success" ]; then
+            echo "CTG Fun series inventory scan completed."
+          else
+            echo "CTG Fun series inventory is partial. Its separate checkpoint is retained for the next run."
+          fi
