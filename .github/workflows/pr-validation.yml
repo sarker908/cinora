@@ -6,6 +6,7 @@ on:
       - "fix/ctgfun-metadata-seo-history"
       - "fix/ctgfun-full-chunk-loading"
       - "fix/ctgfun-empty-tmdb-genres"
+      - "fix/ctgfun-tmdb-release-tag-cleanup"
 
 permissions:
   contents: read
@@ -38,3 +39,4 @@ jobs:
           python scripts/enrich_movies_tmdb.py --self-test
           python scripts/generate_seo_pages.py --self-test
 # Also validates the restored full-chunk startup path.
+# Keep release-tag cleanup regression checks on this branch.

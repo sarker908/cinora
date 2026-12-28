@@ -36,7 +36,7 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from enrich_tv_tmdb import AuthError, Aborted, TmdbClient, clean_title, norm, parse_year  # noqa: E402  (shared helpers)
+from enrich_tv_tmdb import AuthError, Aborted, TmdbClient, norm, parse_year  # noqa: E402  (shared helpers)
 
 DEFAULT_API_BASE = "https://api.themoviedb.org/3"
 FOLDER_ID = re.compile(r"\[tmdb(?:id)?-(\d+)\]", re.IGNORECASE)
@@ -51,6 +51,74 @@ def group_key(title, year) -> str:
             continue
         chars.append(ch)
     return "".join(ch for ch in chars if unicodedata.category(ch)[0] in "LMN") + "|" + str(year or "")
+
+
+MOVIE_SEARCH_CLEANUP_VERSION = 2
+
+_MOVIE_LANGUAGE_TAGS = (
+    "hindi|punjabi|arabic|english|bangla|bengali|tamil|telugu|malayalam|kannada|urdu|"
+    "korean|japanese|chinese|gujarati|marathi|bhojpuri|nepali|sinhala|french|spanish|"
+    "german|russian|thai|indonesian|turkish|persian|pashto|portuguese|danish|swedish|"
+    "norwegian|polish|italian|dutch|vietnamese|hebrew|greek|cantonese|mandarin|"
+    "ukrainian|romanian|hungarian|czech|finnish|swahili|icelandic"
+)
+_MOVIE_LANGUAGE_TAIL = re.compile(
+    rf"(?:^|[\s._-])(?:{_MOVIE_LANGUAGE_TAGS})\s*$", re.IGNORECASE
+)
+_MOVIE_RELEASE_TAIL = re.compile(
+    r"(?:^|[\s._-])(?:"
+    r"dual[ ._-]?audio|multi[ ._-]?audio|hindi[ ._-]?dubbed|"
+    r"web[ ._-]?dl|web[ ._-]?rip|web[ ._-]?hd|blu[ ._-]?ray|brrip|"
+    r"hdrip|dvdrip|hdcam|hdts|hdtv|pre[ ._-]?dvd|predvd|"
+    r"2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
+    r"x264|x265|h264|h265|hevc|av1|"
+    r"esubs?|ensubbed|engsubs?|subbed|dubbed|"
+    r"aac|ac3|eac3|ddp(?:5[ ._-]?1)?|dts(?:hd)?|atmos|"
+    r"proper|repack|remux"
+    r")\s*$",
+    re.IGNORECASE,
+)
+_MOVIE_RELEASE_CONTEXT = re.compile(
+    r"\b(?:2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
+    r"web[ ._-]?(?:dl|rip|hd)|blu[ ._-]?ray|brrip|hdrip|dvdrip|hdcam|hdts|"
+    r"pre[ ._-]?dvd|predvd|x264|x265|h264|h265|hevc|av1|"
+    r"dual[ ._-]?audio|multi[ ._-]?audio|esubs?|ensubbed|engsubs?|"
+    r"aac|ac3|eac3|ddp|dts|atmos)\b",
+    re.IGNORECASE,
+)
+
+
+def clean_movie_search_title(group: dict) -> str:
+    """Remove clear trailing release tags from the TMDB query, never from catalogue titles."""
+    original = re.sub(r"\s+", " ", str(group.get("title") or "")).strip()
+    text = re.sub(r"\s*(?:\((?:19|20)\d{2}\)|\[(?:19|20)\d{2}\])\s*$", "", original).strip()
+    rows = group.get("rows") or []
+    first_row = rows[0] if rows and isinstance(rows[0], dict) else {}
+    release_context = bool(_MOVIE_RELEASE_CONTEXT.search(" ".join(
+        str(first_row.get(key) or "") for key in ("fileName", "sourceDirectory", "directUrl")
+    )))
+
+    for _ in range(16):
+        release_match = _MOVIE_RELEASE_TAIL.search(text)
+        if release_match:
+            text = text[:release_match.start()].rstrip(" ._-")
+            continue
+
+        # A single trailing language is ambiguous without release context.
+        # Consecutive language labels (e.g. "Hindi Arabic") are release tags.
+        probe = text
+        language_count = 0
+        while True:
+            language_match = _MOVIE_LANGUAGE_TAIL.search(probe)
+            if not language_match:
+                break
+            language_count += 1
+            probe = probe[:language_match.start()].rstrip(" ._-")
+        if language_count >= 2 or (language_count == 1 and release_context):
+            text = probe
+            continue
+        break
+    return text or original
 
 
 def compact_movie(raw: dict) -> dict:
@@ -95,7 +163,7 @@ def find_override(overrides: dict, key: str, group: dict):
 
 
 def search_movie(client: TmdbClient, group: dict):
-    title = clean_title(group.get("title"))
+    title = clean_movie_search_title(group)
     year = parse_year(group.get("year"))
     wanted = {group_key(title, ""), group_key(group.get("title"), "")} - {"|"}
     if not wanted:
@@ -180,7 +248,7 @@ def load_previous(directory) -> dict:
                 if isinstance(row["tmdb"], dict):
                     cache[key] = {"tmdb": row["tmdb"], "checked": None}
                 elif key not in cache:
-                    cache[key] = {"tmdb": None, "checked": row.get("tmdbCheckedAt")}
+                    cache[key] = {"tmdb": None, "checked": row.get("tmdbCheckedAt"), "searchVersion": row.get("tmdbSearchVersion")}
     return cache
 
 def recently_checked(checked, today: dt.date, days: int) -> bool:
@@ -195,6 +263,9 @@ def apply_result(group: dict, tmdb, checked=None):
         row["tmdb"] = tmdb
         if tmdb is None and checked:
             row["tmdbCheckedAt"] = checked
+            row["tmdbSearchVersion"] = MOVIE_SEARCH_CLEANUP_VERSION
+        elif tmdb is not None:
+            row.pop("tmdbSearchVersion", None)
 
 
 def enrich(groups, previous, overrides, client, today=None, workers=6, max_lookups=25000, error_limit=25, deadline=None,
@@ -216,7 +287,8 @@ def enrich(groups, previous, overrides, client, today=None, workers=6, max_looku
                 # Older FS records sometimes have a TMDB ID but no genre_ids.
                 # Re-fetch that exact TMDB ID so genres are restored from /movie/{id}.
                 stats["genre-repair"] += 1
-            if old["tmdb"] is None and forced is None and not group["tmdbId"] and recently_checked(old["checked"], today, miss_retry_days):
+            if (old["tmdb"] is None and old.get("searchVersion") == MOVIE_SEARCH_CLEANUP_VERSION
+                    and forced is None and not group["tmdbId"] and recently_checked(old["checked"], today, miss_retry_days)):
                 apply_result(group, None, old["checked"])
                 stats["misses-skipped"] += 1
                 continue
@@ -224,7 +296,14 @@ def enrich(groups, previous, overrides, client, today=None, workers=6, max_looku
 
     def keep_previous(group, old):
         if old:
-            apply_result(group, old["tmdb"], old["checked"])
+            for row in group["rows"]:
+                row["tmdb"] = old["tmdb"]
+                if old.get("checked"):
+                    row["tmdbCheckedAt"] = old["checked"]
+                if old.get("searchVersion") is not None:
+                    row["tmdbSearchVersion"] = old["searchVersion"]
+                else:
+                    row.pop("tmdbSearchVersion", None)
 
     if len(pending) > max_lookups:
         for key, group, _, old in pending[max_lookups:]:
@@ -321,12 +400,25 @@ def read_json(path: Path, default):
 def self_test() -> int:
     """Offline checks with a fake TMDB. No network, no credentials."""
     assert group_key("Amélie", 2001) == "amelie|2001" and group_key("#Alive", 2020) == "alive|2020" and group_key("", "") == "|"
+    noisy_release = {"title": "7 Dogs Hindi Arabic", "year": 2026,
+                     "rows": [{"fileName": "7 Dogs (2026) Hindi Arabic 1080p WEBRip x264 ESub.mp4"}]}
+    punjabi_release = {"title": "70 Syaal Punjabi", "year": 2026,
+                       "rows": [{"fileName": "70 Syaal (2026) Punjabi 1080p HDTS x264.mp4"}]}
+    english_title = {"title": "The English Patient", "year": 1996,
+                     "rows": [{"fileName": "The English Patient (1996) 1080p BluRay.mp4"}]}
+    assert clean_movie_search_title(noisy_release) == "7 Dogs"
+    assert clean_movie_search_title(punjabi_release) == "70 Syaal"
+    assert clean_movie_search_title(english_title) == "The English Patient"
+    ambiguous_english = {"title": "The English", "year": 2020, "rows": [{"fileName": "The English (2020).mp4"}]}
+    assert clean_movie_search_title(ambiguous_english) == "The English"
+    assert noisy_release["title"] == "7 Dogs Hindi Arabic", "cleanup must not mutate catalogue titles"
     full = compact_movie({"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 7.9876,
                           "genre_ids": [28, 80], "overview": "dropped", "popularity": 50})
     assert full == {"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 8.0, "genre_ids": [28, 80]}, full
     assert compact_movie({"id": 3, "title": "X", "genres": [{"id": 18, "name": "Drama"}]})["genre_ids"] == [18]
 
     calls = []
+    search_queries = []
     movies_db = {"/movie/100": {"id": 100, "title": "Folder Movie", "release_date": "2019-05-01", "genres": [{"id": 35, "name": "Comedy"}]},
                  "/movie/300": {"id": 300, "title": "Override Movie", "release_date": "2000-01-01", "genre_ids": [27]},
                  "/movie/444": {"id": 444, "title": "Genre Repair", "release_date": "2020-01-01", "genres": [{"id": 28, "name": "Action"}]}}
@@ -337,6 +429,8 @@ def self_test() -> int:
             {"id": 13, "title": "Noisy Movie", "release_date": "2020-12-31", "genre_ids": [12], "popularity": 50}]},
         "Late Result": {"results": []},
         "Unknown Thing": {"results": [{"id": 21, "title": "Something Else", "release_date": "2021-01-01", "genre_ids": [18]}]},
+        "7 Dogs": {"results": [{"id": 71, "title": "7 Dogs", "release_date": "2026-01-01", "genre_ids": [18]}]},
+        "70 Syaal": {"results": [{"id": 72, "title": "70 Syaal", "release_date": "2026-01-01", "genre_ids": [18]}]},
     }
 
     def fake_fetch(url, headers):
@@ -348,6 +442,7 @@ def self_test() -> int:
             return (200, json.dumps(body).encode(), {}) if body else (404, b"{}", {})
         if parsed.path == "/3/search/movie":
             title, year = query["query"][0], query.get("year", [None])[0]
+            search_queries.append(title)
             body = searches.get(title, {"results": []})
             if title == "Late Result" and year is None:  # only found without the year filter
                 body = {"results": [{"id": 31, "title": "Late Result", "release_date": "2018-06-01", "genre_ids": [53], "popularity": 1}]}
@@ -359,6 +454,13 @@ def self_test() -> int:
 
     def row(i, title, year, directory=""):
         return {"id": f"r{i}", "title": title, "year": year, "directUrl": f"https://h/{i}.mp4", "sourceDirectory": directory}
+
+    assert search_movie(make_client(), noisy_release)["id"] == 71
+    assert search_queries[-1] == "7 Dogs", search_queries
+    assert search_movie(make_client(), punjabi_release)["id"] == 72
+    assert search_queries[-1] == "70 Syaal", search_queries
+    assert search_movie(make_client(), english_title) is None
+    assert search_queries[-1] == "The English Patient", search_queries
 
     movies = [
         row(1, "Folder Movie", 2019, "Movies/Asian/2019/Folder Movie (2019) [tmdb-100]"),
@@ -397,19 +499,29 @@ def self_test() -> int:
     import tempfile
     today = dt.date(2026, 12, 13)
     with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "fsplus-movies-0001.json").write_text(json.dumps(movies), encoding="utf-8")
+        legacy_rows = [{k: v for k, v in row.items() if k != "tmdbSearchVersion"} for row in movies]
+        (Path(tmp) / "fsplus-movies-0001.json").write_text(json.dumps(legacy_rows), encoding="utf-8")
         cache = load_previous(tmp)
     assert sum(1 for v in cache.values() if v["tmdb"]) == 4 and sum(1 for v in cache.values() if v["tmdb"] is None) == 4, cache
     assert all(r.get("tmdb") is None and r.get("tmdbCheckedAt") for r in movies if r["id"] in ("r5", "r7", "r8", "r9")), "misses are recorded"
-    fresh = [{k: v for k, v in r.items() if k not in ("tmdb", "tmdbCheckedAt")} for r in movies]
+    fresh = [{k: v for k, v in r.items() if k not in ("tmdb", "tmdbCheckedAt", "tmdbSearchVersion")} for r in movies]
     before = len(calls)
     stats2 = enrich(build_groups(fresh), cache, {"Mystery Title (2000)": 300}, make_client(), today=today + dt.timedelta(days=3), log=lambda *_: None)
-    assert stats2["reused"] == 4 and stats2["misses-skipped"] == 3, stats2
-    assert len(calls) - before == 3, ("only the movie with a folder id is retried", len(calls) - before)
+    assert stats2["reused"] == 4 and stats2["misses-skipped"] == 0, stats2
+    assert len(calls) - before >= 5, ("legacy misses must be retried with the new cleaner", len(calls) - before)
+
+    # Once a miss has been retried with this cleanup version, the normal retry
+    # interval applies again. A folder-ID miss is always looked up again.
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "ctgfun-movies-0001.json").write_text(json.dumps(fresh), encoding="utf-8")
+        current_cache = load_previous(tmp)
     before = len(calls)
-    stats2b = enrich(build_groups([dict(r) for r in fresh]), cache, {"Mystery Title (2000)": 300}, make_client(), today=today + dt.timedelta(days=20), log=lambda *_: None)
-    assert stats2b["reused"] == 4 and stats2b["misses-skipped"] == 0 and len(calls) - before >= 8, (stats2b, len(calls) - before)
-    stats3 = enrich(build_groups([dict(r) for r in fresh]), cache, {}, make_client(), today=today, refresh=True, log=lambda *_: None)
+    stats2b = enrich(build_groups([dict(r) for r in fresh]), current_cache, {"Mystery Title (2000)": 300},
+                     make_client(), today=today + dt.timedelta(days=4), log=lambda *_: None)
+    assert stats2b["reused"] == 4 and stats2b["misses-skipped"] == 3, stats2b
+    assert len(calls) - before >= 1, ("folder-ID misses remain eligible for retry", len(calls) - before)
+    stats3 = enrich(build_groups([dict(r) for r in fresh]), current_cache, {}, make_client(), today=today,
+                    refresh=True, log=lambda *_: None)
     assert stats3["reused"] == 0, "--refresh looks everything up again"
 
     # time limit: stop early and keep previous metadata
