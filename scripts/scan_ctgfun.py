@@ -166,7 +166,7 @@ def save_checkpoint(path, queue, seen, files, errors, last_dir):
     }, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
 
-def scan(output: Path, checkpoint: Path, movies_only: bool = False):
+def scan(output: Path, checkpoint: Path, movies_only: bool = False, series_only: bool = False):
     started = time.monotonic()
     if checkpoint.exists():
         state = json.loads(checkpoint.read_text(encoding="utf-8"))
@@ -175,6 +175,12 @@ def scan(output: Path, checkpoint: Path, movies_only: bool = False):
             queue = [url for url in queue if not is_series_directory(url)]
         seen = set(state["seen"])
         files = state["files"]
+        if movies_only and series_only:
+            raise ValueError("--movies-only and --series-only cannot be used together")
+        if movies_only:
+            files = {url: row for url, row in files.items() if row.get("kind") == "movie"}
+        elif series_only:
+            files = {url: row for url, row in files.items() if row.get("kind") == "episode"}
         # Migrate stored IDs after switching to Unicode-aware title normalization.
         for record in files.values():
             if record.get("kind") == "movie":
@@ -188,6 +194,8 @@ def scan(output: Path, checkpoint: Path, movies_only: bool = False):
         print(json.dumps({"resumed": True, "lastScannedDirectory": last_dir,
                           "directoriesScanned": len(seen), "queued": len(queue)}), flush=True)
     else:
+        if movies_only and series_only:
+            raise ValueError("--movies-only and --series-only cannot be used together")
         queue, seen, files, errors, last_dir = list(ROOTS), set(), {}, [], None
     while queue:
         if time.monotonic() - started >= MAX_SECONDS:
@@ -230,6 +238,8 @@ def scan(output: Path, checkpoint: Path, movies_only: bool = False):
                         parts = path_parts(media_url)
                         kind = "series" if is_series_path(parts, name) else "movie"
                         if movies_only and kind == "series":
+                            continue
+                        if series_only and kind != "series":
                             continue
                         record = make_record(media_url, host, "episode" if kind == "series" else "movie")
                         files[media_url] = record
@@ -278,8 +288,8 @@ def scan(output: Path, checkpoint: Path, movies_only: bool = False):
     print(json.dumps({"complete":result["complete"],**result["stats"]},indent=2),flush=True)
     if not files:
         raise RuntimeError("No video files discovered; check BDIX reachability and listing format")
-    if result["complete"]:
-        checkpoint.unlink(missing_ok=True)
+    # Keep the completed checkpoint as an audit trail. The next scan can resume
+    # from the same independent state without touching the other media type.
     return result
 
 def self_test():
@@ -291,6 +301,8 @@ def self_test():
     assert is_series_path(["disk1","TV Series","Show","Season 1","Show S01E01.mkv"],"Show S01E01.mkv")
     assert not is_series_path(["disk1","English Movies","2024","Film.mkv"],"Film.mkv")
     assert make_record("https://movie.ctgfun.com/disk1/English/Film.2024.1080p.mp4","movie.ctgfun.com","movie")["kind"] == "movie"
+    episode = make_record("https://movie.ctgfun.com/TV%20Series/Dark/Season%201/Dark.S01E02.1080p.mkv", "movie.ctgfun.com", "episode")
+    assert episode["kind"] == "episode" and episode["seasonNumber"] == 1 and episode["episodeNumber"] == 2
     assert norm("বাংলা সিনেমা") == "বাংলাসিনেমা"
     assert norm("Amélie") == "amelie"
     print("CTG Fun scanner self-tests passed")
@@ -300,9 +312,10 @@ if __name__ == "__main__":
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--output", default="data/ctgfun-inventory.json")
     parser.add_argument("--checkpoint", default=".ctgfun-state/checkpoint.json")
-    parser.add_argument("--movies-only", action="store_true", help="Skip TV-series directories and episode files")
+    parser.add_argument("--movies-only", action="store_true", help="Store movie files only; use an independent checkpoint")
+    parser.add_argument("--series-only", action="store_true", help="Store episode files only; use an independent checkpoint")
     args = parser.parse_args()
     if args.self_test:
         self_test()
     else:
-        scan(Path(args.output), Path(args.checkpoint), movies_only=args.movies_only)
+        scan(Path(args.output), Path(args.checkpoint), movies_only=args.movies_only, series_only=args.series_only)
