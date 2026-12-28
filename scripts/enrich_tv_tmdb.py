@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add TMDB genres, posters and ratings to the TV show index at scan time.
 
-Reads data/fsplus-tv-shows.json (written by split_fsplus.py) and stores a small
+Reads the CTG Fun TV show index produced by prepare_ctgfun.py and stores a small
 `tmdb` object on every show it can identify, so the website can group shows by
 genre without asking the metadata worker about each show for each visitor.
 
@@ -493,7 +493,7 @@ def self_test() -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--tv-shows", type=Path, default=Path("data/fsplus-tv-shows.json"))
+    parser.add_argument("--tv-shows", type=Path, default=Path("data/ctgfun/ctgfun-tvshows.json"))
     parser.add_argument("--previous", type=Path, help="previously published TV index, reused as a cache")
     parser.add_argument("--overrides", type=Path, default=Path("scripts/tmdb_tv_overrides.json"))
     parser.add_argument("--refresh-days", type=int, default=30)
