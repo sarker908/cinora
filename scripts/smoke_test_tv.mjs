@@ -46,6 +46,10 @@ try {
     "No TMDB genre shelves were rendered");
   assert(shelfReport.every(shelf => shelf.cards <= 10), "A TV shelf contains more than 10 cards");
   assert(shelfReport.every(shelf => shelf.seeAll), "A TV shelf is missing its See all action");
+  const seeAllButton = page.locator("#shelvesContainer .tv-genre-shelf .shelf-see-all").first();
+  await seeAllButton.click();
+  await page.locator("#genreModal").waitFor({ state: "visible", timeout: 30000 });
+  await page.locator("#closeGenreModal").click();
   const pendingShelf = shelfReport.find(shelf => shelf.className.includes("tv-pending-shelf"));
   if (pendingShelf) assert(["Other Shows", "All Shows"].includes(pendingShelf.name), "Unmatched shows are not in the Other Shows shelf");
   assert(episodeChunkRequests.length === 0, "Episode chunks were fetched before a show was opened");
@@ -64,10 +68,18 @@ try {
     document.querySelectorAll("#tvEpisodeList .netflix-episode-play").length > 0,
   undefined, { timeout: 60000 });
 
-  const seasonCount = await page.locator("#tvSeasonSelect option").count();
+  const seasonValues = await page.locator("#tvSeasonSelect option").evaluateAll(options =>
+    options.map(option => option.value).filter(Boolean)
+  );
+  const seasonCount = seasonValues.length;
   const episodeButtons = page.locator("#tvEpisodeList .netflix-episode-play");
-  const episodeCount = await episodeButtons.count();
   assert(seasonCount > 0, "No seasons were loaded when the TV show was opened");
+  if (seasonValues.length > 1) {
+    await page.locator("#tvSeasonSelect").selectOption(seasonValues[1]);
+  }
+  await page.waitForFunction(() => document.querySelectorAll("#tvEpisodeList .netflix-episode-play").length > 0,
+    undefined, { timeout: 60000 });
+  const episodeCount = await episodeButtons.count();
   assert(episodeCount > 0, "No episode files were loaded when the TV show was opened");
   assert(episodeChunkRequests.length > 0, "Episode files were not lazy-loaded when the show was opened");
 
