@@ -53,7 +53,7 @@ def group_key(title, year) -> str:
     return "".join(ch for ch in chars if unicodedata.category(ch)[0] in "LMN") + "|" + str(year or "")
 
 
-MOVIE_SEARCH_CLEANUP_VERSION = 2
+MOVIE_SEARCH_CLEANUP_VERSION = 3
 
 _MOVIE_LANGUAGE_TAGS = (
     "hindi|punjabi|arabic|english|bangla|bengali|tamil|telugu|malayalam|kannada|urdu|"
@@ -69,19 +69,25 @@ _MOVIE_RELEASE_TAIL = re.compile(
     r"(?:^|[\s._-])(?:"
     r"dual[ ._-]?audio|multi[ ._-]?audio|hindi[ ._-]?dubbed|"
     r"web[ ._-]?dl|web[ ._-]?rip|web[ ._-]?hd|blu[ ._-]?ray|brrip|"
-    r"hdrip|dvdrip|hdcam|hdts|hdtv|pre[ ._-]?dvd|predvd|"
+    r"hdrip|dvdrip|dvdscr|dvdscreener|bdrip|hdcam|hdts|hdtc|camrip|hdtv|pre[ ._-]?dvd|predvd|"
     r"2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
-    r"x264|x265|h264|h265|hevc|av1|"
+    r"x264|x265|h264|h265|hevc|av1|xvid|divx|1cd(?:rip)?|2cd(?:rip)?|"
     r"esubs?|ensubbed|engsubs?|subbed|dubbed|"
     r"aac|ac3|eac3|ddp(?:5[ ._-]?1)?|dts(?:hd)?|atmos|"
     r"proper|repack|remux"
     r")\s*$",
     re.IGNORECASE,
 )
+
+_MOVIE_CONTEXT_RELEASE_TAIL = re.compile(
+    r"(?:^|[\s._-])(?:hq|true|org|original|unrated|extended|uncut|nf|rip)\s*$",
+    re.IGNORECASE,
+)
+
 _MOVIE_RELEASE_CONTEXT = re.compile(
     r"\b(?:2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
     r"web[ ._-]?(?:dl|rip|hd)|blu[ ._-]?ray|brrip|hdrip|dvdrip|hdcam|hdts|"
-    r"pre[ ._-]?dvd|predvd|x264|x265|h264|h265|hevc|av1|"
+    r"pre[ ._-]?dvd|predvd|dvdscr|dvdscreener|bdrip|hdtc|camrip|x264|x265|h264|h265|hevc|av1|xvid|divx|"
     r"dual[ ._-]?audio|multi[ ._-]?audio|esubs?|ensubbed|engsubs?|"
     r"aac|ac3|eac3|ddp|dts|atmos)\b",
     re.IGNORECASE,
@@ -100,6 +106,8 @@ def clean_movie_search_title(group: dict) -> str:
 
     for _ in range(16):
         release_match = _MOVIE_RELEASE_TAIL.search(text)
+        if not release_match and release_context:
+            release_match = _MOVIE_CONTEXT_RELEASE_TAIL.search(text)
         if release_match:
             text = text[:release_match.start()].rstrip(" ._-")
             continue
@@ -408,6 +416,12 @@ def self_test() -> int:
                      "rows": [{"fileName": "The English Patient (1996) 1080p BluRay.mp4"}]}
     assert clean_movie_search_title(noisy_release) == "7 Dogs"
     assert clean_movie_search_title(punjabi_release) == "70 Syaal"
+    hq_release = {"title": "Aaha Telugu HQ PreDVD", "year": 2024,
+                  "rows": [{"fileName": "Aaha Telugu HQ PreDVD 1080p.mp4"}]}
+    dvdscr_release = {"title": "Dream Girl Hindi DVDScr", "year": 2019,
+                      "rows": [{"fileName": "Dream Girl Hindi DVDScr XviD.mp4"}]}
+    assert clean_movie_search_title(hq_release) == "Aaha"
+    assert clean_movie_search_title(dvdscr_release) == "Dream Girl"
     assert clean_movie_search_title(english_title) == "The English Patient"
     ambiguous_english = {"title": "The English", "year": 2020, "rows": [{"fileName": "The English (2020).mp4"}]}
     assert clean_movie_search_title(ambiguous_english) == "The English"
