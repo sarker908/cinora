@@ -127,9 +127,13 @@ jobs:
           missing=[str(path) for path in required if not path.is_file()]
           if missing:
               raise SystemExit("::error::CTG metadata cache download incomplete: "+", ".join(missing[:20]))
-          for path in required:
+          for path in (Path("previous-movies")/name for name in movies):
               if not isinstance(json.loads(path.read_text(encoding="utf-8")),list):
-                  raise SystemExit(f"::error::Invalid CTG cache chunk: {path.name}")
+                  raise SystemExit(f"::error::Invalid CTG movie cache chunk: {path.name}")
+          for path in (Path("previous-series")/name for name in episodes):
+              payload=json.loads(path.read_text(encoding="utf-8"))
+              if not isinstance(payload,dict) or any(not isinstance(rows,list) for rows in payload.values()):
+                  raise SystemExit(f"::error::Invalid CTG episode cache chunk: {path.name}")
           print(f"Validated {len(movies)} CTG movie cache chunks and {len(episodes)} episode chunks.")
           PY
           if aws s3api head-object --bucket cinemate-data --key ctgfun-first-seen.json --endpoint-url "$ENDPOINT" >/dev/null 2>head.err; then
