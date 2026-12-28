@@ -201,37 +201,53 @@ def self_test():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "chunks").mkdir()
+        previous_movies = root / "previous-movies"
+        previous_movies.mkdir()
+        (previous_movies / "ctgfun-movies-0000.json").write_text(json.dumps([
+            {"title": "Old Movie", "year": 2019, "directUrl": "https://data.ctgfun.com/old-movie.mp4", "fileName": "Old.Movie.2019.mp4"}
+        ]), encoding="utf-8")
         old_shows = [{"id": "old", "title": "Old Show", "year": 2020}]
         (root / "shows.json").write_text(json.dumps(old_shows), encoding="utf-8")
         (root / "manifest.json").write_text(json.dumps({"showChunks": {"old": ["episodes.json"]}}), encoding="utf-8")
         (root / "chunks" / "episodes.json").write_text(json.dumps({"old": [
             {"seasonNumber": 1, "episodeNumber": 1, "fileName": "Old.S01E01.mkv", "directUrl": "https://data.ctgfun.com/old.mkv"}
         ]}), encoding="utf-8")
-        movie = {"complete": True, "movies": [{"title": "Movie", "directUrl": "https://data.ctgfun.com/movie.mp4"}], "episodes": []}
+        movie = {"complete": False, "movies": [
+            {"title": "New Movie", "year": 2026, "directUrl": "https://data.ctgfun.com/new-movie.mp4"},
+            {"title": "Old Movie", "year": 2019, "directUrl": "https://ftp.ctgfun.com/old-movie-alt.mp4"}
+        ], "episodes": [], "scanErrors": [{"url": "x", "error": "timeout"}], "stats": {"queuedDirectories": 2}}
         series_partial = {"complete": False, "episodes": [
             {"showTitle": "Old Show Hindi", "showYear": 2020, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Old.S01E01.1080p.mkv", "directUrl": "https://ftp.ctgfun.com/old-alt.mkv"},
             {"showTitle": "New Show", "seasonNumber": 1, "episodeNumber": 1, "fileName": "New.S01E01.mkv", "directUrl": "https://ftp.ctgfun.com/new.mkv"}
         ], "scanErrors": [{"url": "x", "error": "timeout"}], "stats": {"queuedDirectories": 2}}
         (root / "movie.json").write_text(json.dumps(movie), encoding="utf-8")
         (root / "series.json").write_text(json.dumps(series_partial), encoding="utf-8")
-        merge(root / "movie.json", root / "series.json", root / "shows.json", root / "manifest.json", root / "chunks", root / "partial.json")
+        merge(root / "movie.json", root / "series.json", previous_movies, root / "shows.json", root / "manifest.json", root / "chunks", root / "partial.json")
         partial = json.loads((root / "partial.json").read_text(encoding="utf-8"))
-        assert len(partial["movies"]) == 1
+        assert len(partial["movies"]) == 3, partial["movies"]
+        assert partial["stats"]["uniqueMovies"] == 2
+        assert partial["stats"]["preservedPreviousMovieFiles"] == 1
         assert len(partial["episodes"]) == 3, partial["episodes"]
         series_complete = {"complete": True, "episodes": [
             {"showTitle": "New Show", "seasonNumber": 1, "episodeNumber": 1, "fileName": "New.S01E01.mkv", "directUrl": "https://ftp.ctgfun.com/new.mkv"}
         ], "scanErrors": [], "stats": {"queuedDirectories": 0}}
         (root / "series.json").write_text(json.dumps(series_complete), encoding="utf-8")
-        merge(root / "movie.json", root / "series.json", root / "shows.json", root / "manifest.json", root / "chunks", root / "complete.json")
+        merge(root / "movie.json", root / "series.json", previous_movies, root / "shows.json", root / "manifest.json", root / "chunks", root / "complete.json")
         complete = json.loads((root / "complete.json").read_text(encoding="utf-8"))
         assert len(complete["episodes"]) == 1 and complete["episodes"][0]["showTitle"] == "New Show"
-        print("CTG Fun series merge self-tests passed.")
+        movie_complete = {"complete": True, "movies": [{"title": "New Movie", "year": 2026, "directUrl": "https://data.ctgfun.com/new-movie.mp4"}], "episodes": [], "scanErrors": [], "stats": {"queuedDirectories": 0}}
+        (root / "movie-complete.json").write_text(json.dumps(movie_complete), encoding="utf-8")
+        merge(root / "movie-complete.json", root / "series.json", previous_movies, root / "shows.json", root / "manifest.json", root / "chunks", root / "complete-movies.json")
+        complete_movies = json.loads((root / "complete-movies.json").read_text(encoding="utf-8"))
+        assert len(complete_movies["movies"]) == 1 and complete_movies["movies"][0]["title"] == "New Movie"
+        print("CTG Fun movie and series merge self-tests passed.")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--movies")
     parser.add_argument("--series")
+    parser.add_argument("--previous-movies-dir", default="previous-movies")
     parser.add_argument("--previous-tv-index")
     parser.add_argument("--previous-manifest")
     parser.add_argument("--previous-episodes-dir", default="previous-series")
@@ -243,7 +259,7 @@ def main():
         return
     if not args.movies:
         parser.error("--movies is required")
-    merge(args.movies, args.series, args.previous_tv_index, args.previous_manifest, args.previous_episodes_dir, args.output)
+    merge(args.movies, args.series, args.previous_movies_dir, args.previous_tv_index, args.previous_manifest, args.previous_episodes_dir, args.output)
 
 
 if __name__ == "__main__":
