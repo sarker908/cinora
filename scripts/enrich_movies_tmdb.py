@@ -150,6 +150,10 @@ def lookup_movie(client: TmdbClient, group: dict, override=None, previous_tmdb=N
         raw = client.get(f"/movie/{urllib.parse.quote(tmdb_id)}", language="en-US")
         if raw and raw.get("id"):
             compact = compact_movie(raw)
+            # Preserve a known poster if TMDB omits it from a later detail response.
+            if (isinstance(previous_tmdb, dict) and str(previous_tmdb.get("id")) == str(compact.get("id"))
+                    and not compact.get("poster_path") and previous_tmdb.get("poster_path")):
+                compact["poster_path"] = previous_tmdb["poster_path"]
             if has_genre_metadata(compact):
                 return compact, method
     found = search_movie(client, group)
