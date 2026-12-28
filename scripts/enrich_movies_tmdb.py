@@ -242,20 +242,20 @@ def load_previous(directory) -> dict:
     if not directory:
         return cache
     for path in sorted(Path(directory).glob("ctgfun-movies-*.json")):
-            try:
-                rows = json.loads(path.read_text(encoding="utf-8"))
-            except ValueError:
+        try:
+            rows = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or "tmdb" not in row:
                 continue
-            for row in rows if isinstance(rows, list) else []:
-                if not isinstance(row, dict) or "tmdb" not in row:
-                    continue
-                key = group_key(row.get("title"), row.get("year"))
-                if key.startswith("|"):
-                    key = "title:" + str(row.get("title")) + key
-                if isinstance(row["tmdb"], dict):
-                    cache[key] = {"tmdb": row["tmdb"], "checked": None}
-                elif key not in cache:
-                    cache[key] = {"tmdb": None, "checked": row.get("tmdbCheckedAt"), "searchVersion": row.get("tmdbSearchVersion")}
+            key = group_key(row.get("title"), row.get("year"))
+            if key.startswith("|"):
+                key = "title:" + str(row.get("title")) + key
+            if isinstance(row["tmdb"], dict):
+                cache[key] = {"tmdb": row["tmdb"], "checked": None}
+            elif key not in cache:
+                cache[key] = {"tmdb": None, "checked": row.get("tmdbCheckedAt"), "searchVersion": row.get("tmdbSearchVersion")}
     return cache
 
 def recently_checked(checked, today: dt.date, days: int) -> bool:
