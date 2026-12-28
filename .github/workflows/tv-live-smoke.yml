@@ -17,6 +17,8 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.55.0-noble
     timeout-minutes: 25
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
       - name: Checkout current main
         uses: actions/checkout@v4
@@ -46,7 +48,7 @@ jobs:
           test -d /ms-playwright
 
       - name: Install Playwright package
-        run: npm install --no-save --no-audit --no-fund playwright
+        run: npm install --no-save --no-audit --no-fund playwright@1.55.0
 
       - name: Test TV shelves, seasons, search and playback
         env:
