@@ -133,6 +133,7 @@ jobs:
           python scripts/merge_ctgfun_series.py \
             --movies source/movie/ctgfun-inventory.json \
             "${SERIES_ARGS[@]}" \
+            --previous-movies-dir previous-movies \
             --previous-tv-index previous-movies/ctgfun-tvshows.json \
             --previous-manifest previous-movies/ctgfun-manifest.json \
             --previous-episodes-dir previous-series \
