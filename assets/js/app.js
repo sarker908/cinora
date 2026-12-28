@@ -752,7 +752,7 @@ async function openTVDetails(id){
   detailsTitle.textContent=show.tmdb?.name||show.title;detailsMeta.textContent=[show.year,(show.episodeCount||0)+" episodes",(show.seasonNumbers||[]).length+" seasons"].join(" · ");
   detailsOverview.textContent=show.tmdb?.overview||"Loading series information…";detailsBackdrop.style.backgroundImage=show.tmdb?.backdrop_path?'url("'+TMDB_IMAGE+'w1280'+show.tmdb.backdrop_path+'")':"none";
   detailsDownload.hidden=true;delete detailsDownload.dataset.sourceId;delete detailsDownload.dataset.tvSourceId;
-  detailsLower.innerHTML='<div id="movieExtraDetails"><p class="details-loading">Loading title details…</p></div>';
+  detailsLower.innerHTML='<div id="movieExtraDetails"><p class="details-loading">Loading title details…</p></div><div class="details-block tv-episodes-block"><div class="tv-season-picker"><label for="tvSeasonSelect">Season</label><select id="tvSeasonSelect" disabled><option value="">Loading seasons…</option></select></div><div class="tv-episode-list" id="tvEpisodeList"><p class="details-loading">Loading episodes…</p></div></div>';
   const tmdbTask=ensureTVMetadata(show);
   try{await loadTVShowEpisodes(show);if(String(activeTvId)!==String(show.id))return;
     const seasons=[...new Set(show.episodes.map(ep=>Number(ep.seasonNumber)))].sort((a,b)=>a-b),select=document.querySelector("#tvSeasonSelect");
