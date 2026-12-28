@@ -63,10 +63,10 @@ _MOVIE_LANGUAGE_TAGS = (
     "ukrainian|romanian|hungarian|czech|finnish|swahili|icelandic"
 )
 _MOVIE_LANGUAGE_TAIL = re.compile(
-    rf"(?:^|[\\s._-])(?:{_MOVIE_LANGUAGE_TAGS})\\s*$", re.IGNORECASE
+    rf"(?:^|[\s._-])(?:{_MOVIE_LANGUAGE_TAGS})\s*$", re.IGNORECASE
 )
 _MOVIE_RELEASE_TAIL = re.compile(
-    r"(?:^|[\\s._-])(?:"
+    r"(?:^|[\s._-])(?:"
     r"dual[ ._-]?audio|multi[ ._-]?audio|hindi[ ._-]?dubbed|"
     r"web[ ._-]?dl|web[ ._-]?rip|web[ ._-]?hd|blu[ ._-]?ray|brrip|"
     r"hdrip|dvdrip|hdcam|hdts|hdtv|pre[ ._-]?dvd|predvd|"
@@ -75,23 +75,23 @@ _MOVIE_RELEASE_TAIL = re.compile(
     r"esubs?|ensubbed|engsubs?|subbed|dubbed|"
     r"aac|ac3|eac3|ddp(?:5[ ._-]?1)?|dts(?:hd)?|atmos|"
     r"proper|repack|remux"
-    r")\\s*$",
+    r")\s*$",
     re.IGNORECASE,
 )
 _MOVIE_RELEASE_CONTEXT = re.compile(
-    r"\\b(?:2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
+    r"\b(?:2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
     r"web[ ._-]?(?:dl|rip|hd)|blu[ ._-]?ray|brrip|hdrip|dvdrip|hdcam|hdts|"
     r"pre[ ._-]?dvd|predvd|x264|x265|h264|h265|hevc|av1|"
     r"dual[ ._-]?audio|multi[ ._-]?audio|esubs?|ensubbed|engsubs?|"
-    r"aac|ac3|eac3|ddp|dts|atmos)\\b",
+    r"aac|ac3|eac3|ddp|dts|atmos)\b",
     re.IGNORECASE,
 )
 
 
 def clean_movie_search_title(group: dict) -> str:
     """Remove clear trailing release tags from the TMDB query, never from catalogue titles."""
-    original = re.sub(r"\\s+", " ", str(group.get("title") or "")).strip()
-    text = re.sub(r"\\s*[([](?:19|20)\\d{2}[)]]\\s*$", "", original).strip()
+    original = re.sub(r"\s+", " ", str(group.get("title") or "")).strip()
+    text = re.sub(r"\s*(?:\((?:19|20)\d{2}\)|\[(?:19|20)\d{2}\])\s*$", "", original).strip()
     rows = group.get("rows") or []
     first_row = rows[0] if rows and isinstance(rows[0], dict) else {}
     release_context = bool(
