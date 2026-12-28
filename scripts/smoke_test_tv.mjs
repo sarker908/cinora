@@ -89,8 +89,8 @@ try {
       errorCode: element.error?.code || null,
       currentSrc: element.currentSrc,
     }));
-    assert(state.readyState >= 2 && !state.errorCode,
-      "TV video did not become playable: " + JSON.stringify(state));
+    assert(state.readyState >= 2 && !state.errorCode && !state.paused,
+      "TV video did not start playing: " + JSON.stringify(state));
     playback = { tested: true, host, readyState: state.readyState, playing: !state.paused };
     await page.locator("#closePlayer").click();
   }
