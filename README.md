@@ -1,43 +1,51 @@
 # Cinemate
 
-Cinemate is a static movie and TV discovery website. The media catalogue and playback links are built from the FS Plus directory index.
+Cinemate is a static movie and TV discovery website. **CTG Fun is the only media inventory and playback source.** The website reads the published catalogue from Cloudflare R2 and uses TMDB for titles, genres, posters, ratings and release information.
 
-## FS Plus media index
+## CTG Fun catalogue
 
-- Scanner: `scripts/sync_fsplus.py`
-- Generated index: `data/fsplus.json`
-- Automation: `.github/workflows/fsplus-sync.yml`
-- Runs on GitHub-hosted runners every 12 hours and can also be started manually from **Actions → FS Plus media index → Run workflow**.
-- Uses Python's standard library. It reads directory listings only and never downloads video files.
-- The scanner publishes a validated partial index after each 50-directory checkpoint, then publishes a final complete index after the full scan succeeds. Existing non-South-Indian entries and curated South Indian hits are retained during a partial rescan, and a failed scan leaves the last published checkpoint available.
-- The website checks for index updates every 45 seconds, so new movies and episodes appear while scanning continues. The library count shows a scanning indicator until the scan is complete.
-- The scanner aborts on directory errors, empty results, safety limits, invalid output, or an unexpectedly large reduction. It writes through a temporary file and only replaces the previous index after validation.
-- The frontend reads the static JSON index. Movie matching uses normalized title and year; TV matching uses show, season, and episode.
-- Playback uses the existing HTML5 player and direct FS Plus URLs. Browser support depends on the video container and codec.
+- Movie inventory: `scripts/scan_ctgfun.py`
+- Series inventory: `scripts/scan_ctgfun.py --series-only`
+- Movie and series merge: `scripts/merge_ctgfun_series.py`
+- Catalogue chunking and validation: `scripts/prepare_ctgfun.py`
+- Movie TMDB enrichment: `scripts/enrich_movies_tmdb.py`
+- TV TMDB enrichment: `scripts/enrich_tv_tmdb.py`
+- Publish workflow: `.github/workflows/ctgfun-publish.yml`
+- Independent inventory workflows: `.github/workflows/ctgfun-inventory.yml` and `.github/workflows/ctgfun-series-inventory.yml`
 
-## Local scanner checks
+The movie and series scanners use separate checkpoints and inventories. Each scan resumes from its own checkpoint. Partial scans preserve previously published source rows. Movie and episode files are grouped by title, year, show, season and episode; duplicate source files are retained as alternate sources.
+
+The publisher downloads the previously published CTG Fun manifest, movie chunks, TV index and episode chunks from R2 as its only TMDB metadata cache. It validates every required cache object before enrichment. A failed or incomplete cache download stops the publish. First-seen history is preserved and updated; existing R2 objects are not deleted.
+
+## TMDB metadata
+
+The publisher stores TMDB IDs, genres, posters, ratings and release/first-air dates in the catalogue. It caches matches and misses using the previously published CTG Fun chunks. Release, language, quality and audio labels are cleaned from TMDB search queries only; original source titles and playback URLs remain unchanged.
+
+Set the repository Actions secret `TMDB_API_READ_ACCESS_TOKEN` to enable TMDB enrichment. Optional exact-title corrections are in `scripts/tmdb_movie_overrides.json` and `scripts/tmdb_tv_overrides.json`.
+
+## Website behavior
+
+- Movie genre shelves show up to 10 titles and provide See all.
+- Unmatched movies remain under Other Movies.
+- TV genre shelves show up to 10 shows and provide See all.
+- Unmatched shows remain under Other Shows.
+- Episode chunks are loaded only when a show is opened.
+- Playback URLs are accepted only from the five CTG Fun hosts configured in `assets/js/app.js`.
+
+## Validation
+
+Run all pipeline self-tests:
 
 ```bash
-python scripts/sync_fsplus.py --self-test
-python scripts/sync_fsplus.py
+python scripts/scan_ctgfun.py --self-test
+python scripts/prepare_ctgfun.py --self-test
+python scripts/enrich_movies_tmdb.py --self-test
+python scripts/enrich_tv_tmdb.py --self-test
+python scripts/merge_ctgfun_series.py --self-test
+python scripts/generate_seo_pages.py --self-test
+node scripts/test_tmdb_worker.mjs
 ```
 
-The scan requires network access to `https://fs.plus.net.bd/`. The scanner's output is committed by GitHub Actions only when the generated JSON changes.
+## Hosting
 
-## Hosting and legacy backend
-
-The website remains static and can continue to be hosted with GitHub Pages. The existing `worker/` directory and Cloudflare resources are retained for now; they are not used by the new FS Plus scanning or direct-playback path. Do not delete legacy database or Worker resources until any remaining consumers have been checked.
-
-
-## TV genre enrichment
-
-The TV index is enriched during the FS Plus scan with TMDB genres, posters and ratings. The website keeps the five curated major-OTT shelves at the top, then makes the wider catalogue available in genre shelves below. Unmatched shows remain reachable under **Other Shows**.
-
-To enable scan-time enrichment, add a repository Actions secret named `TMDB_API_READ_ACCESS_TOKEN` using the API Read Access Token from your TMDB account (TMDB Settings → API). The scanner reuses metadata from the previous published TV index for 30 days and only looks up new or stale entries. If the secret is absent, enrichment safely skips and the website retains its existing lazy metadata fallback.
-
-Optional corrections for unmatched folder titles can be added to `scripts/tmdb_tv_overrides.json`, mapping a show ID or exact title to its TMDB TV ID.
-
-
-## Movie genre enrichment
-
-The FS Plus scan enriches movie records with TMDB titles, posters, ratings and genre IDs before splitting the catalogue into static chunks. The website builds genre shelves from this metadata and keeps unmatched movies in **Other Movies**. Metadata is cached from previously published movie chunks and reused; missing matches are retried after 14 days. The first run can take around 12 minutes and continues across later scans if it reaches its 25-minute lookup deadline. A TMDB outage or missing secret does not block catalogue publishing. Add the repository Actions secret `TMDB_API_READ_ACCESS_TOKEN` to enable scan-time enrichment. Optional corrections can be added to `scripts/tmdb_movie_overrides.json`.
+The static website is deployed with GitHub Pages. The custom domain is configured through `CNAME`. The small Cloudflare Worker in `worker/` is used only for TMDB fallback lookups; it is not a media source or catalogue backend.
