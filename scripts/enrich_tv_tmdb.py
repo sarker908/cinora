@@ -37,7 +37,7 @@ from pathlib import Path
 
 DEFAULT_API_BASE = "https://api.themoviedb.org/3"
 MAX_INDEX_BYTES = 2 * 1024 * 1024 - 64 * 1024
-TV_SEARCH_VERSION = 1
+TV_SEARCH_VERSION = 2
 TV_GENRES = {
     10759: "Action & Adventure", 16: "Animation", 35: "Comedy", 80: "Crime",
     99: "Documentary", 18: "Drama", 10751: "Family", 10762: "Kids",
@@ -255,7 +255,7 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
         old_tmdb = old.get("tmdb") if old else None
         if (old and is_fresh(old, today, refresh_days)
                 and str(old.get("tmdbId") or "") == str(show.get("tmdbId") or "")
-                and (forced is None or not old_tmdb or old_tmdb.get("id") == forced)):
+                and (forced is None or (old_tmdb and old_tmdb.get("id") == forced)):
             show["tmdb"] = old_tmdb
             show["tmdbCheckedAt"] = old["tmdbCheckedAt"]
             show["tmdbSearchVersion"] = TV_SEARCH_VERSION
@@ -381,6 +381,7 @@ def self_test() -> int:
     assert clean_title("Dark") == "Dark" and clean_title("1899") == "1899" and clean_title("S1") == "S1"
     assert clean_title("The English Patient") == "The English Patient"
     assert clean_title("Panchayat Hindi 1080p WEB-DL") == "Panchayat"
+    assert clean_title("Some Show Hindi Dubbed HDRip 720p DVDRip") == "Some Show"
     assert parse_year("2018") == 2018 and parse_year("2018-2020") == 2018 and parse_year("") is None
     full = compact_tv({"id": 5, "name": "X", "genres": [{"id": 18, "name": "Drama"}, {"id": 37, "name": "Western"}],
                        "poster_path": "/p.jpg", "vote_average": 7.456, "first_air_date": "2020-01-01", "overview": "dropped"})
@@ -453,6 +454,10 @@ def self_test() -> int:
     assert stats2["reused"] == 6 and new_calls == 0, (stats2, new_calls)  # matched and unmatched results are cached
     stats3 = enrich([dict(s) for s in again], previous, overrides, make_client(), today + dt.timedelta(days=45), log=lambda *_: None)
     assert stats3["reused"] == 0, "entries older than the refresh window are looked up again"
+    cached_miss = {"z": {"id": "z", "tmdbId": "", "tmdb": None, "tmdbCheckedAt": "2026-12-13", "tmdbSearchVersion": TV_SEARCH_VERSION, "tmdbLookupStatus": "miss"}}
+    forced_show = [{"id": "z", "title": "Mystery Title", "year": 2020}]
+    forced_stats = enrich(forced_show, cached_miss, {"z": 300}, make_client(), today + dt.timedelta(days=3), log=lambda *_: None)
+    assert forced_show[0]["tmdb"]["id"] == 300 and forced_stats["override"] == 1, "a new override must bypass a cached miss"
 
     try:
         enrich([{"id": "z", "title": "Bad Auth", "tmdbId": "401"}], {}, {}, make_client(), today, log=lambda *_: None)
