@@ -27,7 +27,7 @@ try {
   await page.waitForFunction(() => {
     const shelves = document.querySelector("#shelvesContainer");
     return shelves && !shelves.hidden && shelves.querySelectorAll(".tv-genre-shelf").length > 0;
-  }, { timeout: 120000 });
+  }, undefined, { timeout: 120000 });
 
   const shelfReport = await page.locator("#shelvesContainer .tv-genre-shelf").evaluateAll(shelves =>
     shelves.map(shelf => ({
@@ -55,7 +55,7 @@ try {
   await page.locator("#tvSeasonSelect option").first().waitFor({ state: "attached", timeout: 60000 });
   await page.waitForFunction(() =>
     document.querySelectorAll("#tvEpisodeList .netflix-episode-play").length > 0,
-  { timeout: 60000 });
+  undefined, { timeout: 60000 });
 
   const seasonCount = await page.locator("#tvSeasonSelect option").count();
   const episodeButtons = page.locator("#tvEpisodeList .netflix-episode-play");
@@ -99,7 +99,7 @@ try {
   await page.locator("#searchToggle").click();
   await page.locator("#searchInput").fill(searchTitle);
   await page.waitForFunction(() => document.querySelectorAll("#searchResults .search-result").length > 0,
-    { timeout: 30000 });
+    undefined, { timeout: 30000 });
   const searchResults = await page.locator("#searchResults .search-result").count();
   assert(searchResults > 0, "TV title search returned no results for " + searchTitle);
 
