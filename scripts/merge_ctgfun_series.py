@@ -88,9 +88,14 @@ def previous_episode_rows(index_path, manifest_path, chunks_dir):
     return rows
 
 
-def previous_movie_rows(directory):
+def previous_movie_rows(directory, manifest_path=None):
     rows = []
-    for path in sorted(Path(directory).glob("ctgfun-movies-*.json")):
+    manifest = read_json(manifest_path, {}) if manifest_path else {}
+    expected = (manifest.get("chunks") or {}).get("movies") or []
+    paths = [Path(directory) / name for name in expected] if expected else sorted(Path(directory).glob("ctgfun-movies-*.json"))
+    for path in paths:
+        if not path.is_file():
+            raise ValueError(f"Previous movie chunk is missing: {path.name}")
         payload = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(payload, list):
             raise ValueError(f"Previous movie chunk is invalid: {path.name}")
@@ -121,7 +126,7 @@ def merge(movie_path, series_path, previous_movie_dir, previous_index, previous_
     series_present = isinstance(series, dict) and isinstance(series.get("episodes"), list)
 
     current_movie_rows = movies.get("movies", [])
-    old_movie_rows = previous_movie_rows(previous_movie_dir)
+    old_movie_rows = previous_movie_rows(previous_movie_dir, previous_manifest)
     movie_stats_in = movies.get("stats") or {}
     movie_complete = bool(movies.get("complete") and not movies.get("scanErrors")
                           and not movie_stats_in.get("queuedDirectories", 0))
@@ -208,7 +213,7 @@ def self_test():
         ]), encoding="utf-8")
         old_shows = [{"id": "old", "title": "Old Show", "year": 2020}]
         (root / "shows.json").write_text(json.dumps(old_shows), encoding="utf-8")
-        (root / "manifest.json").write_text(json.dumps({"showChunks": {"old": ["episodes.json"]}}), encoding="utf-8")
+        (root / "manifest.json").write_text(json.dumps({"chunks": {"movies": ["ctgfun-movies-0000.json"]}, "showChunks": {"old": ["episodes.json"]}}), encoding="utf-8")
         (root / "chunks" / "episodes.json").write_text(json.dumps({"old": [
             {"seasonNumber": 1, "episodeNumber": 1, "fileName": "Old.S01E01.mkv", "directUrl": "https://data.ctgfun.com/old.mkv"}
         ]}), encoding="utf-8")
