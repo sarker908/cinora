@@ -1,17 +1,5 @@
 name: FS Plus media index
 on:
-  push:
-    branches: [main]
-    paths:
-      - "scripts/sync_fsplus.py"
-      - "scripts/split_fsplus.py"
-      - "scripts/enrich_tv_tmdb.py"
-      - "scripts/tmdb_tv_overrides.json"
-      - "scripts/enrich_movies_tmdb.py"
-      - "scripts/tmdb_movie_overrides.json"
-      - ".github/workflows/fsplus-sync.yml"
-  schedule:
-    - cron: "0 */12 * * *"
   workflow_dispatch:
 permissions:
   contents: write
