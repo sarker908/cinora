@@ -68,7 +68,7 @@ try {
   await movieSourceButtons.first().waitFor({ state: "attached", timeout: 60000 });
   const movieSourceCount = await movieSourceButtons.count();
   const movieSourceIndex = await movieSourceButtons.evaluateAll(buttons =>
-    buttons.findIndex(button => /\\.(mp4|m4v|webm)$/i.test(button.dataset.fileName || ""))
+    buttons.findIndex(button => /\.(mp4|m4v|webm)$/i.test(button.dataset.fileName || ""))
   );
   let moviePlayback = { tested: false, reason: "No browser-compatible MP4/M4V/WebM source was listed" };
   if (movieSourceIndex >= 0) {
