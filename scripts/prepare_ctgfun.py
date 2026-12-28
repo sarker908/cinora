@@ -137,6 +137,9 @@ def build_genre_indexes(movies, out, updated_at):
     return index, files
 
 def show_parts(row):
+    title = str(row.get("showTitle") or "").strip()
+    if title:
+        return title, row.get("showYear"), int(row.get("seasonNumber") or 1), int(row.get("episodeNumber") or 0)
     stem = Path(row.get("fileName", "")).stem
     match = re.search(r"(?i)\bS(\d{1,2})[ ._-]*E(\d{1,3})\b", stem)
     if match:
@@ -151,7 +154,7 @@ def show_parts(row):
     year = int(year_match.group(1)) if year_match else row.get("showYear")
     folder = re.sub(r"(?i)\s*(?:season|series)\s*\d+.*$", "", folder)
     folder = re.sub(r"\s*\(?((?:19|20)\d{2})\)?\s*$", "", folder).strip(" ._-")
-    return folder or row.get("showTitle") or "Unknown series", year, int(row.get("seasonNumber") or 1), int(row.get("episodeNumber") or 0)
+    return folder or "Unknown series", year, int(row.get("seasonNumber") or 1), int(row.get("episodeNumber") or 0)
 
 
 def build(data, out, first_seen_path=None):
@@ -182,11 +185,34 @@ def build(data, out, first_seen_path=None):
 
     shows = {}
     for row in data.get("episodes", []):
+        if not isinstance(row, dict) or not row.get("directUrl"):
+            continue
         title, year, season, number = show_parts(row)
         key = norm(title) + "|" + str(year or "")
-        show = shows.setdefault(key, {"id": hashlib.sha1(("show:" + key).encode()).hexdigest()[:16], "title": title, "year": year, "episodes": []})
-        if row.get("directUrl"):
-            show["episodes"].append({"seasonNumber": season, "episodeNumber": number, "episodeTitle": row.get("episodeTitle") or row.get("fileName"), "fileName": row.get("fileName"), "directUrl": row["directUrl"], "sourceHost": row.get("sourceHost"), "extension": row.get("extension"), "quality": row.get("quality")})
+        show_id = hashlib.sha1(("show:" + norm(title) + ":" + str(year or "")).encode()).hexdigest()[:16]
+        show = shows.setdefault(key, {
+            "id": show_id, "title": title, "year": year, "episodes": {},
+            "tmdb": row.get("tmdb"), "tmdbId": row.get("tmdbId") or "",
+            "sourceDirectory": row.get("sourceDirectory") or "",
+        })
+        if not show.get("tmdb") and isinstance(row.get("tmdb"), dict):
+            show["tmdb"] = row["tmdb"]
+        episode_number = int(number or 0)
+        fallback = norm(Path(str(row.get("fileName") or "")).stem) if episode_number <= 0 else ""
+        episode_key = (int(season or 1), episode_number, fallback)
+        episode = show["episodes"].setdefault(episode_key, {
+            "id": hashlib.sha1((show_id + ":" + ":".join(map(str, episode_key))).encode()).hexdigest()[:16],
+            "seasonNumber": int(season or 1), "episodeNumber": episode_number,
+            "episodeTitle": row.get("episodeTitle") or row.get("fileName") or ("Episode " + str(episode_number)),
+            "fileName": row.get("fileName") or "", "sources": [],
+        })
+        if row.get("directUrl") and not any(source.get("directUrl") == row["directUrl"] for source in episode["sources"]):
+            episode["sources"].append({
+                "id": hashlib.sha1((episode["id"] + ":" + row["directUrl"]).encode()).hexdigest()[:16],
+                "directUrl": row["directUrl"], "fileName": row.get("fileName") or "",
+                "sourceHost": row.get("sourceHost") or "", "extension": row.get("extension") or "",
+                "quality": row.get("quality") or "", "provider": "CTG Fun",
+            })
 
     movie_rows = []
     for movie in movies.values():
@@ -209,11 +235,24 @@ def build(data, out, first_seen_path=None):
     for start in range(0, len(show_items), episode_chunk_size):
         batch, payload = show_items[start:start+episode_chunk_size], {}
         for show in batch:
-            show["episodes"].sort(key=lambda x: (x["seasonNumber"], x["episodeNumber"]))
-            payload[show["id"]] = show["episodes"]
-            seasons = sorted({int(ep["seasonNumber"]) for ep in show["episodes"]})
-            show_rows.append({"id": show["id"], "title": show["title"], "year": show["year"], "episodeCount": len(show["episodes"]), "seasonNumbers": seasons, "episodesLoaded": False, "tmdbId": ""})
-        name = f"ctgfun-episodes-{start//episode_chunk_size:04d}.json"
+            episodes = sorted(show["episodes"].values(), key=lambda x: (x["seasonNumber"], x["episodeNumber"], x["fileName"]))
+            for episode in episodes:
+                def quality_rank(source):
+                    match = re.search(r"\d+", source.get("quality", ""))
+                    return int(match.group()) if match else 0
+                episode["sources"].sort(key=lambda source: (-quality_rank(source), source.get("sourceHost", "")))
+                primary = episode["sources"][0] if episode["sources"] else {}
+                episode.update({k: primary.get(k) for k in ("directUrl", "fileName", "sourceHost", "extension", "quality")})
+            payload[show["id"]] = episodes
+            seasons = sorted({int(ep["seasonNumber"]) for ep in episodes})
+            show_rows.append({
+                "id": show["id"], "title": show["title"], "year": show["year"],
+                "episodeCount": len(episodes), "seasonNumbers": seasons, "episodesLoaded": False,
+                "tmdbId": show.get("tmdbId") or "", "tmdb": show.get("tmdb"),
+                "tmdbCheckedAt": show.get("tmdbCheckedAt"), "tmdbSearchVersion": show.get("tmdbSearchVersion"),
+                "sourceDirectory": show.get("sourceDirectory") or "",
+            })
+        name = "ctgfun-episodes-{0:04d}.json".format(start//episode_chunk_size)
         (out / name).write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         for show in batch:
             show_chunks[show["id"]] = [name]
@@ -223,7 +262,9 @@ def build(data, out, first_seen_path=None):
     movies_without_genre = sum(not movie_genre_ids(movie) for movie in movies.values())
     movies_with_tmdb = sum(bool((movie.get("tmdb") or {}).get("id")) for movie in movies.values())
     movies_with_poster = sum(bool((movie.get("tmdb") or {}).get("poster_path")) for movie in movies.values())
-    manifest = {"schemaVersion": 2, "source": "CTG Fun", "complete": bool(data.get("complete")), "updatedAt": data.get("updatedAt"), "moviesWithoutGenre": movies_without_genre, "stats": {"movies": len(movies), "movieFiles": len(movie_rows), "moviesWithTmdb": movies_with_tmdb, "moviesWithPoster": movies_with_poster, "moviesWithoutGenre": movies_without_genre, "shows": len(shows), "episodes": sum(len(x["episodes"]) for x in shows.values()), "scanErrors": len(data.get("scanErrors", [])), "directoriesScanned": stats.get("directoriesScanned", 0), "directoriesRemaining": stats.get("queuedDirectories", 0)}, "chunks": {"movies": movie_chunks}, "tvShows": "ctgfun-tvshows.json", "showChunks": show_chunks}
+    shows_with_tmdb = sum(bool((show.get("tmdb") or {}).get("id")) for show in shows.values())
+    shows_without_genre = sum(not (show.get("tmdb") or {}).get("genre_ids") for show in shows.values())
+    manifest = {"schemaVersion": 2, "source": "CTG Fun", "complete": bool(data.get("complete")), "updatedAt": data.get("updatedAt"), "moviesWithoutGenre": movies_without_genre, "stats": {"movies": len(movies), "movieFiles": len(movie_rows), "moviesWithTmdb": movies_with_tmdb, "moviesWithPoster": movies_with_poster, "moviesWithoutGenre": movies_without_genre, "shows": len(shows), "showsWithTmdb": shows_with_tmdb, "unmatchedShows": len(shows) - shows_with_tmdb, "showsWithoutGenre": shows_without_genre, "episodes": sum(len(x["episodes"]) for x in shows.values()), "episodeSources": sum(len(ep["sources"]) for show in shows.values() for ep in show["episodes"].values()), "scanErrors": len(data.get("scanErrors", [])) + len(data.get("seriesScanErrors", [])), "directoriesScanned": stats.get("directoriesScanned", 0), "directoriesRemaining": stats.get("queuedDirectories", 0), "seriesScanComplete": stats.get("seriesScanComplete", False)}, "chunks": {"movies": movie_chunks}, "tvShows": "ctgfun-tvshows.json", "showChunks": show_chunks}
     (out / "ctgfun-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     if first_seen_path:
         first_seen_path.parent.mkdir(parents=True, exist_ok=True)
@@ -278,6 +319,20 @@ def self_test():
         assert len(empty_rows) == 1 and empty_rows[0]["tmdb"]["id"] == 999999
         assert empty_rows[0]["tmdb"]["genre_ids"] == [] and movie_genre_ids(empty_rows[0]) == []
         assert matched["directUrl"].startswith("https://movie.ctgfun.com/")
+        series_source = {"complete": True, "stats": {}, "movies": [], "episodes": [
+            {"showTitle": "Dark", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Dark.S01E01.1080p.mkv", "directUrl": "https://data.ctgfun.com/dark-1080.mkv", "quality": "1080p"},
+            {"showTitle": "Dark", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Dark.S01E01.720p.mkv", "directUrl": "https://ftp.ctgfun.com/dark-720.mkv", "quality": "720p"},
+            {"showTitle": "Dark", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 2, "fileName": "Dark.S01E02.mkv", "directUrl": "https://data.ctgfun.com/dark-2.mkv"},
+        ]}
+        series_out = root / "series"
+        build(series_source, series_out)
+        tv_rows = json.loads((series_out / "ctgfun-tvshows.json").read_text(encoding="utf-8"))
+        assert len(tv_rows) == 1 and tv_rows[0]["episodeCount"] == 2
+        assert tv_rows[0]["id"] == hashlib.sha1(("show:" + norm("Dark") + ":2017").encode()).hexdigest()[:16]
+        series_manifest = json.loads((series_out / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        episode_chunk = json.loads((series_out / series_manifest["showChunks"][tv_rows[0]["id"]][0]).read_text(encoding="utf-8"))
+        grouped = episode_chunk[tv_rows[0]["id"]]
+        assert len(grouped) == 2 and len(grouped[0]["sources"]) == 2
     print("CTG Fun preparation self-tests passed.")
 
 
