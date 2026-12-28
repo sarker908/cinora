@@ -53,7 +53,7 @@ def group_key(title, year) -> str:
     return "".join(ch for ch in chars if unicodedata.category(ch)[0] in "LMN") + "|" + str(year or "")
 
 
-MOVIE_SEARCH_CLEANUP_VERSION = 3
+MOVIE_SEARCH_CLEANUP_VERSION = 4
 
 _MOVIE_LANGUAGE_TAGS = (
     "hindi|punjabi|arabic|english|bangla|bengali|tamil|telugu|malayalam|kannada|urdu|"
@@ -68,7 +68,7 @@ _MOVIE_LANGUAGE_TAIL = re.compile(
 _MOVIE_RELEASE_TAIL = re.compile(
     r"(?:^|[\s._-])(?:"
     r"dual[ ._-]?audio|multi[ ._-]?audio|hindi[ ._-]?dubbed|"
-    r"web[ ._-]?dl|web[ ._-]?rip|web[ ._-]?hd|blu[ ._-]?ray|brrip|"
+    r"web[ ._-]?dl|web[ ._-]?rip|we[ ._-]?rip|web[ ._-]?hd|sdtv(?:[ ._-]?rip)?|blu[ ._-]?ray|brrip|"
     r"hdrip|dvdrip|dvdscr|dvdscreener|bdrip|hdcam|hdts|hdtc|camrip|hdtv|pre[ ._-]?dvd|predvd|"
     r"2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
     r"x264|x265|h264|h265|hevc|av1|xvid|divx|1cd(?:rip)?|2cd(?:rip)?|"
@@ -86,7 +86,7 @@ _MOVIE_CONTEXT_RELEASE_TAIL = re.compile(
 
 _MOVIE_RELEASE_CONTEXT = re.compile(
     r"\b(?:2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
-    r"web[ ._-]?(?:dl|rip|hd)|blu[ ._-]?ray|brrip|hdrip|dvdrip|hdcam|hdts|"
+    r"web[ ._-]?(?:dl|rip|hd)|we[ ._-]?rip|sdtv(?:[ ._-]?rip)?|blu[ ._-]?ray|brrip|hdrip|dvdrip|hdcam|hdts|"
     r"pre[ ._-]?dvd|predvd|dvdscr|dvdscreener|bdrip|hdtc|camrip|x264|x265|h264|h265|hevc|av1|xvid|divx|"
     r"dual[ ._-]?audio|multi[ ._-]?audio|esubs?|ensubbed|engsubs?|"
     r"aac|ac3|eac3|ddp|dts|atmos)\b",
@@ -422,6 +422,12 @@ def self_test() -> int:
                       "rows": [{"fileName": "Dream Girl Hindi DVDScr XviD.mp4"}]}
     assert clean_movie_search_title(hq_release) == "Aaha"
     assert clean_movie_search_title(dvdscr_release) == "Dream Girl"
+    sdtv_release = {"title": "Baadshaho Hindi SDTV-Rip", "year": 2017,
+                    "rows": [{"fileName": "Baadshaho (2017) Hindi SDTV-Rip 720p x264.mkv"}]}
+    werip_release = {"title": "Love Ke Liye Kuch Bhi Karega WERip Hindi", "year": 2001,
+                     "rows": [{"fileName": "Love Ke Liye Kuch Bhi Karega (2001) WERip Hindi 720p x264 AAC.mkv"}]}
+    assert clean_movie_search_title(sdtv_release) == "Baadshaho"
+    assert clean_movie_search_title(werip_release) == "Love Ke Liye Kuch Bhi Karega"
     assert clean_movie_search_title(english_title) == "The English Patient"
     ambiguous_english = {"title": "The English", "year": 2020, "rows": [{"fileName": "The English (2020).mp4"}]}
     assert clean_movie_search_title(ambiguous_english) == "The English"
