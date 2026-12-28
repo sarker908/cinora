@@ -659,9 +659,15 @@ function primeMovieGenreMetadata(){
   movieMetadataPrimed=true;
   const baked=mediaMovies.filter(movie=>movie.tmdbBaked&&movie.tmdb?.id).length;
   if(baked/mediaMovies.length>=0.5)return;
-  // Restore the legacy catalogue-wide fallback only when metadata coverage is
-  // below half. Cap this initial background batch at 500; at most 3 requests run.
-  mediaMovies.filter(movie=>!movie.tmdb).slice(0,500).forEach(movie=>ensureMovieMetadata(movie));
+  const pending=mediaMovies.filter(movie=>!movie.tmdb);
+  // Process the full missing set in batches of 500, waiting for each batch
+  // before enqueueing the next. The worker queue itself runs at most 3 at once.
+  const runBatch=async start=>{
+    const batch=pending.slice(start,start+500);
+    await Promise.all(batch.map(movie=>ensureMovieMetadata(movie)));
+    if(start+500<pending.length)runBatch(start+500);
+  };
+  runBatch(0);
 }
 async function loadCatalog(){movies=mediaMovies;total=movies.length;renderMovies();}
 async function runSearch(value){
