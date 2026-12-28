@@ -1,0 +1,130 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+
+const SITE = process.env.CINEMATE_URL || "https://cinemate.fun";
+const ALLOWED_HOSTS = new Set([
+  "dl.ctgfun.com",
+  "movie.ctgfun.com",
+  "data.ctgfun.com",
+  "ftp.ctgfun.com",
+  "media.ctgfun.com",
+]);
+
+const browser = await chromium.launch({ headless: true });
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 1000 },
+  ignoreHTTPSErrors: true,
+});
+await context.route("https://directyp.org/**", route => route.abort());
+const page = await context.newPage();
+const pageErrors = [];
+const episodeChunkRequests = [];
+page.on("pageerror", error => pageErrors.push(error.message));
+page.on("request", request => {
+  if (/ctgfun-episodes-\d+\.json/i.test(request.url())) episodeChunkRequests.push(request.url());
+});
+
+try {
+  await page.goto(SITE, { waitUntil: "domcontentloaded", timeout: 90000 });
+  await page.locator('[data-mode="tv"]').click();
+
+  await page.waitForFunction(() => {
+    const shelves = document.querySelector("#shelvesContainer");
+    return shelves && !shelves.hidden && shelves.querySelectorAll(".tv-genre-shelf").length > 0;
+  }, undefined, { timeout: 120000 });
+
+  const shelfReport = await page.locator("#shelvesContainer .tv-genre-shelf").evaluateAll(shelves =>
+    shelves.map(shelf => ({
+      name: shelf.querySelector(".shelf-heading h3")?.textContent?.trim() || "",
+      cards: shelf.querySelectorAll(".shelf-track .movie-card[data-tv-id]").length,
+      seeAll: Boolean(shelf.querySelector(".shelf-see-all")),
+      className: shelf.className,
+    }))
+  );
+  assert(shelfReport.length > 0, "TV shelves were not rendered");
+  assert(shelfReport.some(shelf => !shelf.className.includes("tv-ott-shelf") && !shelf.className.includes("tv-pending-shelf")),
+    "No TMDB genre shelves were rendered");
+  assert(shelfReport.every(shelf => shelf.cards <= 10), "A TV shelf contains more than 10 cards");
+  assert(shelfReport.every(shelf => shelf.seeAll), "A TV shelf is missing its See all action");
+  const pendingShelf = shelfReport.find(shelf => shelf.className.includes("tv-pending-shelf"));
+  if (pendingShelf) assert(["Other Shows", "All Shows"].includes(pendingShelf.name), "Unmatched shows are not in the Other Shows shelf");
+  assert(episodeChunkRequests.length === 0, "Episode chunks were fetched before a show was opened");
+
+  const firstCard = page.locator("#shelvesContainer .tv-genre-shelf .movie-card[data-tv-id]").first();
+  await firstCard.waitFor({ state: "visible", timeout: 30000 });
+  const showId = await firstCard.getAttribute("data-tv-id");
+  await firstCard.click();
+
+  if (await page.locator("#sponsorGate").isVisible().catch(() => false)) {
+    await page.locator("#sponsorWatchAd").click();
+  }
+  await page.locator("#detailsModal").waitFor({ state: "visible", timeout: 60000 });
+  await page.locator("#tvSeasonSelect option").first().waitFor({ state: "attached", timeout: 60000 });
+  await page.waitForFunction(() =>
+    document.querySelectorAll("#tvEpisodeList .netflix-episode-play").length > 0,
+  undefined, { timeout: 60000 });
+
+  const seasonCount = await page.locator("#tvSeasonSelect option").count();
+  const episodeButtons = page.locator("#tvEpisodeList .netflix-episode-play");
+  const episodeCount = await episodeButtons.count();
+  assert(seasonCount > 0, "No seasons were loaded when the TV show was opened");
+  assert(episodeCount > 0, "No episode files were loaded when the TV show was opened");
+  assert(episodeChunkRequests.length > 0, "Episode files were not lazy-loaded when the show was opened");
+
+  const firstEpisodeTitle = await episodeButtons.first().getAttribute("data-tv-title");
+  const searchTitle = String(firstEpisodeTitle || "").split(" · S")[0].trim();
+  assert(searchTitle, "Could not read the original show title for search testing");
+
+  const sourceIndex = await episodeButtons.evaluateAll(buttons =>
+    buttons.findIndex(button => /\.(mp4|m4v|webm)$/i.test(button.dataset.fileName || ""))
+  );
+  let playback = { tested: false, reason: "No browser-compatible MP4/M4V/WebM source was listed" };
+  if (sourceIndex >= 0) {
+    await episodeButtons.nth(sourceIndex).click();
+    await page.locator("#playerModal").waitFor({ state: "visible", timeout: 30000 });
+    const video = page.locator("#moviePlayer");
+    const currentSrc = await video.evaluate(element => element.currentSrc || element.src);
+    assert(currentSrc, "The TV player did not receive a media URL");
+    const host = new URL(currentSrc).hostname;
+    assert(ALLOWED_HOSTS.has(host), "TV playback URL is not on an approved CTG Fun host: " + host);
+    await page.waitForFunction(() => {
+      const element = document.querySelector("#moviePlayer");
+      return element && (element.readyState >= 2 || element.error);
+    }, undefined, { timeout: 30000 });
+    const state = await video.evaluate(element => ({
+      readyState: element.readyState,
+      paused: element.paused,
+      errorCode: element.error?.code || null,
+      currentSrc: element.currentSrc,
+    }));
+    assert(state.readyState >= 2 && !state.errorCode && !state.paused,
+      "TV video did not start playing: " + JSON.stringify(state));
+    playback = { tested: true, host, readyState: state.readyState, playing: !state.paused };
+    await page.locator("#closePlayer").click();
+  }
+
+  await page.locator("#closeDetails").click();
+  await page.locator("#searchToggle").click();
+  await page.locator("#searchInput").fill(searchTitle);
+  await page.waitForFunction(() => document.querySelectorAll("#searchResults .search-result").length > 0,
+    undefined, { timeout: 30000 });
+  const searchResults = await page.locator("#searchResults .search-result").count();
+  assert(searchResults > 0, "TV title search returned no results for " + searchTitle);
+
+  assert(pageErrors.length === 0, "Browser JavaScript errors: " + pageErrors.join(" | "));
+  console.log(JSON.stringify({
+    site: SITE,
+    tvShelves: shelfReport.length,
+    genreShelves: shelfReport.filter(shelf => !shelf.className.includes("tv-ott-shelf") && !shelf.className.includes("tv-pending-shelf")).length,
+    otherShowsShelf: shelfReport.some(shelf => shelf.name === "Other Shows"),
+    firstShowId: showId,
+    seasons: seasonCount,
+    loadedEpisodes: episodeCount,
+    searchTitle,
+    searchResults,
+    playback,
+    pageErrors,
+  }, null, 2));
+} finally {
+  await browser.close();
+}

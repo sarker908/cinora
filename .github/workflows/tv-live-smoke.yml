@@ -1,0 +1,53 @@
+name: Cinemate live TV smoke test
+
+on:
+  workflow_run:
+    workflows: ["Publish CTG Fun movie sources"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  live-tv:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout current main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Wait for matching Pages deployment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          for attempt in $(seq 1 40); do
+            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=main&per_page=100" --jq '.workflow_runs | map(select(.name == "Deploy static content to Pages" and .head_sha == env.EXPECTED_SHA and .conclusion == "success")) | length')"
+            if [ "$count" -gt 0 ]; then
+              echo "Matching Pages deployment succeeded for $EXPECTED_SHA"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::No successful Pages deployment found for $EXPECTED_SHA"
+          exit 1
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Test TV shelves, seasons, search and playback
+        env:
+          CINEMATE_URL: https://cinemate.fun
+        run: node scripts/smoke_test_tv.mjs

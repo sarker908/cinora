@@ -38,6 +38,7 @@ jobs:
       - name: Syntax checks
         run: |
           node --check assets/js/app.js
+          node --check scripts/smoke_test_tv.mjs
           python -m py_compile scripts/scan_ctgfun.py scripts/prepare_ctgfun.py scripts/enrich_movies_tmdb.py scripts/enrich_tv_tmdb.py scripts/merge_ctgfun_series.py scripts/generate_seo_pages.py
       - name: Run all workflow self-tests
         run: |
