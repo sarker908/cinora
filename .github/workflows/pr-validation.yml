@@ -10,6 +10,7 @@ on:
       - "fix/ctgfun-tmdb-release-tag-cleanup-v3"
       - "fix/preserve-tmdb-search-version"
       - "fix/ctgfun-sdtv-werip-release-tags"
+      - "fix/ctgfun-dvd-rip-release-tag"
 
 permissions:
   contents: read
