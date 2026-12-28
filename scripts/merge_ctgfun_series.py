@@ -14,6 +14,23 @@ def norm(value):
     return "".join(ch for ch in text if unicodedata.category(ch)[0] in "LNM" and not unicodedata.combining(ch))
 
 
+def clean_show_group_title(value):
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    noise = re.compile(
+        r"\s*(?:\((?:19|20)\d{2}\)|dual[ -]?audio|multi[ -]?audio|hindi[ -]?dubbed|"
+        r"hindi|english|bangla|bengali|tamil|telugu|malayalam|kannada|urdu|korean|japanese|chinese|"
+        r"dubbed|subbed|web[ -]?dl|webrip|bluray|dvdrip|brrip|hdrip|hdtv|sdtv|camrip|"
+        r"2160p|1080p|720p|480p|4k|10bit|hdr|aac|dts|x264|x265|hevc)\s*$",
+        re.IGNORECASE,
+    )
+    for _ in range(8):
+        cleaned = noise.sub("", text).strip(" ._-")
+        if not cleaned or cleaned == text:
+            break
+        text = cleaned
+    return text or str(value or "").strip()
+
+
 def read_json(path, default=None):
     if not path:
         return default
@@ -72,7 +89,7 @@ def previous_episode_rows(index_path, manifest_path, chunks_dir):
 
 
 def episode_key(row):
-    title = row.get("showTitle") or row.get("title") or "Unknown series"
+    title = clean_show_group_title(row.get("showTitle") or row.get("title") or "Unknown series")
     year = row.get("showYear") or row.get("year") or ""
     season = int(row.get("seasonNumber") or 1)
     number = int(row.get("episodeNumber") or 0)
@@ -141,7 +158,7 @@ def self_test():
         ]}), encoding="utf-8")
         movie = {"complete": True, "movies": [{"title": "Movie", "directUrl": "https://data.ctgfun.com/movie.mp4"}], "episodes": []}
         series_partial = {"complete": False, "episodes": [
-            {"showTitle": "Old Show", "showYear": 2020, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Old.S01E01.1080p.mkv", "directUrl": "https://ftp.ctgfun.com/old-alt.mkv"},
+            {"showTitle": "Old Show Hindi", "showYear": 2020, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Old.S01E01.1080p.mkv", "directUrl": "https://ftp.ctgfun.com/old-alt.mkv"},
             {"showTitle": "New Show", "seasonNumber": 1, "episodeNumber": 1, "fileName": "New.S01E01.mkv", "directUrl": "https://ftp.ctgfun.com/new.mkv"}
         ], "scanErrors": [{"url": "x", "error": "timeout"}], "stats": {"queuedDirectories": 2}}
         (root / "movie.json").write_text(json.dumps(movie), encoding="utf-8")
