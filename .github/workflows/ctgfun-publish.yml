@@ -161,14 +161,30 @@ jobs:
           python scripts/generate_seo_pages.py --self-test
           python scripts/enrich_movies_tmdb.py --index source/ctgfun-inventory.json --previous previous-movies --deadline-minutes 25 --max-lookups 100000 --miss-retry-days 3
       - name: Normalize and validate chunked inventory
+        env:
+          TMDB_API_READ_ACCESS_TOKEN: ${{ secrets.TMDB_API_READ_ACCESS_TOKEN }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           python scripts/prepare_ctgfun.py source/ctgfun-inventory.json data/ctgfun --first-seen data/ctgfun-first-seen.json
           python scripts/enrich_tv_tmdb.py --tv-shows data/ctgfun/ctgfun-tvshows.json --previous previous-movies/ctgfun-tvshows.json --max-lookups 100000
           python - <<'PY'
           import json
-          d=json.load(open("data/ctgfun/ctgfun-manifest.json"))
-          assert d["chunks"]["movies"], "No movie chunks were generated."
-          print("Validated chunked CTG Fun catalogue:", d["stats"])
+          from pathlib import Path
+          root = Path("data/ctgfun")
+          manifest_path = root / "ctgfun-manifest.json"
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          shows = json.loads((root / manifest["tvShows"]).read_text(encoding="utf-8"))
+          matched = [show for show in shows if isinstance(show.get("tmdb"), dict) and show["tmdb"].get("id")]
+          stats = manifest["stats"]
+          stats["showsWithTmdb"] = len(matched)
+          stats["unmatchedShows"] = len(shows) - len(matched)
+          stats["showsWithPoster"] = sum(bool(show["tmdb"].get("poster_path")) for show in matched)
+          stats["showsWithRating"] = sum(show["tmdb"].get("vote_average") is not None for show in matched)
+          stats["showsWithFirstAirDate"] = sum(bool(show["tmdb"].get("first_air_date")) for show in matched)
+          stats["showsWithoutGenre"] = sum(not show["tmdb"].get("genre_ids") for show in matched) + len(shows) - len(matched)
+          manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+          assert manifest["chunks"]["movies"], "No movie chunks were generated."
+          print("Validated chunked CTG Fun catalogue:", stats)
           PY
           python - <<'PY'
           import json
