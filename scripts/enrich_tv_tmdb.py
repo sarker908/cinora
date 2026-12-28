@@ -37,6 +37,7 @@ from pathlib import Path
 
 DEFAULT_API_BASE = "https://api.themoviedb.org/3"
 MAX_INDEX_BYTES = 2 * 1024 * 1024 - 64 * 1024
+TV_SEARCH_VERSION = 1
 TV_GENRES = {
     10759: "Action & Adventure", 16: "Animation", 35: "Comedy", 80: "Crime",
     99: "Documentary", 18: "Drama", 10751: "Family", 10762: "Kids",
@@ -226,12 +227,15 @@ def lookup_show(client: TmdbClient, show: dict, override=None):
     return (found, "search") if found else (None, "none")
 
 
-def is_fresh(entry: dict, today: dt.date, refresh_days: int) -> bool:
+def is_fresh(entry: dict, today: dt.date, refresh_days: int, search_version: int = TV_SEARCH_VERSION) -> bool:
+    if int(entry.get("tmdbSearchVersion") or 0) != search_version or entry.get("tmdbLookupStatus") == "error":
+        return False
     try:
         checked = dt.date.fromisoformat(str(entry.get("tmdbCheckedAt")))
-    except ValueError:
+    except (TypeError, ValueError):
         return False
-    return (today - checked).days < refresh_days
+    age = (today - checked).days
+    return 0 <= age < refresh_days
 
 
 def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6, max_lookups=6000, error_limit=25, log=print):
@@ -249,10 +253,13 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
         old = previous.get(str(show.get("id")))
         forced = find_override(overrides, show)
         old_tmdb = old.get("tmdb") if old else None
-        if (old_tmdb and is_fresh(old, today, refresh_days)
+        if (old and is_fresh(old, today, refresh_days)
                 and str(old.get("tmdbId") or "") == str(show.get("tmdbId") or "")
-                and (forced is None or old_tmdb.get("id") == forced)):
-            show["tmdb"], show["tmdbCheckedAt"] = old_tmdb, old["tmdbCheckedAt"]
+                and (forced is None or not old_tmdb or old_tmdb.get("id") == forced)):
+            show["tmdb"] = old_tmdb
+            show["tmdbCheckedAt"] = old["tmdbCheckedAt"]
+            show["tmdbSearchVersion"] = TV_SEARCH_VERSION
+            show["tmdbLookupStatus"] = old.get("tmdbLookupStatus") or ("matched" if old_tmdb else "miss")
             stats["reused"] += 1
             continue
         pending.append((show, forced, old))
@@ -303,16 +310,25 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
                         stats["errors"] += 1
                         if stats["errors"] <= 10:
                             log(f"::warning::TMDB lookup failed for {show.get('title')!r}: {error}")
-                    if old and old.get("tmdb"):
-                        show["tmdb"], show["tmdbCheckedAt"] = old["tmdb"], old.get("tmdbCheckedAt", today.isoformat())
-                        stats["stale-kept"] += 1
+                    if old:
+                        show["tmdb"] = old.get("tmdb")
+                        show["tmdbCheckedAt"] = old.get("tmdbCheckedAt", today.isoformat())
+                        if old.get("tmdb"):
+                            stats["stale-kept"] += 1
+                    else:
+                        show["tmdb"] = None
+                        show["tmdbCheckedAt"] = today.isoformat()
+                    show["tmdbSearchVersion"] = TV_SEARCH_VERSION
+                    show["tmdbLookupStatus"] = "error"
                     continue
                 stats[method] += 1
-                if tmdb:
-                    show["tmdb"], show["tmdbCheckedAt"] = tmdb, today.isoformat()
-                    if method == "folder-id" and not ({norm(tmdb["name"]), norm(clean_title(show.get("title")))} & {norm(show.get("title")), norm(clean_title(show.get("title")))}):
-                        if len(mismatches) < 12:
-                            mismatches.append((show.get("title"), tmdb["name"], tmdb["id"]))
+                show["tmdb"] = tmdb
+                show["tmdbCheckedAt"] = today.isoformat()
+                show["tmdbSearchVersion"] = TV_SEARCH_VERSION
+                show["tmdbLookupStatus"] = "matched" if tmdb else "miss"
+                if tmdb and method == "folder-id" and norm(tmdb["name"]) not in {norm(show.get("title")), norm(clean_title(show.get("title")))}:
+                    if len(mismatches) < 12:
+                        mismatches.append((show.get("title"), tmdb["name"], tmdb["id"]))
         except AuthError:
             for future in futures:
                 future.cancel()
@@ -335,13 +351,15 @@ def validate_index(shows):
         assert sid and sid not in seen, f"Duplicate or missing show id: {sid}"
         seen.add(sid)
         tmdb = show.get("tmdb")
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(show.get("tmdbCheckedAt", ""))), f"Missing tmdbCheckedAt for {sid}"
+        assert show.get("tmdbSearchVersion") == TV_SEARCH_VERSION, f"Bad TMDB search cache version for {sid}"
+        assert show.get("tmdbLookupStatus") in {"matched", "miss", "error"}, f"Bad TMDB lookup status for {sid}"
         if tmdb is None:
             continue
         assert isinstance(tmdb, dict) and isinstance(tmdb.get("id"), int) and tmdb["id"] > 0, f"Bad tmdb id for {sid}"
         assert isinstance(tmdb.get("name"), str), f"Bad tmdb name for {sid}"
         assert all(isinstance(i, int) for i in tmdb.get("genre_ids", [])), f"Bad genre_ids for {sid}"
         assert all(isinstance(n, str) and n for n in tmdb.get("genres", [])), f"Bad genres for {sid}"
-        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(show.get("tmdbCheckedAt", ""))), f"Missing tmdbCheckedAt for {sid}"
 
 
 def encode(value) -> bytes:
@@ -361,6 +379,8 @@ def self_test() -> int:
     assert clean_title("When Life Gives You Tangerines Dual audio") == "When Life Gives You Tangerines"
     assert clean_title("Panchayat (2020) 1080p WEB-DL") == "Panchayat"
     assert clean_title("Dark") == "Dark" and clean_title("1899") == "1899" and clean_title("S1") == "S1"
+    assert clean_title("The English Patient") == "The English Patient"
+    assert clean_title("Panchayat Hindi 1080p WEB-DL") == "Panchayat"
     assert parse_year("2018") == 2018 and parse_year("2018-2020") == 2018 and parse_year("") is None
     full = compact_tv({"id": 5, "name": "X", "genres": [{"id": 18, "name": "Drama"}, {"id": 37, "name": "Western"}],
                        "poster_path": "/p.jpg", "vote_average": 7.456, "first_air_date": "2020-01-01", "overview": "dropped"})
@@ -417,8 +437,8 @@ def self_test() -> int:
     by_id = {s["id"]: s for s in shows}
     assert by_id["a"]["tmdb"]["genres"] == ["Comedy"], by_id["a"]
     assert by_id["b"]["tmdb"]["id"] == 13, "should skip the 2010 candidate and pick the more popular 2021 one"
-    assert "tmdb" not in by_id["c"], "exact title is required"
-    assert "tmdb" not in by_id["d"], "404 id with no title match stays unmatched"
+    assert by_id["c"].get("tmdb") is None and by_id["c"].get("tmdbCheckedAt") == "2026-12-13", "misses must be cached"
+    assert by_id["d"].get("tmdb") is None and by_id["d"].get("tmdbLookupStatus") == "miss", "404 id with no title match stays unmatched and cached"
     assert by_id["e"]["tmdb"]["id"] == 300, "override wins"
     assert by_id["f"]["tmdb"]["id"] == 429, "429 is retried"
     assert stats["folder-id"] == 2 and stats["search"] == 1 and stats["override"] == 1 and stats["none"] == 2, stats
@@ -430,7 +450,7 @@ def self_test() -> int:
     previous = {s["id"]: s for s in shows}
     stats2 = enrich(again, previous, overrides, make_client(), today + dt.timedelta(days=3), log=lambda *_: None)
     new_calls = len(calls) - before
-    assert stats2["reused"] == 4 and new_calls <= 8, (stats2, new_calls)  # only the two unmatched shows are retried
+    assert stats2["reused"] == 6 and new_calls == 0, (stats2, new_calls)  # matched and unmatched results are cached
     stats3 = enrich([dict(s) for s in again], previous, overrides, make_client(), today + dt.timedelta(days=45), log=lambda *_: None)
     assert stats3["reused"] == 0, "entries older than the refresh window are looked up again"
 

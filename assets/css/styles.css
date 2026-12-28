@@ -397,6 +397,7 @@ body.player-open{overflow:hidden}
 .netflix-episode-copy p{margin:0 0 10px;color:#888;font-size:11px}
 .netflix-episode-play{padding:7px 12px;border:1px solid #ffffff45;border-radius:3px;background:#ffffff0b;color:#fff;font-family:inherit;font-size:11px;font-weight:600;cursor:pointer}
 .netflix-episode-play:hover{background:#e50914;border-color:#e50914}
+.netflix-episode-sources{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:620px){
  .details-dialog:has(.tv-details-content) .details-hero{min-height:0}
  .details-dialog:has(.tv-details-content) .details-hero-shade{background:linear-gradient(0deg,#080808 0%,rgba(8,8,8,.9) 38%,rgba(8,8,8,.35) 100%)}
