@@ -66,7 +66,7 @@ _NOISE_TAIL = re.compile(
     r"\((?:19|20)\d{2}\)|\[[^\]]*\]|"
     r"\b(?:dual|multi)[ -]?audio\b|\bhindi[ -]?dubbed\b|"
     r"\b(?:hindi|english|bangla|bengali|tamil|telugu|malayalam|kannada|urdu|korean|japanese|chinese|"
-    r"dubbed|subbed|complete|season\s*\d+|s\d{1,2}|web[ -]?dl|webrip|bluray|hdrip|2160p|1080p|720p|480p|x264|x265|hevc)\b"
+    r"dubbed|subbed|complete|season\s*\d+|s\d{1,2}|web[ -]?dl|webrip|bluray|dvdrip|brrip|hdrip|hdtv|sdtv|camrip|proper|repack|2160p|1080p|720p|480p|4k|10bit|hdr|aac|dts|x264|x265|hevc)\b"
     r")\s*$",
     re.IGNORECASE,
 )
