@@ -76,7 +76,12 @@ async function loadCTGMovies(){
   ctgMoviesLoaded=true;
   return true;
 }
-async function ensureFullCatalogue(){return ctgMoviesLoaded;}
+async function ensureFullCatalogue(){
+  if(ctgMoviesLoaded)return true;
+  if(ctgFullPromise)return ctgFullPromise;
+  ctgFullPromise=loadCTGMovies();
+  try{return await ctgFullPromise;}finally{ctgFullPromise=null;}
+}
 const episodeChunkCache=new Map();
 async function loadTVShowEpisodes(show){
   if(show.episodesLoaded)return show.episodes;if(show.episodesPromise)return show.episodesPromise;
@@ -847,4 +852,4 @@ document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventL
 
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
-(async()=>{await loadCTGMovies();if(!mediaMovies.length&&!mediaShows.length)throw new Error("The CTG Fun catalogue contains no playable movies or TV episodes.");primeMovieGenreMetadata();restoreRoute();})().catch(error=>{console.error(error);const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent="Index unavailable";});
+(async()=>{await ensureFullCatalogue();if(!mediaMovies.length&&!mediaShows.length)throw new Error("The CTG Fun catalogue contains no playable movies or TV episodes.");primeMovieGenreMetadata();restoreRoute();})().catch(error=>{console.error(error);const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent="Index unavailable";});
