@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a chunked CTG Fun catalogue using Cinemate's FS-style loading format."""
+"""Build a chunked CTG Fun catalogue using Cinemate's lazy-loading format."""
 import argparse
 import hashlib
 import json
