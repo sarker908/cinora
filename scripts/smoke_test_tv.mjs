@@ -109,6 +109,7 @@ try {
     undefined, { timeout: 30000 });
   const movieSearchResults = await page.locator("#searchResults .search-result").count();
   assert(movieSearchResults > 0, "Movie title search returned no results for " + movieSearchTitle);
+  await page.locator("#closeSearch").click();
 
   await page.locator('[data-mode="tv"]').click();
   await page.waitForFunction(() => {
