@@ -14,7 +14,11 @@ jobs:
   live-tv:
     if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.55.0-noble
     timeout-minutes: 25
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
       - name: Checkout current main
         uses: actions/checkout@v4
@@ -27,7 +31,7 @@ jobs:
           EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           for attempt in $(seq 1 40); do
-            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=main&per_page=100" --jq '.workflow_runs | map(select(.name == "Deploy static content to Pages" and .head_sha == env.EXPECTED_SHA and .conclusion == "success")) | length')"
+            count="$(node -e 'const sha=process.env.EXPECTED_SHA; fetch("https://api.github.com/repos/"+process.env.GITHUB_REPOSITORY+"/actions/runs?branch=main&per_page=100",{headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}}).then(r=>r.json()).then(d=>console.log((d.workflow_runs||[]).filter(x=>x.name==="Deploy static content to Pages"&&x.head_sha===sha&&x.conclusion==="success").length)).catch(()=>process.exit(1))')"
             if [ "$count" -gt 0 ]; then
               echo "Matching Pages deployment succeeded for $EXPECTED_SHA"
               exit 0
@@ -37,15 +41,14 @@ jobs:
           echo "::error::No successful Pages deployment found for $EXPECTED_SHA"
           exit 1
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install Playwright
+      - name: Verify preinstalled browser runtime
         run: |
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
+          node --version
+          npm --version
+          test -d /ms-playwright
+
+      - name: Install Playwright package
+        run: npm install --no-save --no-audit --no-fund playwright@1.55.0
 
       - name: Test TV shelves, seasons, search and playback
         env:
