@@ -8,6 +8,7 @@ on:
       - "fix/ctgfun-empty-tmdb-genres"
       - "fix/ctgfun-tmdb-release-tag-cleanup"
       - "fix/ctgfun-tmdb-release-tag-cleanup-v3"
+      - "fix/preserve-tmdb-search-version"
 
 permissions:
   contents: read
