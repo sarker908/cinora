@@ -18,7 +18,11 @@ const context = await browser.newContext({
 await context.route("https://directyp.org/**", route => route.abort());
 const page = await context.newPage();
 const pageErrors = [];
+const episodeChunkRequests = [];
 page.on("pageerror", error => pageErrors.push(error.message));
+page.on("request", request => {
+  if (/ctgfun-episodes-\\d+\\.json/i.test(request.url())) episodeChunkRequests.push(request.url());
+});
 
 try {
   await page.goto(SITE, { waitUntil: "domcontentloaded", timeout: 90000 });
@@ -42,6 +46,9 @@ try {
     "No TMDB genre shelves were rendered");
   assert(shelfReport.every(shelf => shelf.cards <= 10), "A TV shelf contains more than 10 cards");
   assert(shelfReport.every(shelf => shelf.seeAll), "A TV shelf is missing its See all action");
+  const pendingShelf = shelfReport.find(shelf => shelf.className.includes("tv-pending-shelf"));
+  if (pendingShelf) assert(["Other Shows", "All Shows"].includes(pendingShelf.name), "Unmatched shows are not in the Other Shows shelf");
+  assert(episodeChunkRequests.length === 0, "Episode chunks were fetched before a show was opened");
 
   const firstCard = page.locator("#shelvesContainer .tv-genre-shelf .movie-card[data-tv-id]").first();
   await firstCard.waitFor({ state: "visible", timeout: 30000 });
@@ -62,6 +69,7 @@ try {
   const episodeCount = await episodeButtons.count();
   assert(seasonCount > 0, "No seasons were loaded when the TV show was opened");
   assert(episodeCount > 0, "No episode files were loaded when the TV show was opened");
+  assert(episodeChunkRequests.length > 0, "Episode files were not lazy-loaded when the show was opened");
 
   const firstEpisodeTitle = await episodeButtons.first().getAttribute("data-tv-title");
   const searchTitle = String(firstEpisodeTitle || "").split(" · S")[0].trim();
