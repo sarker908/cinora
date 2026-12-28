@@ -14,6 +14,8 @@ jobs:
   live-tv:
     if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.55.0-noble
     timeout-minutes: 25
     steps:
       - name: Checkout current main
@@ -37,15 +39,14 @@ jobs:
           echo "::error::No successful Pages deployment found for $EXPECTED_SHA"
           exit 1
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install Playwright
+      - name: Verify preinstalled browser runtime
         run: |
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
+          node --version
+          npm --version
+          test -d /ms-playwright
+
+      - name: Install Playwright package
+        run: npm install --no-save --no-audit --no-fund playwright
 
       - name: Test TV shelves, seasons, search and playback
         env:
