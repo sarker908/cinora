@@ -13,18 +13,5 @@
       "enabled": true,
       "head_sampling_rate": 0.1
     }
-  },
-  "d1_databases": [
-    {
-      "binding": "CINORA_DB",
-      "database_name": "cinora_catalog",
-      "database_id": "69b78b8b-a60e-4882-a6df-bc8f166d6e72"
-    }
-  ],
-  "kv_namespaces": [
-    {
-      "binding": "CINORA_PLAYBACK",
-      "id": "19da556e73c14d96b8e4dadb46aa79c4"
-    }
-  ]
+  }
 }
