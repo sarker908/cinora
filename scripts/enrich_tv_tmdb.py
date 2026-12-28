@@ -255,7 +255,7 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
         old_tmdb = old.get("tmdb") if old else None
         if (old and is_fresh(old, today, refresh_days)
                 and str(old.get("tmdbId") or "") == str(show.get("tmdbId") or "")
-                and (forced is None or (old_tmdb and old_tmdb.get("id") == forced)):
+                and (forced is None or (old_tmdb and old_tmdb.get("id") == forced))):
             show["tmdb"] = old_tmdb
             show["tmdbCheckedAt"] = old["tmdbCheckedAt"]
             show["tmdbSearchVersion"] = TV_SEARCH_VERSION
