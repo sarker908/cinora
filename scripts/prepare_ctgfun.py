@@ -220,12 +220,10 @@ def build(data, out, first_seen_path=None):
 
     (out / "ctgfun-tvshows.json").write_text(json.dumps(show_rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     stats = data.get("stats", {})
-    genre_index, genre_files = build_genre_indexes(list(movies.values()), out, data.get("updatedAt"))
-    genre_index_bytes = (out / "ctgfun-home-index.json").stat().st_size
-    genre_pages_bytes = sum((out / filename).stat().st_size for filename in genre_files)
-    manifest = {"schemaVersion": 2, "genreIndex": "ctgfun-home-index.json", "genreFiles": genre_files,
-                "genreCounts": {item["name"]: item["count"] for item in genre_index["genres"]},
-                "moviesWithoutGenre": genre_index["stats"]["withoutGenre"], "source": "CTG Fun", "complete": bool(data.get("complete")), "updatedAt": data.get("updatedAt"), "stats": {"movies": len(movies), "movieFiles": len(movie_rows), "shows": len(shows), "episodes": sum(len(x["episodes"]) for x in shows.values()), "scanErrors": len(data.get("scanErrors", [])), "directoriesScanned": stats.get("directoriesScanned", 0), "directoriesRemaining": stats.get("queuedDirectories", 0), "genreIndexBytes": genre_index_bytes, "genrePagesBytes": genre_pages_bytes, "genrePageFiles": len(genre_files)}, "chunks": {"movies": movie_chunks}, "tvShows": "ctgfun-tvshows.json", "showChunks": show_chunks}
+    movies_without_genre = sum(not movie_genre_ids(movie) for movie in movies.values())
+    movies_with_tmdb = sum(bool((movie.get("tmdb") or {}).get("id")) for movie in movies.values())
+    movies_with_poster = sum(bool((movie.get("tmdb") or {}).get("poster_path")) for movie in movies.values())
+    manifest = {"schemaVersion": 2, "source": "CTG Fun", "complete": bool(data.get("complete")), "updatedAt": data.get("updatedAt"), "moviesWithoutGenre": movies_without_genre, "stats": {"movies": len(movies), "movieFiles": len(movie_rows), "moviesWithTmdb": movies_with_tmdb, "moviesWithPoster": movies_with_poster, "moviesWithoutGenre": movies_without_genre, "shows": len(shows), "episodes": sum(len(x["episodes"]) for x in shows.values()), "scanErrors": len(data.get("scanErrors", [])), "directoriesScanned": stats.get("directoriesScanned", 0), "directoriesRemaining": stats.get("queuedDirectories", 0)}, "chunks": {"movies": movie_chunks}, "tvShows": "ctgfun-tvshows.json", "showChunks": show_chunks}
     (out / "ctgfun-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     if first_seen_path:
         first_seen_path.parent.mkdir(parents=True, exist_ok=True)
@@ -240,7 +238,7 @@ def self_test():
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা", "genre_ids": [28]}}], "episodes": []}
+        source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা", "genre_ids": [28], "poster_path": "/bangla.jpg"}}], "episodes": []}
         first, second = root / "first", root / "second"
         build(source, first, root / "history.json")
         rows = json.loads((first / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
@@ -253,14 +251,16 @@ def self_test():
         build(source, third, root / "history.json")
         rows = json.loads((third / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
         assert next(x for x in rows if x["title"] == "New Movie")["addedAt"]
-        home = json.loads((third / "ctgfun-home-index.json").read_text(encoding="utf-8"))
-        assert home["stats"]["withoutGenre"] == 1, home["stats"]
-        assert home["genres"][0]["items"][0]["tmdb"]["id"] == 9
-        assert home["genres"][0]["count"] == 1
-        assert home["genres"][0]["pages"] and (third / home["genres"][0]["pages"][0]).exists()
-        assert "sources" not in home["genres"][0]["items"][0], "home cards stay compact"
-        page = json.loads((third / home["genres"][0]["pages"][0]).read_text(encoding="utf-8"))
-        assert page[0]["sources"][0]["directUrl"].startswith("https://")
+        manifest = json.loads((third / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        assert manifest["moviesWithoutGenre"] == 1, manifest
+        assert manifest["chunks"]["movies"] == ["ctgfun-movies-0000.json"]
+        assert "genreIndex" not in manifest and "genreFiles" not in manifest
+        assert not (third / "ctgfun-home-index.json").exists()
+        matched = next(x for x in rows if x["title"] == "বাংলা সিনেমা")
+        assert matched["tmdb"]["id"] == 9
+        assert matched["tmdb"]["genre_ids"] == [28]
+        assert matched["tmdb"]["poster_path"] == "/bangla.jpg"
+        assert matched["directUrl"].startswith("https://movie.ctgfun.com/")
     print("CTG Fun preparation self-tests passed.")
 
 
