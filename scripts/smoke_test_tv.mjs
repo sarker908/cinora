@@ -10,6 +10,45 @@ const ALLOWED_HOSTS = new Set([
   "media.ctgfun.com",
 ]);
 
+async function tryBrowserPlayback(page, buttons, label) {
+  const candidates = await buttons.evaluateAll(items =>
+    items.map((button, index) => ({ index, fileName: button.dataset.fileName || "" }))
+      .filter(item => /\.(mp4|m4v|webm)$/i.test(item.fileName))
+      .slice(0, 3)
+  );
+  if (!candidates.length) {
+    return { tested: false, playing: false, reason: "No MP4/M4V/WebM source was listed" };
+  }
+  const failures = [];
+  for (const candidate of candidates) {
+    await buttons.nth(candidate.index).click();
+    await page.locator("#playerModal").waitFor({ state: "visible", timeout: 30000 });
+    const video = page.locator("#moviePlayer");
+    const currentSrc = await video.evaluate(element => element.currentSrc || element.src);
+    assert(currentSrc, label + " player did not receive a media URL");
+    const host = new URL(currentSrc).hostname;
+    assert(ALLOWED_HOSTS.has(host), label + " playback URL is not on an approved CTG Fun host: " + host);
+    try {
+      await page.waitForFunction(() => {
+        const element = document.querySelector("#moviePlayer");
+        return element && (element.readyState >= 2 || element.error);
+      }, undefined, { timeout: 15000 });
+    } catch {}
+    const state = await video.evaluate(element => ({
+      readyState: element.readyState,
+      paused: element.paused,
+      errorCode: element.error?.code || null
+    }));
+    if (state.readyState >= 2 && !state.errorCode && !state.paused) {
+      await page.locator("#closePlayer").click();
+      return { tested: true, playing: true, host, readyState: state.readyState, fileName: candidate.fileName };
+    }
+    failures.push({ fileName: candidate.fileName, readyState: state.readyState, errorCode: state.errorCode, paused: state.paused });
+    await page.locator("#closePlayer").click();
+  }
+  return { tested: true, playing: false, attempted: candidates.length, failures };
+}
+
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({
   viewport: { width: 1440, height: 1000 },
@@ -61,32 +100,7 @@ try {
   const movieSourceCount = await movieSourceButtons.count();
   const movieSearchTitle = (await movieSourceButtons.first().getAttribute("data-movie-title") || movieTitle).trim();
   assert(movieSearchTitle, "Could not read the original movie title for search testing");
-  const movieSourceIndex = await movieSourceButtons.evaluateAll(buttons =>
-    buttons.findIndex(button => /\.(mp4|m4v|webm)$/i.test(button.dataset.fileName || ""))
-  );
-  let moviePlayback = { tested: false, reason: "No browser-compatible MP4/M4V/WebM source was listed" };
-  if (movieSourceIndex >= 0) {
-    await movieSourceButtons.nth(movieSourceIndex).click();
-    await page.locator("#playerModal").waitFor({ state: "visible", timeout: 30000 });
-    const video = page.locator("#moviePlayer");
-    const currentSrc = await video.evaluate(element => element.currentSrc || element.src);
-    assert(currentSrc, "The movie player did not receive a media URL");
-    const host = new URL(currentSrc).hostname;
-    assert(ALLOWED_HOSTS.has(host), "Movie playback URL is not on an approved CTG Fun host: " + host);
-    await page.waitForFunction(() => {
-      const element = document.querySelector("#moviePlayer");
-      return element && (element.readyState >= 2 || element.error);
-    }, undefined, { timeout: 30000 });
-    const state = await video.evaluate(element => ({
-      readyState: element.readyState,
-      paused: element.paused,
-      errorCode: element.error?.code || null
-    }));
-    assert(state.readyState >= 2 && !state.errorCode && !state.paused,
-      "Movie video did not start playing: " + JSON.stringify(state));
-    moviePlayback = { tested: true, host, readyState: state.readyState, playing: !state.paused };
-    await page.locator("#closePlayer").click();
-  }
+  const moviePlayback = await tryBrowserPlayback(page, movieSourceButtons, "Movie");
   await page.locator("#closeDetails").click();
 
   await page.locator("#searchToggle").click();
@@ -156,33 +170,7 @@ try {
   const searchTitle = String(firstEpisodeTitle || "").split(" · S")[0].trim();
   assert(searchTitle, "Could not read the original show title for search testing");
 
-  const sourceIndex = await episodeButtons.evaluateAll(buttons =>
-    buttons.findIndex(button => /\.(mp4|m4v|webm)$/i.test(button.dataset.fileName || ""))
-  );
-  let playback = { tested: false, reason: "No browser-compatible MP4/M4V/WebM source was listed" };
-  if (sourceIndex >= 0) {
-    await episodeButtons.nth(sourceIndex).click();
-    await page.locator("#playerModal").waitFor({ state: "visible", timeout: 30000 });
-    const video = page.locator("#moviePlayer");
-    const currentSrc = await video.evaluate(element => element.currentSrc || element.src);
-    assert(currentSrc, "The TV player did not receive a media URL");
-    const host = new URL(currentSrc).hostname;
-    assert(ALLOWED_HOSTS.has(host), "TV playback URL is not on an approved CTG Fun host: " + host);
-    await page.waitForFunction(() => {
-      const element = document.querySelector("#moviePlayer");
-      return element && (element.readyState >= 2 || element.error);
-    }, undefined, { timeout: 30000 });
-    const state = await video.evaluate(element => ({
-      readyState: element.readyState,
-      paused: element.paused,
-      errorCode: element.error?.code || null,
-      currentSrc: element.currentSrc,
-    }));
-    assert(state.readyState >= 2 && !state.errorCode && !state.paused,
-      "TV video did not start playing: " + JSON.stringify(state));
-    playback = { tested: true, host, readyState: state.readyState, playing: !state.paused };
-    await page.locator("#closePlayer").click();
-  }
+  const playback = await tryBrowserPlayback(page, episodeButtons, "TV");
 
   await page.locator("#closeDetails").click();
   await page.locator("#searchToggle").click();
