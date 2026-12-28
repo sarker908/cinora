@@ -9,6 +9,7 @@ on:
       - "fix/ctgfun-tmdb-release-tag-cleanup"
       - "fix/ctgfun-tmdb-release-tag-cleanup-v3"
       - "fix/preserve-tmdb-search-version"
+      - "fix/ctgfun-sdtv-werip-release-tags"
 
 permissions:
   contents: read
