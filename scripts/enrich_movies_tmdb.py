@@ -2,7 +2,7 @@
 """Add TMDB genres, posters and ratings to the movie catalogue at scan time.
 
 Runs after the scanner and before the catalogue is split into chunks. It reads
-a CTG Fun or FS Plus JSON index and stores a small `tmdb` object on every movie row it can identify,
+a CTG Fun JSON index and stores a small `tmdb` object on every movie row it can identify,
 so the website can build movie genre shelves without asking the metadata worker about
 each of the ~15,000 movies on every visit.
 
@@ -241,8 +241,7 @@ def load_previous(directory) -> dict:
     cache = {}
     if not directory:
         return cache
-    for pattern in ("fsplus-movies-*.json", "ctgfun-movies-*.json"):
-        for path in sorted(Path(directory).glob(pattern)):
+    for path in sorted(Path(directory).glob("ctgfun-movies-*.json")):
             try:
                 rows = json.loads(path.read_text(encoding="utf-8"))
             except ValueError:
@@ -509,7 +508,7 @@ def self_test() -> int:
     assert stats["folder-id"] == 1 and stats["override"] == 1 and stats["search"] == 2, stats
     validate_movies(movies)
 
-    # Existing FS metadata without genre_ids must be repaired from its exact TMDB ID.
+    # Existing CTG metadata without genre_ids must be repaired from its exact TMDB ID.
     repair_row = row(10, "Genre Repair", 2020)
     repair_cache = {group_key("Genre Repair", 2020): {
         "tmdb": {"id": 444, "title": "Genre Repair", "release_date": "2020-01-01"},
@@ -522,8 +521,8 @@ def self_test() -> int:
     import tempfile
     today = dt.date(2026, 12, 13)
     with tempfile.TemporaryDirectory() as tmp:
-        legacy_rows = [{k: v for k, v in row.items() if k != "tmdbSearchVersion"} for row in movies]
-        (Path(tmp) / "fsplus-movies-0001.json").write_text(json.dumps(legacy_rows), encoding="utf-8")
+        cache_rows = [{k: v for k, v in row.items() if k != "tmdbSearchVersion"} for row in movies]
+        (Path(tmp) / "ctgfun-movies-0001.json").write_text(json.dumps(cache_rows), encoding="utf-8")
         cache = load_previous(tmp)
     assert sum(1 for v in cache.values() if v["tmdb"]) == 4 and sum(1 for v in cache.values() if v["tmdb"] is None) == 4, cache
     assert all(r.get("tmdb") is None and r.get("tmdbCheckedAt") for r in movies if r["id"] in ("r5", "r7", "r8", "r9")), "misses are recorded"
@@ -577,7 +576,7 @@ def self_test() -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--index", type=Path, default=Path("source/ctgfun-inventory.json"))
-    parser.add_argument("--previous", type=Path, help="directory with previously published movie chunks (FS Plus or CTG Fun)")
+    parser.add_argument("--previous", type=Path, help="directory with previously published CTG Fun movie chunks")
     parser.add_argument("--overrides", type=Path, default=Path("scripts/tmdb_movie_overrides.json"))
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--rps", type=float, default=25.0)
