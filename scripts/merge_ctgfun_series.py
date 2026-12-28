@@ -88,6 +88,27 @@ def previous_episode_rows(index_path, manifest_path, chunks_dir):
     return rows
 
 
+def previous_movie_rows(directory, manifest_path=None):
+    rows = []
+    manifest = read_json(manifest_path, {}) if manifest_path else {}
+    expected = (manifest.get("chunks") or {}).get("movies") or []
+    paths = [Path(directory) / name for name in expected] if expected else sorted(Path(directory).glob("ctgfun-movies-*.json"))
+    for path in paths:
+        if not path.is_file():
+            raise ValueError(f"Previous movie chunk is missing: {path.name}")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, list):
+            raise ValueError(f"Previous movie chunk is invalid: {path.name}")
+        for row in payload:
+            if isinstance(row, dict) and row.get("title") and row.get("directUrl"):
+                rows.append(dict(row))
+    return rows
+
+
+def movie_key(row):
+    return norm(row.get("title") or "Unknown movie"), str(row.get("year") or "")
+
+
 def episode_key(row):
     title = clean_show_group_title(row.get("showTitle") or row.get("title") or "Unknown series")
     year = row.get("showYear") or row.get("year") or ""
@@ -97,52 +118,87 @@ def episode_key(row):
     return norm(title), str(year), season, number, fallback
 
 
-def merge(movie_path, series_path, previous_index, previous_manifest, previous_chunks, output):
+def merge(movie_path, series_path, previous_movie_dir, previous_index, previous_manifest, previous_chunks, output):
     movies = read_json(movie_path)
     if not isinstance(movies, dict) or not isinstance(movies.get("movies"), list):
         raise ValueError("Movie inventory is missing or invalid; refusing to publish.")
     series = read_json(series_path, None)
     series_present = isinstance(series, dict) and isinstance(series.get("episodes"), list)
-    previous_rows = previous_episode_rows(previous_index, previous_manifest, previous_chunks)
-    current_rows = series.get("episodes", []) if series_present else []
-    complete = bool(series_present and series.get("complete") and not series.get("scanErrors")
-                    and not (series.get("stats") or {}).get("queuedDirectories", 0))
-    if complete and previous_rows and not current_rows:
+
+    current_movie_rows = movies.get("movies", [])
+    old_movie_rows = previous_movie_rows(previous_movie_dir, previous_manifest)
+    movie_stats_in = movies.get("stats") or {}
+    movie_complete = bool(movies.get("complete") and not movies.get("scanErrors")
+                          and not movie_stats_in.get("queuedDirectories", 0))
+    if movie_complete and old_movie_rows and not current_movie_rows:
+        raise ValueError("Movie scan claims complete but returned zero files; refusing destructive replacement.")
+    selected_movies = current_movie_rows if movie_complete else current_movie_rows + old_movie_rows
+    movie_groups = {}
+    for row in selected_movies:
+        if not isinstance(row, dict) or not row.get("directUrl"):
+            continue
+        bucket = movie_groups.setdefault(movie_key(row), {})
+        bucket.setdefault(str(row["directUrl"]), row)
+    movie_rows = []
+    for key in sorted(movie_groups):
+        movie_rows.extend(movie_groups[key].values())
+
+    old_episode_rows = previous_episode_rows(previous_index, previous_manifest, previous_chunks)
+    current_episode_rows = series.get("episodes", []) if series_present else []
+    series_complete = bool(series_present and series.get("complete") and not series.get("scanErrors")
+                           and not (series.get("stats") or {}).get("queuedDirectories", 0))
+    if series_complete and old_episode_rows and not current_episode_rows:
         raise ValueError("Series scan claims complete but returned zero episodes; refusing destructive replacement.")
 
-    selected = current_rows if complete else previous_rows + current_rows
-    grouped = {}
-    for row in selected:
+    selected_episodes = current_episode_rows if series_complete else old_episode_rows + current_episode_rows
+    episode_groups = {}
+    for row in selected_episodes:
         if not isinstance(row, dict) or not row.get("directUrl"):
             continue
         key = episode_key(row)
-        bucket = grouped.setdefault(key, {})
+        bucket = episode_groups.setdefault(key, {})
         bucket.setdefault(str(row["directUrl"]), row)
-    episodes = []
-    for key in sorted(grouped):
-        episodes.extend(grouped[key].values())
+    episode_rows = []
+    for key in sorted(episode_groups):
+        episode_rows.extend(episode_groups[key].values())
 
     merged = dict(movies)
-    merged["episodes"] = episodes
-    movie_complete = bool(movies.get("complete"))
-    merged["complete"] = movie_complete and complete
-    movie_stats = dict(movies.get("stats") or {})
-    movie_stats.update({
-        "seriesScanComplete": complete,
+    merged["movies"] = movie_rows
+    merged["episodes"] = episode_rows
+    merged["complete"] = movie_complete and series_complete
+    stats = dict(movie_stats_in)
+    stats.update({
+        "movieScanComplete": movie_complete,
+        "movieInventoryFiles": len(current_movie_rows),
+        "preservedPreviousMovieFiles": len(old_movie_rows) if not movie_complete else 0,
+        "mergedMovieFiles": len(movie_rows),
+        "uniqueMovies": len(movie_groups),
+        "seriesScanComplete": series_complete,
         "seriesInventoryPresent": series_present,
-        "seriesEpisodeFiles": len(current_rows),
-        "preservedPreviousEpisodeFiles": len(previous_rows) if not complete else 0,
-        "mergedEpisodeFiles": len(episodes),
-        "uniqueSeriesEpisodes": len(grouped),
+        "seriesEpisodeFiles": len(current_episode_rows),
+        "preservedPreviousEpisodeFiles": len(old_episode_rows) if not series_complete else 0,
+        "mergedEpisodeFiles": len(episode_rows),
+        "uniqueSeriesEpisodes": len(episode_groups),
     })
-    merged["stats"] = movie_stats
+    merged["stats"] = stats
     merged["seriesScanErrors"] = (series.get("scanErrors") or []) if series_present else [{"url": "series-scan", "error": "series inventory artifact unavailable"}]
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     Path(output).write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({"seriesInventoryPresent": series_present, "seriesScanComplete": complete,
-                      "currentEpisodeFiles": len(current_rows), "preservedPreviousEpisodeFiles": len(previous_rows) if not complete else 0,
-                      "mergedEpisodeFiles": len(episodes), "uniqueEpisodes": len(grouped),
-                      "movieFiles": len(merged.get("movies", []))}, ensure_ascii=False))
+    print(json.dumps({
+        "movieScanComplete": movie_complete,
+        "currentMovieFiles": len(current_movie_rows),
+        "preservedPreviousMovieFiles": len(old_movie_rows) if not movie_complete else 0,
+        "mergedMovieFiles": len(movie_rows),
+        "uniqueMovies": len(movie_groups),
+        "seriesInventoryPresent": series_present,
+        "seriesScanComplete": series_complete,
+        "currentEpisodeFiles": len(current_episode_rows),
+        "preservedPreviousEpisodeFiles": len(old_episode_rows) if not series_complete else 0,
+        "mergedEpisodeFiles": len(episode_rows),
+        "uniqueEpisodes": len(episode_groups),
+    }, ensure_ascii=False))
+
+
 
 
 def self_test():
@@ -150,37 +206,53 @@ def self_test():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "chunks").mkdir()
+        previous_movies = root / "previous-movies"
+        previous_movies.mkdir()
+        (previous_movies / "ctgfun-movies-0000.json").write_text(json.dumps([
+            {"title": "Old Movie", "year": 2019, "directUrl": "https://data.ctgfun.com/old-movie.mp4", "fileName": "Old.Movie.2019.mp4"}
+        ]), encoding="utf-8")
         old_shows = [{"id": "old", "title": "Old Show", "year": 2020}]
         (root / "shows.json").write_text(json.dumps(old_shows), encoding="utf-8")
-        (root / "manifest.json").write_text(json.dumps({"showChunks": {"old": ["episodes.json"]}}), encoding="utf-8")
+        (root / "manifest.json").write_text(json.dumps({"chunks": {"movies": ["ctgfun-movies-0000.json"]}, "showChunks": {"old": ["episodes.json"]}}), encoding="utf-8")
         (root / "chunks" / "episodes.json").write_text(json.dumps({"old": [
             {"seasonNumber": 1, "episodeNumber": 1, "fileName": "Old.S01E01.mkv", "directUrl": "https://data.ctgfun.com/old.mkv"}
         ]}), encoding="utf-8")
-        movie = {"complete": True, "movies": [{"title": "Movie", "directUrl": "https://data.ctgfun.com/movie.mp4"}], "episodes": []}
+        movie = {"complete": False, "movies": [
+            {"title": "New Movie", "year": 2026, "directUrl": "https://data.ctgfun.com/new-movie.mp4"},
+            {"title": "Old Movie", "year": 2019, "directUrl": "https://ftp.ctgfun.com/old-movie-alt.mp4"}
+        ], "episodes": [], "scanErrors": [{"url": "x", "error": "timeout"}], "stats": {"queuedDirectories": 2}}
         series_partial = {"complete": False, "episodes": [
             {"showTitle": "Old Show Hindi", "showYear": 2020, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Old.S01E01.1080p.mkv", "directUrl": "https://ftp.ctgfun.com/old-alt.mkv"},
             {"showTitle": "New Show", "seasonNumber": 1, "episodeNumber": 1, "fileName": "New.S01E01.mkv", "directUrl": "https://ftp.ctgfun.com/new.mkv"}
         ], "scanErrors": [{"url": "x", "error": "timeout"}], "stats": {"queuedDirectories": 2}}
         (root / "movie.json").write_text(json.dumps(movie), encoding="utf-8")
         (root / "series.json").write_text(json.dumps(series_partial), encoding="utf-8")
-        merge(root / "movie.json", root / "series.json", root / "shows.json", root / "manifest.json", root / "chunks", root / "partial.json")
+        merge(root / "movie.json", root / "series.json", previous_movies, root / "shows.json", root / "manifest.json", root / "chunks", root / "partial.json")
         partial = json.loads((root / "partial.json").read_text(encoding="utf-8"))
-        assert len(partial["movies"]) == 1
+        assert len(partial["movies"]) == 3, partial["movies"]
+        assert partial["stats"]["uniqueMovies"] == 2
+        assert partial["stats"]["preservedPreviousMovieFiles"] == 1
         assert len(partial["episodes"]) == 3, partial["episodes"]
         series_complete = {"complete": True, "episodes": [
             {"showTitle": "New Show", "seasonNumber": 1, "episodeNumber": 1, "fileName": "New.S01E01.mkv", "directUrl": "https://ftp.ctgfun.com/new.mkv"}
         ], "scanErrors": [], "stats": {"queuedDirectories": 0}}
         (root / "series.json").write_text(json.dumps(series_complete), encoding="utf-8")
-        merge(root / "movie.json", root / "series.json", root / "shows.json", root / "manifest.json", root / "chunks", root / "complete.json")
+        merge(root / "movie.json", root / "series.json", previous_movies, root / "shows.json", root / "manifest.json", root / "chunks", root / "complete.json")
         complete = json.loads((root / "complete.json").read_text(encoding="utf-8"))
         assert len(complete["episodes"]) == 1 and complete["episodes"][0]["showTitle"] == "New Show"
-        print("CTG Fun series merge self-tests passed.")
+        movie_complete = {"complete": True, "movies": [{"title": "New Movie", "year": 2026, "directUrl": "https://data.ctgfun.com/new-movie.mp4"}], "episodes": [], "scanErrors": [], "stats": {"queuedDirectories": 0}}
+        (root / "movie-complete.json").write_text(json.dumps(movie_complete), encoding="utf-8")
+        merge(root / "movie-complete.json", root / "series.json", previous_movies, root / "shows.json", root / "manifest.json", root / "chunks", root / "complete-movies.json")
+        complete_movies = json.loads((root / "complete-movies.json").read_text(encoding="utf-8"))
+        assert len(complete_movies["movies"]) == 1 and complete_movies["movies"][0]["title"] == "New Movie"
+        print("CTG Fun movie and series merge self-tests passed.")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--movies")
     parser.add_argument("--series")
+    parser.add_argument("--previous-movies-dir", default="previous-movies")
     parser.add_argument("--previous-tv-index")
     parser.add_argument("--previous-manifest")
     parser.add_argument("--previous-episodes-dir", default="previous-series")
@@ -192,7 +264,7 @@ def main():
         return
     if not args.movies:
         parser.error("--movies is required")
-    merge(args.movies, args.series, args.previous_tv_index, args.previous_manifest, args.previous_episodes_dir, args.output)
+    merge(args.movies, args.series, args.previous_movies_dir, args.previous_tv_index, args.previous_manifest, args.previous_episodes_dir, args.output)
 
 
 if __name__ == "__main__":
