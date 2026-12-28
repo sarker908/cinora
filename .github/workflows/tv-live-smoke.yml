@@ -31,7 +31,7 @@ jobs:
           EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           for attempt in $(seq 1 40); do
-            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=main&per_page=100" --jq '.workflow_runs | map(select(.name == "Deploy static content to Pages" and .head_sha == env.EXPECTED_SHA and .conclusion == "success")) | length')"
+            count="$(node -e 'const sha=process.env.EXPECTED_SHA; fetch("https://api.github.com/repos/"+process.env.GITHUB_REPOSITORY+"/actions/runs?branch=main&per_page=100",{headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}}).then(r=>r.json()).then(d=>console.log((d.workflow_runs||[]).filter(x=>x.name==="Deploy static content to Pages"&&x.head_sha===sha&&x.conclusion==="success").length)).catch(()=>process.exit(1))')"
             if [ "$count" -gt 0 ]; then
               echo "Matching Pages deployment succeeded for $EXPECTED_SHA"
               exit 0
