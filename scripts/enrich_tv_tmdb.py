@@ -438,7 +438,7 @@ def self_test() -> int:
     assert by_id["a"]["tmdb"]["genres"] == ["Comedy"], by_id["a"]
     assert by_id["b"]["tmdb"]["id"] == 13, "should skip the 2010 candidate and pick the more popular 2021 one"
     assert by_id["c"].get("tmdb") is None and by_id["c"].get("tmdbCheckedAt") == "2026-12-13", "misses must be cached"
-    assert "tmdb" not in by_id["d"], "404 id with no title match stays unmatched"
+    assert by_id["d"].get("tmdb") is None and by_id["d"].get("tmdbLookupStatus") == "miss", "404 id with no title match stays unmatched and cached"
     assert by_id["e"]["tmdb"]["id"] == 300, "override wins"
     assert by_id["f"]["tmdb"]["id"] == 429, "429 is retried"
     assert stats["folder-id"] == 2 and stats["search"] == 1 and stats["override"] == 1 and stats["none"] == 2, stats
