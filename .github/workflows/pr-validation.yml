@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "fix/ctgfun-metadata-seo-history"
+      - "fix/ctgfun-full-chunk-loading"
 
 permissions:
   contents: read
