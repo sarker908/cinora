@@ -29,6 +29,6 @@
       ]
     }
   ],
-  "buildCommand": "python3 scripts/generate_seo_pages.py --self-test && python3 scripts/generate_seo_pages.py",
+  "buildCommand": "python3 scripts/generate_seo_pages.py --self-test && python3 scripts/generate_seo_pages.py --catalogue-base https://pub-84b088de470c4dcb92d9283c1963e790.r2.dev",
   "outputDirectory": "."
 }
