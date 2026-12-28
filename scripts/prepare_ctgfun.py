@@ -138,14 +138,14 @@ def build_genre_indexes(movies, out, updated_at):
 
 def clean_show_group_title(value):
     """Normalize release-labelled folder variants for grouping, not for display."""
-    original = re.sub(r"\\s+", " ", str(value or "")).strip()
+    original = re.sub(r"\s+", " ", str(value or "")).strip()
     text = original
     noise = re.compile(
-        r"\\s*(?:\\((?:19|20)\\d{2}\\)|"
+        r"\s*(?:\((?:19|20)\d{2}\)|"
         r"dual[ -]?audio|multi[ -]?audio|hindi[ -]?dubbed|"
         r"hindi|english|bangla|bengali|tamil|telugu|malayalam|kannada|urdu|korean|japanese|chinese|"
         r"dubbed|subbed|web[ -]?dl|webrip|bluray|dvdrip|brrip|hdrip|hdtv|sdtv|camrip|"
-        r"2160p|1080p|720p|480p|4k|10bit|hdr|aac|dts|x264|x265|hevc)\\s*$",
+        r"2160p|1080p|720p|480p|4k|10bit|hdr|aac|dts|x264|x265|hevc)\s*$",
         re.IGNORECASE,
     )
     for _ in range(8):
