@@ -228,7 +228,7 @@ def lookup_show(client: TmdbClient, show: dict, override=None):
 
 
 def is_fresh(entry: dict, today: dt.date, refresh_days: int, search_version: int = TV_SEARCH_VERSION) -> bool:
-    if int(entry.get("tmdbSearchVersion") or 0) != search_version:
+    if int(entry.get("tmdbSearchVersion") or 0) != search_version or entry.get("tmdbLookupStatus") == "error":
         return False
     try:
         checked = dt.date.fromisoformat(str(entry.get("tmdbCheckedAt")))
@@ -259,6 +259,7 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
             show["tmdb"] = old_tmdb
             show["tmdbCheckedAt"] = old["tmdbCheckedAt"]
             show["tmdbSearchVersion"] = TV_SEARCH_VERSION
+            show["tmdbLookupStatus"] = old.get("tmdbLookupStatus") or ("matched" if old_tmdb else "miss")
             stats["reused"] += 1
             continue
         pending.append((show, forced, old))
@@ -312,14 +313,19 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
                     if old:
                         show["tmdb"] = old.get("tmdb")
                         show["tmdbCheckedAt"] = old.get("tmdbCheckedAt", today.isoformat())
-                        show["tmdbSearchVersion"] = TV_SEARCH_VERSION
                         if old.get("tmdb"):
                             stats["stale-kept"] += 1
+                    else:
+                        show["tmdb"] = None
+                        show["tmdbCheckedAt"] = today.isoformat()
+                    show["tmdbSearchVersion"] = TV_SEARCH_VERSION
+                    show["tmdbLookupStatus"] = "error"
                     continue
                 stats[method] += 1
                 show["tmdb"] = tmdb
                 show["tmdbCheckedAt"] = today.isoformat()
                 show["tmdbSearchVersion"] = TV_SEARCH_VERSION
+                show["tmdbLookupStatus"] = "matched" if tmdb else "miss"
                 if tmdb and method == "folder-id" and norm(tmdb["name"]) not in {norm(show.get("title")), norm(clean_title(show.get("title")))}:
                     if len(mismatches) < 12:
                         mismatches.append((show.get("title"), tmdb["name"], tmdb["id"]))
@@ -347,6 +353,7 @@ def validate_index(shows):
         tmdb = show.get("tmdb")
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(show.get("tmdbCheckedAt", ""))), f"Missing tmdbCheckedAt for {sid}"
         assert show.get("tmdbSearchVersion") == TV_SEARCH_VERSION, f"Bad TMDB search cache version for {sid}"
+        assert show.get("tmdbLookupStatus") in {"matched", "miss", "error"}, f"Bad TMDB lookup status for {sid}"
         if tmdb is None:
             continue
         assert isinstance(tmdb, dict) and isinstance(tmdb.get("id"), int) and tmdb["id"] > 0, f"Bad tmdb id for {sid}"
