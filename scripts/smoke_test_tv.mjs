@@ -21,7 +21,7 @@ const pageErrors = [];
 const episodeChunkRequests = [];
 page.on("pageerror", error => pageErrors.push(error.message));
 page.on("request", request => {
-  if (/ctgfun-episodes-\\d+\\.json/i.test(request.url())) episodeChunkRequests.push(request.url());
+  if (/ctgfun-episodes-\d+\.json/i.test(request.url())) episodeChunkRequests.push(request.url());
 });
 
 try {
