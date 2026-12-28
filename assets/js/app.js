@@ -424,7 +424,7 @@ function ensureTVMetadata(show){
     metadataQueues.tv.push(async()=>{
       try{
         let candidate=null;
-        // FS Plus folders often carry the exact TMDB ID. Prefer that stable
+        // CTG Fun folders may carry the exact TMDB ID. Prefer that stable
         // identifier over title matching, which can fail on punctuation or aliases.
         if(show.tmdbId){
           const detailResponse=await fetch(TMDB_WORKER+"/api/tmdb/details?media_type=tv&id="+encodeURIComponent(show.tmdbId),{headers:{Accept:"application/json"}});
