@@ -5,10 +5,13 @@ on:
     paths:
       - "scripts/prepare_ctgfun.py"
       - "scripts/enrich_movies_tmdb.py"
+      - "scripts/enrich_tv_tmdb.py"
+      - "scripts/merge_ctgfun_series.py"
       - ".github/workflows/ctgfun-publish.yml"
+      - ".github/workflows/ctgfun-series-inventory.yml"
   workflow_dispatch:
   workflow_run:
-    workflows: ["CTG Fun movies and series inventory"]
+    workflows: ["CTG Fun movies and series inventory", "CTG Fun series inventory"]
     types: [completed]
 permissions:
   actions: read
@@ -29,25 +32,43 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          MOVIE_RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ctgfun-inventory.yml/runs?per_page=50" --jq '.workflow_runs | map(select(.status == "completed" and .conclusion == "success")) | sort_by(.created_at) | last | .id')"
+          SERIES_RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ctgfun-series-inventory.yml/runs?per_page=50" --jq '.workflow_runs | map(select(.status == "completed" and .conclusion == "success")) | sort_by(.created_at) | last | .id')"
           if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
-            RUN_ID="${{ github.event.workflow_run.id }}"
-          else
-            RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ctgfun-inventory.yml/runs?per_page=30" --jq '.workflow_runs | map(select(.status == "completed" and .conclusion == "success")) | sort_by(.created_at) | last | .id')"
+            EVENT_ID="${{ github.event.workflow_run.id }}"
+            EVENT_NAME="${{ github.event.workflow_run.name }}"
+            if [ "$EVENT_NAME" = "CTG Fun movies and series inventory" ]; then MOVIE_RUN_ID="$EVENT_ID"; fi
+            if [ "$EVENT_NAME" = "CTG Fun series inventory" ]; then SERIES_RUN_ID="$EVENT_ID"; fi
           fi
-          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No successful CTG Fun inventory run is available."
+          if [ -z "$MOVIE_RUN_ID" ] || [ "$MOVIE_RUN_ID" = "null" ]; then
+            echo "No successful CTG Fun movie inventory run is available."
             exit 1
           fi
-          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-          echo "Using inventory run $RUN_ID"
-      - name: Download scanned inventory
+          echo "movie_run_id=$MOVIE_RUN_ID" >> "$GITHUB_OUTPUT"
+          if [ -n "$SERIES_RUN_ID" ] && [ "$SERIES_RUN_ID" != "null" ]; then
+            echo "series_run_id=$SERIES_RUN_ID" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Using movie inventory run $MOVIE_RUN_ID"
+          echo "Using series inventory run ${SERIES_RUN_ID:-none}"
+      - name: Download scanned movie inventory
         uses: actions/download-artifact@v4
         with:
           name: ctgfun-movies-series-inventory
-          path: source
+          path: source/movie
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          run-id: ${{ steps.source.outputs.run_id }}
+          run-id: ${{ steps.source.outputs.movie_run_id }}
+
+      - name: Download independent series inventory
+        if: steps.source.outputs.series_run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ctgfun-series-inventory
+          path: source/series
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.source.outputs.series_run_id }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -83,6 +104,17 @@ jobs:
           aws s3 sync s3://cinemate-data/ previous-movies/ --endpoint-url "$ENDPOINT" --exclude "*" --include "ctgfun-movies-*.json" --only-show-errors
           aws s3 cp s3://cinemate-data/ctgfun-tvshows.json previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
           aws s3 cp s3://cinemate-data/ctgfun-manifest.json previous-movies/ctgfun-manifest.json --endpoint-url "$ENDPOINT" --only-show-errors
+          mkdir -p previous-series
+          python - <<'PY' > previous-series/chunks.txt
+          import json
+          from pathlib import Path
+          manifest=json.loads(Path("previous-movies/ctgfun-manifest.json").read_text(encoding="utf-8"))
+          print("\\n".join(sorted({name for names in manifest.get("showChunks", {}).values() for name in names})))
+          PY
+          while IFS= read -r chunk; do
+            [ -z "$chunk" ] && continue
+            aws s3 cp "s3://cinemate-data/$chunk" "previous-series/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
+          done < previous-series/chunks.txt
           if aws s3api head-object --bucket cinemate-data --key ctgfun-first-seen.json --endpoint-url "$ENDPOINT" >/dev/null 2>head.err; then
             aws s3 cp s3://cinemate-data/ctgfun-first-seen.json data/ctgfun-first-seen.json --endpoint-url "$ENDPOINT" --only-show-errors
           elif grep -Eq '404|Not Found|NoSuchKey' head.err; then
@@ -92,6 +124,20 @@ jobs:
             echo "Could not verify first-seen history in R2; refusing to reset it."
             exit 1
           fi
+      - name: Merge movie and series inventories safely
+        run: |
+          SERIES_ARGS=()
+          if [ -f source/series/ctgfun-series-inventory.json ]; then
+            SERIES_ARGS=(--series source/series/ctgfun-series-inventory.json)
+          fi
+          python scripts/merge_ctgfun_series.py \
+            --movies source/movie/ctgfun-inventory.json \
+            "${SERIES_ARGS[@]}" \
+            --previous-tv-index previous-movies/ctgfun-tvshows.json \
+            --previous-manifest previous-movies/ctgfun-manifest.json \
+            --previous-episodes-dir previous-series \
+            --output source/ctgfun-inventory.json
+
       - name: Enrich CTG Fun movies with TMDB metadata
         env:
           TMDB_API_READ_ACCESS_TOKEN: ${{ secrets.TMDB_API_READ_ACCESS_TOKEN }}
@@ -110,11 +156,14 @@ jobs:
           python scripts/scan_ctgfun.py --self-test
           python scripts/prepare_ctgfun.py --self-test
           python scripts/enrich_movies_tmdb.py --self-test
+          python scripts/enrich_tv_tmdb.py --self-test
+          python scripts/merge_ctgfun_series.py --self-test
           python scripts/generate_seo_pages.py --self-test
           python scripts/enrich_movies_tmdb.py --index source/ctgfun-inventory.json --previous previous-movies --deadline-minutes 25 --max-lookups 100000 --miss-retry-days 3
       - name: Normalize and validate chunked inventory
         run: |
           python scripts/prepare_ctgfun.py source/ctgfun-inventory.json data/ctgfun --first-seen data/ctgfun-first-seen.json
+          python scripts/enrich_tv_tmdb.py --tv-shows data/ctgfun/ctgfun-tvshows.json --previous previous-movies/ctgfun-tvshows.json --max-lookups 100000
           python - <<'PY'
           import json
           d=json.load(open("data/ctgfun/ctgfun-manifest.json"))
