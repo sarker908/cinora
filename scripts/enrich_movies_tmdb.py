@@ -53,7 +53,7 @@ def group_key(title, year) -> str:
     return "".join(ch for ch in chars if unicodedata.category(ch)[0] in "LMN") + "|" + str(year or "")
 
 
-MOVIE_SEARCH_CLEANUP_VERSION = 4
+MOVIE_SEARCH_CLEANUP_VERSION = 5
 
 _MOVIE_LANGUAGE_TAGS = (
     "hindi|punjabi|arabic|english|bangla|bengali|tamil|telugu|malayalam|kannada|urdu|"
@@ -69,7 +69,7 @@ _MOVIE_RELEASE_TAIL = re.compile(
     r"(?:^|[\s._-])(?:"
     r"dual[ ._-]?audio|multi[ ._-]?audio|hindi[ ._-]?dubbed|"
     r"web[ ._-]?dl|web[ ._-]?rip|we[ ._-]?rip|web[ ._-]?hd|sdtv(?:[ ._-]?rip)?|blu[ ._-]?ray|brrip|"
-    r"hdrip|dvdrip|dvdscr|dvdscreener|bdrip|hdcam|hdts|hdtc|camrip|hdtv|pre[ ._-]?dvd|predvd|"
+    r"hdrip|dvdrip|dvd[ ._-]?rip|dvdscr|dvdscreener|bdrip|hdcam|hdts|hdtc|camrip|hdtv|pre[ ._-]?dvd|predvd|"
     r"2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
     r"x264|x265|h264|h265|hevc|av1|xvid|divx|1cd(?:rip)?|2cd(?:rip)?|"
     r"esubs?|ensubbed|engsubs?|subbed|dubbed|"
@@ -87,7 +87,7 @@ _MOVIE_CONTEXT_RELEASE_TAIL = re.compile(
 _MOVIE_RELEASE_CONTEXT = re.compile(
     r"\b(?:2160p|1440p|1080p|720p|576p|480p|360p|4k|8k|uhd|fhd|"
     r"web[ ._-]?(?:dl|rip|hd)|we[ ._-]?rip|sdtv(?:[ ._-]?rip)?|blu[ ._-]?ray|brrip|hdrip|dvdrip|hdcam|hdts|"
-    r"pre[ ._-]?dvd|predvd|dvdscr|dvdscreener|bdrip|hdtc|camrip|x264|x265|h264|h265|hevc|av1|xvid|divx|"
+    r"pre[ ._-]?dvd|predvd|dvdrip|dvd[ ._-]?rip|dvdscr|dvdscreener|bdrip|hdtc|camrip|x264|x265|h264|h265|hevc|av1|xvid|divx|"
     r"dual[ ._-]?audio|multi[ ._-]?audio|esubs?|ensubbed|engsubs?|"
     r"aac|ac3|eac3|ddp|dts|atmos)\b",
     re.IGNORECASE,
@@ -428,6 +428,9 @@ def self_test() -> int:
                      "rows": [{"fileName": "Love Ke Liye Kuch Bhi Karega (2001) WERip Hindi 720p x264 AAC.mkv"}]}
     assert clean_movie_search_title(sdtv_release) == "Baadshaho"
     assert clean_movie_search_title(werip_release) == "Love Ke Liye Kuch Bhi Karega"
+    dvd_rip_release = {"title": "Ek Deewana Tha Dvd Rip", "year": 2011,
+                       "rows": [{"fileName": "Ek_Deewana_Tha_(2011)_1CD_DVDRip.mkv"}]}
+    assert clean_movie_search_title(dvd_rip_release) == "Ek Deewana Tha"
     assert clean_movie_search_title(english_title) == "The English Patient"
     ambiguous_english = {"title": "The English", "year": 2020, "rows": [{"fileName": "The English (2020).mp4"}]}
     assert clean_movie_search_title(ambiguous_english) == "The English"
