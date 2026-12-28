@@ -82,7 +82,7 @@ try {
     await page.waitForFunction(() => {
       const element = document.querySelector("#moviePlayer");
       return element && (element.readyState >= 2 || element.error);
-    }, { timeout: 30000 });
+    }, undefined, { timeout: 30000 });
     const state = await video.evaluate(element => ({
       readyState: element.readyState,
       paused: element.paused,
