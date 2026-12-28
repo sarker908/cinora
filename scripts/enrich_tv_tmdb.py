@@ -309,9 +309,12 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
                         stats["errors"] += 1
                         if stats["errors"] <= 10:
                             log(f"::warning::TMDB lookup failed for {show.get('title')!r}: {error}")
-                    if old and old.get("tmdb"):
-                        show["tmdb"], show["tmdbCheckedAt"] = old["tmdb"], old.get("tmdbCheckedAt", today.isoformat())
-                        stats["stale-kept"] += 1
+                    if old:
+                        show["tmdb"] = old.get("tmdb")
+                        show["tmdbCheckedAt"] = old.get("tmdbCheckedAt", today.isoformat())
+                        show["tmdbSearchVersion"] = TV_SEARCH_VERSION
+                        if old.get("tmdb"):
+                            stats["stale-kept"] += 1
                     continue
                 stats[method] += 1
                 show["tmdb"] = tmdb
