@@ -94,12 +94,9 @@ def clean_movie_search_title(group: dict) -> str:
     text = re.sub(r"\s*(?:\((?:19|20)\d{2}\)|\[(?:19|20)\d{2}\])\s*$", "", original).strip()
     rows = group.get("rows") or []
     first_row = rows[0] if rows and isinstance(rows[0], dict) else {}
-    release_context = bool(
-        parse_year(group.get("year"))
-        or _MOVIE_RELEASE_CONTEXT.search(" ".join(
-            str(first_row.get(key) or "") for key in ("fileName", "sourceDirectory", "directUrl")
-        ))
-    )
+    release_context = bool(_MOVIE_RELEASE_CONTEXT.search(" ".join(
+        str(first_row.get(key) or "") for key in ("fileName", "sourceDirectory", "directUrl")
+    )))
 
     for _ in range(16):
         release_match = _MOVIE_RELEASE_TAIL.search(text)
@@ -412,6 +409,8 @@ def self_test() -> int:
     assert clean_movie_search_title(noisy_release) == "7 Dogs"
     assert clean_movie_search_title(punjabi_release) == "70 Syaal"
     assert clean_movie_search_title(english_title) == "The English Patient"
+    ambiguous_english = {"title": "The English", "year": 2020, "rows": [{"fileName": "The English (2020).mp4"}]}
+    assert clean_movie_search_title(ambiguous_english) == "The English"
     assert noisy_release["title"] == "7 Dogs Hindi Arabic", "cleanup must not mutate catalogue titles"
     full = compact_movie({"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 7.9876,
                           "genre_ids": [28, 80], "overview": "dropped", "popularity": 50})
