@@ -150,7 +150,7 @@ def merge(movie_path, series_path, previous_movie_dir, previous_index, previous_
     if series_complete and old_episode_rows and not current_episode_rows:
         raise ValueError("Series scan claims complete but returned zero episodes; refusing destructive replacement.")
 
-    selected_episodes = current_episode_rows if series_complete else old_episode_rows + current_episode_rows
+    selected_episodes = current_episode_rows if series_complete else current_episode_rows + old_episode_rows
     episode_groups = {}
     for row in selected_episodes:
         if not isinstance(row, dict) or not row.get("directUrl"):
@@ -233,6 +233,8 @@ def self_test():
         assert partial["stats"]["uniqueMovies"] == 2
         assert partial["stats"]["preservedPreviousMovieFiles"] == 1
         assert len(partial["episodes"]) == 3, partial["episodes"]
+        retained_title = next(row["showTitle"] for row in partial["episodes"] if row["showTitle"].startswith("Old Show"))
+        assert retained_title == "Old Show Hindi", "current original folder titles should take precedence during partial merges"
         series_complete = {"complete": True, "episodes": [
             {"showTitle": "New Show", "seasonNumber": 1, "episodeNumber": 1, "fileName": "New.S01E01.mkv", "directUrl": "https://ftp.ctgfun.com/new.mkv"}
         ], "scanErrors": [], "stats": {"queuedDirectories": 0}}
