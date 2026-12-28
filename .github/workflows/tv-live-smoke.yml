@@ -1,6 +1,11 @@
 name: Cinemate live TV smoke test
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/tv-live-smoke.yml"
+      - "scripts/smoke_test_tv.mjs"
   workflow_run:
     workflows: ["Publish CTG Fun movie sources"]
     types: [completed]
@@ -12,7 +17,7 @@ permissions:
 
 jobs:
   live-tv:
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'push' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v1.55.0-noble
@@ -28,7 +33,7 @@ jobs:
       - name: Wait for matching Pages deployment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          EXPECTED_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
         run: |
           for attempt in $(seq 1 40); do
             count="$(node -e 'const sha=process.env.EXPECTED_SHA; fetch("https://api.github.com/repos/"+process.env.GITHUB_REPOSITORY+"/actions/runs?branch=main&per_page=100",{headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}}).then(r=>r.json()).then(d=>console.log((d.workflow_runs||[]).filter(x=>x.name==="Deploy static content to Pages"&&x.head_sha===sha&&x.conclusion==="success").length)).catch(()=>process.exit(1))')"
