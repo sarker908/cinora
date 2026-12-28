@@ -109,7 +109,7 @@ jobs:
           import json
           from pathlib import Path
           manifest=json.loads(Path("previous-movies/ctgfun-manifest.json").read_text(encoding="utf-8"))
-          print("\\n".join(sorted({name for names in manifest.get("showChunks", {}).values() for name in names})))
+          print("\n".join(sorted({name for names in manifest.get("showChunks", {}).values() for name in names})))
           PY
           while IFS= read -r chunk; do
             [ -z "$chunk" ] && continue
