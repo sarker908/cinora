@@ -35,7 +35,7 @@ try {
 
   const shelfReport = await page.locator("#shelvesContainer .tv-genre-shelf").evaluateAll(shelves =>
     shelves.map(shelf => ({
-      name: shelf.querySelector(".shelf-heading h2")?.textContent?.trim() || "",
+      name: shelf.querySelector(".shelf-heading h3")?.textContent?.trim() || "",
       cards: shelf.querySelectorAll(".shelf-track .movie-card[data-tv-id]").length,
       seeAll: Boolean(shelf.querySelector(".shelf-see-all")),
       className: shelf.className,
