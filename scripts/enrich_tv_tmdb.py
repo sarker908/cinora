@@ -248,6 +248,8 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
             show["excludeFromGenres"] = True
             show.pop("tmdb", None)
             show["tmdbCheckedAt"] = today.isoformat()
+            show["tmdbSearchVersion"] = TV_SEARCH_VERSION
+            show["tmdbLookupStatus"] = "excluded"
             stats["excluded-pakistani"] = stats.get("excluded-pakistani", 0) + 1
             continue
         old = previous.get(str(show.get("id")))
@@ -353,7 +355,7 @@ def validate_index(shows):
         tmdb = show.get("tmdb")
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(show.get("tmdbCheckedAt", ""))), f"Missing tmdbCheckedAt for {sid}"
         assert show.get("tmdbSearchVersion") == TV_SEARCH_VERSION, f"Bad TMDB search cache version for {sid}"
-        assert show.get("tmdbLookupStatus") in {"matched", "miss", "error"}, f"Bad TMDB lookup status for {sid}"
+        assert show.get("tmdbLookupStatus") in {"matched", "miss", "error", "excluded"}, f"Bad TMDB lookup status for {sid}"
         if tmdb is None:
             continue
         assert isinstance(tmdb, dict) and isinstance(tmdb.get("id"), int) and tmdb["id"] > 0, f"Bad tmdb id for {sid}"
@@ -445,6 +447,10 @@ def self_test() -> int:
     assert stats["folder-id"] == 2 and stats["search"] == 1 and stats["override"] == 1 and stats["none"] == 2, stats
     assert all(s.get("tmdbCheckedAt") == "2026-12-13" for s in shows if "tmdb" in s)
     validate_index(shows)
+    excluded = [{"id": "pak", "title": "Pakistani Example", "sourceDirectory": "TV-Series/Pakistani-TV-Series/Example"}]
+    excluded_stats = enrich(excluded, {}, {}, make_client(), today, log=lambda *_: None)
+    assert excluded_stats["excluded-pakistani"] == 1 and excluded[0]["tmdbLookupStatus"] == "excluded"
+    validate_index(excluded)
 
     before = len(calls)
     again = [{k: v for k, v in s.items() if k not in ("tmdb", "tmdbCheckedAt")} for s in shows]
