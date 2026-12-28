@@ -37,7 +37,7 @@ from pathlib import Path
 
 DEFAULT_API_BASE = "https://api.themoviedb.org/3"
 MAX_INDEX_BYTES = 2 * 1024 * 1024 - 64 * 1024
-TV_SEARCH_VERSION = 1
+TV_SEARCH_VERSION = 2
 TV_GENRES = {
     10759: "Action & Adventure", 16: "Animation", 35: "Comedy", 80: "Crime",
     99: "Documentary", 18: "Drama", 10751: "Family", 10762: "Kids",
@@ -66,7 +66,7 @@ _NOISE_TAIL = re.compile(
     r"\((?:19|20)\d{2}\)|\[[^\]]*\]|"
     r"\b(?:dual|multi)[ -]?audio\b|\bhindi[ -]?dubbed\b|"
     r"\b(?:hindi|english|bangla|bengali|tamil|telugu|malayalam|kannada|urdu|korean|japanese|chinese|"
-    r"dubbed|subbed|complete|season\s*\d+|s\d{1,2}|web[ -]?dl|webrip|bluray|hdrip|2160p|1080p|720p|480p|x264|x265|hevc)\b"
+    r"dubbed|subbed|complete|season\s*\d+|s\d{1,2}|web[ -]?dl|webrip|bluray|dvdrip|brrip|hdrip|hdtv|sdtv|camrip|proper|repack|2160p|1080p|720p|480p|4k|10bit|hdr|aac|dts|x264|x265|hevc)\b"
     r")\s*$",
     re.IGNORECASE,
 )
@@ -248,6 +248,8 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
             show["excludeFromGenres"] = True
             show.pop("tmdb", None)
             show["tmdbCheckedAt"] = today.isoformat()
+            show["tmdbSearchVersion"] = TV_SEARCH_VERSION
+            show["tmdbLookupStatus"] = "excluded"
             stats["excluded-pakistani"] = stats.get("excluded-pakistani", 0) + 1
             continue
         old = previous.get(str(show.get("id")))
@@ -255,7 +257,7 @@ def enrich(shows, previous, overrides, client, today, refresh_days=30, workers=6
         old_tmdb = old.get("tmdb") if old else None
         if (old and is_fresh(old, today, refresh_days)
                 and str(old.get("tmdbId") or "") == str(show.get("tmdbId") or "")
-                and (forced is None or not old_tmdb or old_tmdb.get("id") == forced)):
+                and (forced is None or (old_tmdb and old_tmdb.get("id") == forced))):
             show["tmdb"] = old_tmdb
             show["tmdbCheckedAt"] = old["tmdbCheckedAt"]
             show["tmdbSearchVersion"] = TV_SEARCH_VERSION
@@ -353,7 +355,7 @@ def validate_index(shows):
         tmdb = show.get("tmdb")
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(show.get("tmdbCheckedAt", ""))), f"Missing tmdbCheckedAt for {sid}"
         assert show.get("tmdbSearchVersion") == TV_SEARCH_VERSION, f"Bad TMDB search cache version for {sid}"
-        assert show.get("tmdbLookupStatus") in {"matched", "miss", "error"}, f"Bad TMDB lookup status for {sid}"
+        assert show.get("tmdbLookupStatus") in {"matched", "miss", "error", "excluded"}, f"Bad TMDB lookup status for {sid}"
         if tmdb is None:
             continue
         assert isinstance(tmdb, dict) and isinstance(tmdb.get("id"), int) and tmdb["id"] > 0, f"Bad tmdb id for {sid}"
@@ -381,6 +383,7 @@ def self_test() -> int:
     assert clean_title("Dark") == "Dark" and clean_title("1899") == "1899" and clean_title("S1") == "S1"
     assert clean_title("The English Patient") == "The English Patient"
     assert clean_title("Panchayat Hindi 1080p WEB-DL") == "Panchayat"
+    assert clean_title("Some Show Hindi Dubbed HDRip 720p DVDRip") == "Some Show"
     assert parse_year("2018") == 2018 and parse_year("2018-2020") == 2018 and parse_year("") is None
     full = compact_tv({"id": 5, "name": "X", "genres": [{"id": 18, "name": "Drama"}, {"id": 37, "name": "Western"}],
                        "poster_path": "/p.jpg", "vote_average": 7.456, "first_air_date": "2020-01-01", "overview": "dropped"})
@@ -444,6 +447,10 @@ def self_test() -> int:
     assert stats["folder-id"] == 2 and stats["search"] == 1 and stats["override"] == 1 and stats["none"] == 2, stats
     assert all(s.get("tmdbCheckedAt") == "2026-12-13" for s in shows if "tmdb" in s)
     validate_index(shows)
+    excluded = [{"id": "pak", "title": "Pakistani Example", "sourceDirectory": "TV-Series/Pakistani-TV-Series/Example"}]
+    excluded_stats = enrich(excluded, {}, {}, make_client(), today, log=lambda *_: None)
+    assert excluded_stats["excluded-pakistani"] == 1 and excluded[0]["tmdbLookupStatus"] == "excluded"
+    validate_index(excluded)
 
     before = len(calls)
     again = [{k: v for k, v in s.items() if k not in ("tmdb", "tmdbCheckedAt")} for s in shows]
@@ -453,6 +460,10 @@ def self_test() -> int:
     assert stats2["reused"] == 6 and new_calls == 0, (stats2, new_calls)  # matched and unmatched results are cached
     stats3 = enrich([dict(s) for s in again], previous, overrides, make_client(), today + dt.timedelta(days=45), log=lambda *_: None)
     assert stats3["reused"] == 0, "entries older than the refresh window are looked up again"
+    cached_miss = {"z": {"id": "z", "tmdbId": "", "tmdb": None, "tmdbCheckedAt": "2026-12-13", "tmdbSearchVersion": TV_SEARCH_VERSION, "tmdbLookupStatus": "miss"}}
+    forced_show = [{"id": "z", "title": "Mystery Title", "year": 2020}]
+    forced_stats = enrich(forced_show, cached_miss, {"z": 300}, make_client(), today + dt.timedelta(days=3), log=lambda *_: None)
+    assert forced_show[0]["tmdb"]["id"] == 300 and forced_stats["override"] == 1, "a new override must bypass a cached miss"
 
     try:
         enrich([{"id": "z", "title": "Bad Auth", "tmdbId": "401"}], {}, {}, make_client(), today, log=lambda *_: None)

@@ -136,6 +136,26 @@ def build_genre_indexes(movies, out, updated_at):
     (out / "ctgfun-home-index.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return index, files
 
+def clean_show_group_title(value):
+    """Normalize release-labelled folder variants for grouping, not for display."""
+    original = re.sub(r"\s+", " ", str(value or "")).strip()
+    text = original
+    noise = re.compile(
+        r"\s*(?:\((?:19|20)\d{2}\)|"
+        r"dual[ -]?audio|multi[ -]?audio|hindi[ -]?dubbed|"
+        r"hindi|english|bangla|bengali|tamil|telugu|malayalam|kannada|urdu|korean|japanese|chinese|"
+        r"dubbed|subbed|web[ -]?dl|webrip|bluray|dvdrip|brrip|hdrip|hdtv|sdtv|camrip|"
+        r"2160p|1080p|720p|480p|4k|10bit|hdr|aac|dts|x264|x265|hevc)\s*$",
+        re.IGNORECASE,
+    )
+    for _ in range(8):
+        stripped = noise.sub("", text).strip(" ._-")
+        if not stripped or stripped == text:
+            break
+        text = stripped
+    return text or original
+
+
 def show_parts(row):
     title = str(row.get("showTitle") or "").strip()
     if title:
@@ -188,7 +208,8 @@ def build(data, out, first_seen_path=None):
         if not isinstance(row, dict) or not row.get("directUrl"):
             continue
         title, year, season, number = show_parts(row)
-        key = norm(title) + "|" + str(year or "")
+        group_title = clean_show_group_title(title)
+        key = norm(group_title) + "|" + str(year or "")
         show_id = hashlib.sha1(("show:" + key).encode()).hexdigest()[:16]
         show = shows.setdefault(key, {
             "id": show_id, "title": title, "year": year, "episodes": {},
@@ -320,14 +341,15 @@ def self_test():
         assert empty_rows[0]["tmdb"]["genre_ids"] == [] and movie_genre_ids(empty_rows[0]) == []
         assert matched["directUrl"].startswith("https://movie.ctgfun.com/")
         series_source = {"complete": True, "stats": {}, "movies": [], "episodes": [
-            {"showTitle": "Dark", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Dark.S01E01.1080p.mkv", "directUrl": "https://data.ctgfun.com/dark-1080.mkv", "quality": "1080p"},
-            {"showTitle": "Dark", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Dark.S01E01.720p.mkv", "directUrl": "https://ftp.ctgfun.com/dark-720.mkv", "quality": "720p"},
+            {"showTitle": "Dark Hindi", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Dark.S01E01.1080p.mkv", "directUrl": "https://data.ctgfun.com/dark-1080.mkv", "quality": "1080p"},
+            {"showTitle": "Dark 720p", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Dark.S01E01.720p.mkv", "directUrl": "https://ftp.ctgfun.com/dark-720.mkv", "quality": "720p"},
             {"showTitle": "Dark", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 2, "fileName": "Dark.S01E02.mkv", "directUrl": "https://data.ctgfun.com/dark-2.mkv"},
         ]}
         series_out = root / "series"
         build(series_source, series_out)
         tv_rows = json.loads((series_out / "ctgfun-tvshows.json").read_text(encoding="utf-8"))
         assert len(tv_rows) == 1 and tv_rows[0]["episodeCount"] == 2
+        assert tv_rows[0]["title"] == "Dark Hindi", "the source title must remain unchanged"
         assert tv_rows[0]["id"] == hashlib.sha1(("show:" + norm("Dark") + "|2017").encode()).hexdigest()[:16]
         series_manifest = json.loads((series_out / "ctgfun-manifest.json").read_text(encoding="utf-8"))
         episode_chunk = json.loads((series_out / series_manifest["showChunks"][tv_rows[0]["id"]][0]).read_text(encoding="utf-8"))

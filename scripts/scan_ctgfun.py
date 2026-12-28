@@ -148,7 +148,11 @@ def make_record(url, root_host, kind):
     if season_index is not None:
         show_parts = show_parts[:season_index]
     show_candidates = [p for p in reversed(show_parts) if norm(p) not in {"tvseries", "tvshows", "series", "english", "hindi", "indian", "disk1", "disk2", "disk3", "disk4", "disk5", "disk6", "disk7", "disk8", "disk9", "disk10", "disk11"}]
-    show_title, show_year = clean_title(show_candidates[0] if show_candidates else base)
+    # Keep the folder's original series title intact. Release/language cleanup
+    # belongs only in the TMDB search query, never in the published source title.
+    show_title = str(show_candidates[0] if show_candidates else Path(filename).stem).strip()
+    year_match = YEAR_RE.search(show_title)
+    show_year = int(year_match.group(0)) if year_match else file_year
     ep_match = EP_RE.search(filename) or EP_WORD_RE.search(filename)
     season = int(ep_match.group(1)) if ep_match else None
     episode = int(ep_match.group(2)) if ep_match else None
@@ -307,6 +311,8 @@ def self_test():
     assert make_record("https://movie.ctgfun.com/disk1/English/Film.2024.1080p.mp4","movie.ctgfun.com","movie")["kind"] == "movie"
     episode = make_record("https://movie.ctgfun.com/TV%20Series/Dark/Season%201/Dark.S01E02.1080p.mkv", "movie.ctgfun.com", "episode")
     assert episode["kind"] == "episode" and episode["seasonNumber"] == 1 and episode["episodeNumber"] == 2
+    raw_title = make_record("https://movie.ctgfun.com/TV%20Series/Dark%20Hindi/Season%201/Dark.S01E02.1080p.mkv", "movie.ctgfun.com", "episode")
+    assert raw_title["showTitle"] == "Dark Hindi", "stored series titles must not be cleaned for TMDB queries"
     assert norm("বাংলা সিনেমা") == "বাংলাসিনেমা"
     assert norm("Amélie") == "amelie"
     print("CTG Fun scanner self-tests passed")
