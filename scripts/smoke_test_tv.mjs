@@ -59,6 +59,8 @@ try {
   const movieSourceButtons = page.locator("#detailsLower .source-button");
   await movieSourceButtons.first().waitFor({ state: "attached", timeout: 60000 });
   const movieSourceCount = await movieSourceButtons.count();
+  const movieSearchTitle = (await movieSourceButtons.first().getAttribute("data-movie-title") || movieTitle).trim();
+  assert(movieSearchTitle, "Could not read the original movie title for search testing");
   const movieSourceIndex = await movieSourceButtons.evaluateAll(buttons =>
     buttons.findIndex(button => /\.(mp4|m4v|webm)$/i.test(button.dataset.fileName || ""))
   );
@@ -88,11 +90,11 @@ try {
   await page.locator("#closeDetails").click();
 
   await page.locator("#searchToggle").click();
-  await page.locator("#searchInput").fill(movieTitle);
+  await page.locator("#searchInput").fill(movieSearchTitle);
   await page.waitForFunction(() => document.querySelectorAll("#searchResults .search-result").length > 0,
     undefined, { timeout: 30000 });
   const movieSearchResults = await page.locator("#searchResults .search-result").count();
-  assert(movieSearchResults > 0, "Movie title search returned no results for " + movieTitle);
+  assert(movieSearchResults > 0, "Movie title search returned no results for " + movieSearchTitle);
 
   await page.locator('[data-mode="tv"]').click();
   await page.waitForFunction(() => {
@@ -196,7 +198,7 @@ try {
     movieShelves: movieShelfReport.length,
     movieGenreShelves: movieShelfReport.filter(shelf => shelf.name !== "Other Movies").length,
     otherMoviesShelf: movieShelfReport.some(shelf => shelf.name === "Other Movies"),
-    movieSearchTitle: movieTitle,
+    movieSearchTitle,
     movieSearchResults,
     movieSourceCount,
     moviePlayback,
