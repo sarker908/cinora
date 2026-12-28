@@ -152,7 +152,7 @@ def make_record(url, root_host, kind):
     # belongs only in the TMDB search query, never in the published source title.
     show_title = str(show_candidates[0] if show_candidates else Path(filename).stem).strip()
     year_match = YEAR_RE.search(show_title)
-    show_year = int(year_match.group(1)) if year_match else file_year
+    show_year = int(year_match.group(0)) if year_match else file_year
     ep_match = EP_RE.search(filename) or EP_WORD_RE.search(filename)
     season = int(ep_match.group(1)) if ep_match else None
     episode = int(ep_match.group(2)) if ep_match else None
