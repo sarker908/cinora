@@ -243,9 +243,9 @@ def self_test():
         build(source, first, root / "history.json")
         rows = json.loads((first / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
         assert rows[0]["addedAt"] == "" and rows[0]["tmdb"]["id"] == 9
-        source["movies"].append({"title": "Unmatched Cache", "year": 2025, "directUrl": "https://movie.ctgfun.com/cache.mp4", "tmdb": None, "tmdbCheckedAt": "2026-12-28", "tmdbSearchVersion": 3})
+        cache_source = {"complete": True, "stats": {}, "movies": [{"title": "Unmatched Cache", "year": 2025, "directUrl": "https://movie.ctgfun.com/cache.mp4", "tmdb": None, "tmdbCheckedAt": "2026-12-28", "tmdbSearchVersion": 3}], "episodes": []}
         cache_out = root / "cache-version"
-        build(source, cache_out, root / "history.json")
+        build(cache_source, cache_out)
         cache_rows = json.loads((cache_out / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
         cached_miss = next(x for x in cache_rows if x["title"] == "Unmatched Cache")
         assert cached_miss["tmdb"] is None and cached_miss["tmdbSearchVersion"] == 3
