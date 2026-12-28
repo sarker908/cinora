@@ -51,14 +51,6 @@ try {
   await page.locator("#genreModal").waitFor({ state: "visible", timeout: 30000 });
   await page.locator("#closeGenreModal").click();
 
-  await page.locator("#searchToggle").click();
-  await page.locator("#searchInput").fill(movieTitle);
-  await page.waitForFunction(() => document.querySelectorAll("#searchResults .search-result").length > 0,
-    undefined, { timeout: 30000 });
-  const movieSearchResults = await page.locator("#searchResults .search-result").count();
-  assert(movieSearchResults > 0, "Movie title search returned no results for " + movieTitle);
-  await page.locator("#searchToggle").click();
-
   await firstMovieCard.click();
   if (await page.locator("#sponsorGate").isVisible().catch(() => false)) {
     await page.locator("#sponsorWatchAd").click();
@@ -94,6 +86,13 @@ try {
     await page.locator("#closePlayer").click();
   }
   await page.locator("#closeDetails").click();
+
+  await page.locator("#searchToggle").click();
+  await page.locator("#searchInput").fill(movieTitle);
+  await page.waitForFunction(() => document.querySelectorAll("#searchResults .search-result").length > 0,
+    undefined, { timeout: 30000 });
+  const movieSearchResults = await page.locator("#searchResults .search-result").count();
+  assert(movieSearchResults > 0, "Movie title search returned no results for " + movieTitle);
 
   await page.locator('[data-mode="tv"]').click();
   await page.waitForFunction(() => {
