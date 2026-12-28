@@ -26,8 +26,76 @@ page.on("request", request => {
 
 try {
   await page.goto(SITE, { waitUntil: "domcontentloaded", timeout: 90000 });
-  await page.locator('[data-mode="tv"]').click();
+  await page.waitForFunction(() => {
+    const shelves = document.querySelector("#shelvesContainer");
+    return shelves && !shelves.hidden && shelves.querySelectorAll(".genre-movie-shelf").length > 0;
+  }, undefined, { timeout: 120000 });
 
+  const movieShelfReport = await page.locator("#shelvesContainer .genre-movie-shelf").evaluateAll(shelves =>
+    shelves.map(shelf => ({
+      name: shelf.querySelector(".shelf-heading h3")?.textContent?.trim() || "",
+      cards: shelf.querySelectorAll(".shelf-track .movie-card[data-movie-id]").length,
+      seeAll: Boolean(shelf.querySelector(".shelf-see-all"))
+    }))
+  );
+  assert(movieShelfReport.length > 0, "Movie genre shelves were not rendered");
+  assert(movieShelfReport.every(shelf => shelf.cards <= 10), "A movie shelf contains more than 10 cards");
+  assert(movieShelfReport.every(shelf => shelf.seeAll), "A movie shelf is missing its See all action");
+  assert(movieShelfReport.some(shelf => shelf.name === "Other Movies"), "Other Movies shelf was not rendered");
+
+  const firstMovieCard = page.locator("#shelvesContainer .genre-movie-shelf .movie-card[data-movie-id]").first();
+  await firstMovieCard.waitFor({ state: "visible", timeout: 30000 });
+  const movieTitle = (await firstMovieCard.locator(".card-title").textContent() || "").trim();
+  assert(movieTitle, "Could not read a movie title from a genre shelf");
+  await page.locator('#shelvesContainer .genre-movie-shelf button[data-genre-name]').first().click();
+  await page.locator("#genreModal").waitFor({ state: "visible", timeout: 30000 });
+  await page.locator("#closeGenreModal").click();
+
+  await page.locator("#searchToggle").click();
+  await page.locator("#searchInput").fill(movieTitle);
+  await page.waitForFunction(() => document.querySelectorAll("#searchResults .search-result").length > 0,
+    undefined, { timeout: 30000 });
+  const movieSearchResults = await page.locator("#searchResults .search-result").count();
+  assert(movieSearchResults > 0, "Movie title search returned no results for " + movieTitle);
+  await page.locator("#searchToggle").click();
+
+  await firstMovieCard.click();
+  if (await page.locator("#sponsorGate").isVisible().catch(() => false)) {
+    await page.locator("#sponsorWatchAd").click();
+  }
+  await page.locator("#detailsModal").waitFor({ state: "visible", timeout: 60000 });
+  const movieSourceButtons = page.locator("#detailsLower .source-button");
+  await movieSourceButtons.first().waitFor({ state: "attached", timeout: 60000 });
+  const movieSourceCount = await movieSourceButtons.count();
+  const movieSourceIndex = await movieSourceButtons.evaluateAll(buttons =>
+    buttons.findIndex(button => /\\.(mp4|m4v|webm)$/i.test(button.dataset.fileName || ""))
+  );
+  let moviePlayback = { tested: false, reason: "No browser-compatible MP4/M4V/WebM source was listed" };
+  if (movieSourceIndex >= 0) {
+    await movieSourceButtons.nth(movieSourceIndex).click();
+    await page.locator("#playerModal").waitFor({ state: "visible", timeout: 30000 });
+    const video = page.locator("#moviePlayer");
+    const currentSrc = await video.evaluate(element => element.currentSrc || element.src);
+    assert(currentSrc, "The movie player did not receive a media URL");
+    const host = new URL(currentSrc).hostname;
+    assert(ALLOWED_HOSTS.has(host), "Movie playback URL is not on an approved CTG Fun host: " + host);
+    await page.waitForFunction(() => {
+      const element = document.querySelector("#moviePlayer");
+      return element && (element.readyState >= 2 || element.error);
+    }, undefined, { timeout: 30000 });
+    const state = await video.evaluate(element => ({
+      readyState: element.readyState,
+      paused: element.paused,
+      errorCode: element.error?.code || null
+    }));
+    assert(state.readyState >= 2 && !state.errorCode && !state.paused,
+      "Movie video did not start playing: " + JSON.stringify(state));
+    moviePlayback = { tested: true, host, readyState: state.readyState, playing: !state.paused };
+    await page.locator("#closePlayer").click();
+  }
+  await page.locator("#closeDetails").click();
+
+  await page.locator('[data-mode="tv"]').click();
   await page.waitForFunction(() => {
     const shelves = document.querySelector("#shelvesContainer");
     return shelves && !shelves.hidden && shelves.querySelectorAll(".tv-genre-shelf").length > 0;
@@ -126,6 +194,13 @@ try {
   assert(pageErrors.length === 0, "Browser JavaScript errors: " + pageErrors.join(" | "));
   console.log(JSON.stringify({
     site: SITE,
+    movieShelves: movieShelfReport.length,
+    movieGenreShelves: movieShelfReport.filter(shelf => shelf.name !== "Other Movies").length,
+    otherMoviesShelf: movieShelfReport.some(shelf => shelf.name === "Other Movies"),
+    movieSearchTitle: movieTitle,
+    movieSearchResults,
+    movieSourceCount,
+    moviePlayback,
     tvShelves: shelfReport.length,
     genreShelves: shelfReport.filter(shelf => !shelf.className.includes("tv-ott-shelf") && !shelf.className.includes("tv-pending-shelf")).length,
     otherShowsShelf: shelfReport.some(shelf => shelf.name === "Other Shows"),
