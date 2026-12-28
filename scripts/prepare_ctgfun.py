@@ -260,6 +260,16 @@ def self_test():
         assert matched["tmdb"]["id"] == 9
         assert matched["tmdb"]["genre_ids"] == [28]
         assert matched["tmdb"]["poster_path"] == "/bangla.jpg"
+        # A matched movie with no genres must remain in the published movie chunk.
+        empty_genre_source = {"complete": True, "stats": {}, "movies": [
+            {"title": "Unclassified Match", "year": 2024, "directUrl": "https://movie.ctgfun.com/empty.mp4",
+             "tmdb": {"id": 999999, "title": "Unclassified Match", "genre_ids": []}}
+        ], "episodes": []}
+        empty_out = root / "empty-genres"
+        build(empty_genre_source, empty_out)
+        empty_rows = json.loads((empty_out / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        assert len(empty_rows) == 1 and empty_rows[0]["tmdb"]["id"] == 999999
+        assert empty_rows[0]["tmdb"]["genre_ids"] == [] and movie_genre_ids(empty_rows[0]) == []
         assert matched["directUrl"].startswith("https://movie.ctgfun.com/")
     print("CTG Fun preparation self-tests passed.")
 

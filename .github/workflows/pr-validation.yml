@@ -5,6 +5,7 @@ on:
     branches:
       - "fix/ctgfun-metadata-seo-history"
       - "fix/ctgfun-full-chunk-loading"
+      - "fix/ctgfun-empty-tmdb-genres"
 
 permissions:
   contents: read
