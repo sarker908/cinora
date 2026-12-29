@@ -300,7 +300,7 @@ jobs:
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
             --exclude "*" --include "*.json" --exclude "ctgfun-manifest.json" \
             --content-type "application/json" \
-            --cache-control "public, max-age=31536000, immutable" \
+            --cache-control "public, max-age=300, s-maxage=1800" \
             --only-show-errors
           aws s3 cp data/ctgfun/ctgfun-manifest.json s3://cinemate-data/ctgfun-manifest.json \
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
