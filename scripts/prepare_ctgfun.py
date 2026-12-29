@@ -417,7 +417,7 @@ def self_test():
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা", "genre_ids": [28], "poster_path": "/bangla.jpg"}}], "episodes": []}
+        source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা", "genre_ids": [28], "poster_path": "/bangla.jpg"}, "tmdbCheckedAt": "2026-12-29", "tmdbSearchVersion": 4}], "episodes": []}
         first, second = root / "first", root / "second"
         build(source, first, root / "history.json")
         rows = json.loads((first / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
@@ -447,9 +447,11 @@ def self_test():
         assert built["tvHomeIndex"].startswith("ctgfun-tv-home-index-")
         assert (third / built["genreIndex"]).is_file() and (third / built["tvHomeIndex"]).is_file()
         public_row = json.loads((third / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))[0]
-        private_row = json.loads((cache_dir / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))[0]
+        private_rows = json.loads((cache_dir / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        private_row = next(row for row in private_rows if row["title"] == "বাংলা সিনেমা")
         assert "tmdbCheckedAt" not in public_row and "tmdbSearchVersion" not in public_row
-        assert private_row.get("tmdbCheckedAt") == rows[0].get("tmdbCheckedAt")
+        assert private_row.get("tmdbCheckedAt") == "2026-12-29"
+        assert private_row.get("tmdbSearchVersion") == 4
         matched = next(x for x in rows if x["title"] == "বাংলা সিনেমা")
         assert matched["tmdb"]["id"] == 9
         assert matched["tmdb"]["genre_ids"] == [28]
