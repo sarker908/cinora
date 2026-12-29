@@ -508,3 +508,6 @@ body.sponsor-gate-open{overflow:hidden}
 /* Remaining 24-hour sponsor cooldown shown on title details */
 .sponsor-countdown{display:inline-flex;align-items:center;width:max-content;max-width:100%;margin:-7px 0 17px;padding:7px 10px;border:1px solid #484848;border-radius:3px;background:#111;color:#c9c9c9;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;}
 .sponsor-countdown[hidden]{display:none!important}
+
+/* Universal movie and TV search results */
+.search-result{display:flex;align-items:center;gap:10px;text-align:left}.search-result-type{flex:0 0 auto;padding:4px 6px;border:1px solid #754343;border-radius:2px;color:#d98a8a;font-size:8px;font-weight:700;letter-spacing:.8px}
