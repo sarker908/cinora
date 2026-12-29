@@ -106,6 +106,7 @@ try {
   assert(movieTitle, "Could not read a movie title from a genre shelf");
   await page.locator('#shelvesContainer .genre-movie-shelf button[data-genre-name]').first().click();
   await page.locator("#genreModal").waitFor({ state: "visible", timeout: 30000 });
+  await page.locator("#genreModalGrid .movie-card[data-movie-id]").first().waitFor({ state: "visible", timeout: 120000 });
   const firstGenreBatch = await page.locator("#genreModalGrid .movie-card[data-movie-id]").count();
   assert(firstGenreBatch > 0 && firstGenreBatch <= 40, "Movie See all did not render the first 40-item batch");
   const genreLoadMore = page.locator("#genreModalGrid [data-genre-load-more]");
@@ -156,9 +157,18 @@ try {
     "No TMDB genre shelves were rendered");
   assert(shelfReport.every(shelf => shelf.cards <= 10), "A TV shelf contains more than 10 cards");
   assert(shelfReport.every(shelf => shelf.seeAll), "A TV shelf is missing its See all action");
-  const seeAllButton = page.locator("#shelvesContainer .tv-genre-shelf .shelf-see-all").first();
+  const seeAllButton = page.locator('#shelvesContainer .tv-genre-shelf [data-tv-genre-name]').first();
   await seeAllButton.click();
   await page.locator("#genreModal").waitFor({ state: "visible", timeout: 30000 });
+  await page.locator("#genreModalGrid .movie-card[data-tv-id]").first().waitFor({ state: "visible", timeout: 120000 });
+  const firstTVBatch = await page.locator("#genreModalGrid .movie-card[data-tv-id]").count();
+  assert(firstTVBatch > 0 && firstTVBatch <= 40, "TV See all did not render the first 40-item batch");
+  const tvLoadMore = page.locator("#genreModalGrid [data-genre-load-more]");
+  if (await tvLoadMore.count()) {
+    await tvLoadMore.click();
+    const secondTVBatch = await page.locator("#genreModalGrid .movie-card[data-tv-id]").count();
+    assert(secondTVBatch > firstTVBatch && secondTVBatch <= 80, "TV See all did not append the next 40-item batch");
+  }
   await page.locator("#closeGenreModal").click();
   const pendingShelf = shelfReport.find(shelf => shelf.className.includes("tv-pending-shelf"));
   if (pendingShelf) assert(["Other Shows", "All Shows"].includes(pendingShelf.name), "Unmatched shows are not in the Other Shows shelf");
