@@ -120,7 +120,7 @@ jobs:
               tv_index=cache["tvShows"]
           else:
               tv_index=manifest["tvShows"]
-          Path("previous-movies/cache-movie-chunks.txt").write_text("\n".join(movies)+"\n",encoding="utf-8")
+          Path("previous-movies/movie-chunks.txt").write_text("\n".join(movies)+"\n",encoding="utf-8")
           Path("previous-movies/cache-tv-index.txt").write_text(tv_index,encoding="utf-8")
           Path("previous-series/chunks.txt").write_text("\n".join(episodes)+"\n",encoding="utf-8")
           print(f"Required CTG cache: {len(movies)} movie chunks, {len(episodes)} episode chunks.")
@@ -132,7 +132,7 @@ jobs:
             else
               aws s3 cp "s3://cinemate-data/$chunk" "previous-movies/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
             fi
-          done < previous-movies/cache-movie-chunks.txt
+          done < previous-movies/movie-chunks.txt
           CACHE_TV_INDEX="$(cat previous-movies/cache-tv-index.txt)"
           if [ "$CACHE_MODE" = "private-cache" ]; then
             aws s3 cp "s3://cinemate-data/publish-cache/$CACHE_TV_INDEX" previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
