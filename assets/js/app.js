@@ -232,7 +232,7 @@ let restoringRoute = false;
 function routePath(){return window.location.pathname.replace(/\/+$/,"")||CINORA_BASE.slice(0,-1);}
 function routeUrl(){return activeMode==="tv"?CINORA_BASE+"tvshows/":activeMode==="movie"?CINORA_BASE+"movie/":CINORA_BASE+"home/";}
 function writeRoute(path,{replace=false}={}){const target=path.startsWith(CINORA_BASE)?path:CINORA_BASE;if(window.location.pathname!==target)window.history[replace?"replaceState":"pushState"]({cinora:true},"",target);}
-function updateActiveNavigation(){document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.classList.toggle("active",link.dataset.mode===activeMode));if(searchInput)searchInput.placeholder=activeMode==="tv"?"Search TV shows…":"Search movies by title or year…";}
+function updateActiveNavigation(){document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.classList.toggle("active",link.dataset.mode===activeMode));if(searchInput)searchInput.placeholder="Search movies and TV shows…";}
 function setSectionRoute(mode,{replace=false}={}){activeMode=mode==="tv"?"tv":mode==="movie"?"movie":"home";writeRoute(routeUrl(),{replace});updateActiveNavigation();}
 async function restoreRoute(){
   const path=routePath(),base=CINORA_BASE.slice(0,-1);
@@ -716,13 +716,17 @@ function primeMovieGenreMetadata(){
 async function loadCatalog(){movies=mediaMovies;total=movies.length;renderMovies();}
 async function runSearch(value){
   query=value.trim();
-  if(!query){searchResults.innerHTML='<span class="search-hint">Start typing to explore the collection.</span>';if(activeMode==="tv")loadTVCatalog();else loadShelves();return;}
-  searchResults.innerHTML='<span class="search-hint">Loading the catalogue…</span>';
-  await ensureFullCatalogue();
+  if(!query){searchResults.innerHTML='<span class="search-hint">Start typing to explore movies and TV shows.</span>';return;}
+  searchResults.innerHTML='<span class="search-hint">Loading movies and TV shows…</span>';
+  try{await ensureFullCatalogue();}catch(error){searchResults.innerHTML='<span class="search-hint">'+escapeHtml(catalogueErrorMessage(error))+'</span>';return;}
   const q=normalizedTitle(query);
-  const items=activeMode==="tv"?mediaShows.filter(x=>normalizedTitle(x.title).includes(q)):mediaMovies.filter(x=>normalizedTitle(x.title).includes(q)||String(x.year).includes(query));
-  searchResults.innerHTML=items.slice(0,12).map(item=>'<button class="search-result" type="button" data-search-id="'+escapeHtml(item.id)+'">'+escapeHtml(item.title)+(item.year?' ('+escapeHtml(item.year)+')':'')+'</button>').join("")||'<span class="search-hint">No matching titles found.</span>';
-  if(activeMode==="tv"){tvShows=items;movieGrid.hidden=false;movieGrid.innerHTML=items.map(tvCardMarkup).join("");}else{movies=items;total=items.length;renderMovies();}
+  const movieMatches=mediaMovies.filter(item=>normalizedTitle(movieName(item)).includes(q)||normalizedTitle(item.title).includes(q)||String(item.year||"").includes(query)).map(item=>({...item,searchType:"movie",searchTitle:movieName(item),searchYear:movieYear(item)}));
+  const tvMatches=mediaShows.filter(item=>normalizedTitle(item.tmdb?.name||item.tmdb?.original_name||item.title).includes(q)||normalizedTitle(item.title).includes(q)||String(item.year||"").includes(query)).map(item=>({...item,searchType:"tv",searchTitle:item.tmdb?.name||item.tmdb?.original_name||item.title,searchYear:item.tmdb?.first_air_date?.slice(0,4)||item.year||""}));
+  const items=[...movieMatches,...tvMatches].sort((a,b)=>{
+    const aExact=normalizedTitle(a.searchTitle)===q?1:0,bExact=normalizedTitle(b.searchTitle)===q?1:0;
+    return bExact-aExact||Number(b.searchYear||0)-Number(a.searchYear||0)||a.searchTitle.localeCompare(b.searchTitle);
+  });
+  searchResults.innerHTML=items.slice(0,24).map(item=>'<button class="search-result" type="button" data-search-id="'+escapeHtml(item.id)+'" data-search-type="'+item.searchType+'"><span class="search-result-type">'+(item.searchType==="tv"?"TV SHOW":"MOVIE")+'</span><span>'+escapeHtml(item.searchTitle)+(item.searchYear?' ('+escapeHtml(item.searchYear)+')':'')+'</span></button>').join("")||'<span class="search-hint">No matching movies or TV shows found.</span>';
 }
 function clearPlayerTracks() {
   if (moviePlayer) {
@@ -902,7 +906,7 @@ searchResults?.addEventListener("click",event=>{
   const result=event.target.closest("[data-search-id]");
   if(!result)return;
   searchPanel.hidden=true;
-  if(activeMode==="tv")requestMediaOpen(()=>openTVDetails(result.dataset.searchId));
+  if(result.dataset.searchType==="tv")requestMediaOpen(()=>openTVDetails(result.dataset.searchId));
   else requestMediaOpen(()=>openDetails(result.dataset.searchId));
 });
 loadMoreButton?.addEventListener("click",()=>{page+=1;loadCatalog(true);});
