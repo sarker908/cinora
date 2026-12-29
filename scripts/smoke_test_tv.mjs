@@ -58,9 +58,21 @@ await context.route("https://directyp.org/**", route => route.abort());
 const page = await context.newPage();
 const pageErrors = [];
 const episodeChunkRequests = [];
+const startupR2Requests = [];
+const startupBodyTasks = [];
+let startupBytes = 0;
+let startupLoadMs = 0;
+let startupComplete = false;
+const navigationStartedAt = Date.now();
 page.on("pageerror", error => pageErrors.push(error.message));
 page.on("request", request => {
   if (/ctgfun-episodes-\d+\.json/i.test(request.url())) episodeChunkRequests.push(request.url());
+  if (!startupComplete && /r2\.dev\//i.test(request.url())) startupR2Requests.push(request.url());
+});
+page.on("response", response => {
+  if (!startupComplete && /r2\.dev\//i.test(response.url())) {
+    startupBodyTasks.push(response.body().then(body => { startupBytes += body.byteLength; }).catch(() => {}));
+  }
 });
 
 try {
@@ -69,6 +81,12 @@ try {
     const shelves = document.querySelector("#shelvesContainer");
     return shelves && !shelves.hidden && shelves.querySelectorAll(".genre-movie-shelf").length > 0;
   }, undefined, { timeout: 120000 });
+  await Promise.all(startupBodyTasks);
+  startupComplete = true;
+  startupLoadMs = Date.now() - navigationStartedAt;
+  assert(startupR2Requests.length === 3, "Home startup should request only the manifest and two compact home indexes; got " + startupR2Requests.length);
+  assert(!startupR2Requests.some(url => /ctgfun-movies-\d+\.json|ctgfun-tvshows\.json/i.test(url)),
+    "The full catalogue was downloaded during home startup");
 
   const movieShelfReport = await page.locator("#shelvesContainer .genre-movie-shelf").evaluateAll(shelves =>
     shelves.map(shelf => ({
@@ -88,6 +106,14 @@ try {
   assert(movieTitle, "Could not read a movie title from a genre shelf");
   await page.locator('#shelvesContainer .genre-movie-shelf button[data-genre-name]').first().click();
   await page.locator("#genreModal").waitFor({ state: "visible", timeout: 30000 });
+  const firstGenreBatch = await page.locator("#genreModalGrid .movie-card[data-movie-id]").count();
+  assert(firstGenreBatch > 0 && firstGenreBatch <= 40, "Movie See all did not render the first 40-item batch");
+  const genreLoadMore = page.locator("#genreModalGrid [data-genre-load-more]");
+  if (await genreLoadMore.count()) {
+    await genreLoadMore.click();
+    const secondGenreBatch = await page.locator("#genreModalGrid .movie-card[data-movie-id]").count();
+    assert(secondGenreBatch > firstGenreBatch && secondGenreBatch <= 80, "Movie See all did not append the next 40-item batch");
+  }
   await page.locator("#closeGenreModal").click();
 
   await firstMovieCard.click();
@@ -184,6 +210,10 @@ try {
   assert(pageErrors.length === 0, "Browser JavaScript errors: " + pageErrors.join(" | "));
   console.log(JSON.stringify({
     site: SITE,
+    startupRequests: startupR2Requests.length,
+    startupDownloadedBytes: startupBytes,
+    startupLoadMs,
+    startupRequestUrls: startupR2Requests,
     movieShelves: movieShelfReport.length,
     movieGenreShelves: movieShelfReport.filter(shelf => shelf.name !== "Other Movies").length,
     otherMoviesShelf: movieShelfReport.some(shelf => shelf.name === "Other Movies"),

@@ -15,9 +15,37 @@ const metadataQueues={movie:[],tv:[]};
 let metadataActive=0;
 let metadataObserver=null;
 let mediaIndex=null,mediaMovies=[],mediaShows=[];
+let homeMovieIndex=null,homeTVIndex=null,homeIndexesPromise=null;
 function normalizedTitle(value){return String(value||"").normalize("NFKD").toLowerCase().replace(/(?<=\p{Script=Latin})[\u0300-\u036f]/gu,"").replace(/[^\p{L}\p{M}\p{N}]+/gu,"");}
 function directMediaUrl(value,type){
   try{const u=new URL(value),validFile=/\.(mp4|mkv|m4v|webm|avi|mov|ts|mpg|mpeg)$/i.test(u.pathname);if(u.protocol!=="https:"||!validFile)return "";return CTG_HOSTS.has(u.hostname)?u.href:"";}catch{return "";}
+}
+async function ensureHomeIndexes(){
+  if(homeMovieIndex&&homeTVIndex)return true;
+  if(homeIndexesPromise)return homeIndexesPromise;
+  homeIndexesPromise=(async()=>{
+    let manifest=mediaIndex;
+    if(!manifest){
+      const response=await fetch(DATA_BASE+"/ctgfun-manifest.json",{cache:"no-store"});
+      if(!response.ok)throw new Error("CTG Fun home manifest could not be loaded ("+response.status+").");
+      manifest=await response.json();
+    }
+    if(manifest.schemaVersion!==2||!manifest.genreIndex||!manifest.tvHomeIndex)throw new Error("CTG Fun home indexes are not available yet. Please try again shortly.");
+    const version=encodeURIComponent(manifest.updatedAt||"");
+    const loadIndex=async(file,label)=>{
+      const response=await fetch(DATA_BASE+"/"+encodeURIComponent(file)+"?v="+version);
+      if(!response.ok)throw new Error("CTG Fun "+label+" failed ("+response.status+").");
+      return response.json();
+    };
+    const [movies,shows]=await Promise.all([
+      loadIndex(manifest.genreIndex,"movie home index"),
+      loadIndex(manifest.tvHomeIndex,"TV home index")
+    ]);
+    if(!Array.isArray(movies.genres)||!Array.isArray(shows.genres)||!Array.isArray(shows.featured))throw new Error("CTG Fun home indexes have an unsupported format.");
+    mediaIndex=manifest;homeMovieIndex=movies;homeTVIndex=shows;
+    return true;
+  })();
+  try{return await homeIndexesPromise;}finally{homeIndexesPromise=null;}
 }
 async function loadCTGMovies(){
   if(ctgMoviesLoaded)return false;
@@ -499,36 +527,31 @@ function tvGenreNames(show){
   const ids=Array.isArray(tmdb.genre_ids)?tmdb.genre_ids:Array.isArray(tmdb.genres)?tmdb.genres.map(g=>g?.id).filter(Boolean):[];
   return [...new Set([...names,...ids.map(id=>TV_GENRES[Number(id)]).filter(Boolean)])];
 }
-function openTVPlatformModal(platform){
-  activeTVPlatformName=platform;
+async function openTVPlatformModal(platform){
+  activeTVPlatformName=platform;activeTVGenreName=null;activeGenreType="tv";
   const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");
   if(!modal||!grid)return;
-  const items=featuredTVShows(platform);
-  const signature="platform:"+platform+"|"+items.map(show=>show.id).join(",");
-  if(!modal.hidden&&grid.dataset.tvSignature===signature)return;
-  activeTVGenreName=null;
-  grid.dataset.tvSignature=signature;
-  title.textContent=platform;count.textContent=items.length.toLocaleString()+" featured series";
-  grid.innerHTML=items.length?items.map(tvCardMarkup).join(""):'<p class="empty-state">No featured series are available yet.</p>';
-  modal.hidden=false;document.body.classList.add("genre-open");observeTVPosters(grid);
+  title.textContent=platform;count.textContent="Loading catalogue…";grid.innerHTML='<p class="empty-state">Loading the full catalogue…</p>';
+  modal.hidden=false;document.body.classList.add("genre-open");
+  try{await ensureFullCatalogue();activeGenreItems=featuredTVShows(platform);count.textContent=activeGenreItems.length.toLocaleString()+" featured series";renderGenreModalBatch(true);}
+  catch(error){grid.innerHTML='<p class="empty-state">'+escapeHtml(catalogueErrorMessage(error))+'</p>';}
 }
-function openTVGenreModal(name){
-  activeTVGenreName=name;
+async function openTVGenreModal(name){
+  activeTVGenreName=name;activeTVPlatformName=null;activeGenreType="tv";
   const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");
   if(!modal||!grid)return;
-  const pool=name==="Recently Added"?mediaShows.filter(show=>Date.parse(show.addedAt||"")):(name==="Other Shows"||name==="All Shows"||name==="Genre Pending")?mediaShows.filter(show=>name==="All Shows"||isOtherOnlyTVShow(show)||!tvGenreNames(show).length):mediaShows.filter(show=>!isOtherOnlyTVShow(show)&&tvGenreNames(show).includes(name));
-  const items=sortTVOTTFirst(pool);
-  // Background metadata refreshes call this repeatedly; only rebuild the grid when its contents changed.
-  const signature=name+"|"+items.map(show=>show.id).join(",");
-  if(!modal.hidden&&grid.dataset.tvSignature===signature)return;
-  grid.dataset.tvSignature=signature;
-  title.textContent=name;count.textContent=items.length.toLocaleString()+" TV shows";
-  grid.innerHTML=items.length?items.map(tvCardMarkup).join(""):'<p class="empty-state">No TV shows are available in this genre yet.</p>';
-  modal.hidden=false;document.body.classList.add("genre-open");observeTVPosters(grid);
+  title.textContent=name;count.textContent="Loading catalogue…";grid.innerHTML='<p class="empty-state">Loading the full catalogue…</p>';
+  modal.hidden=false;document.body.classList.add("genre-open");
+  try{
+    await ensureFullCatalogue();
+    const pool=name==="Recently Added"?mediaShows.filter(show=>Date.parse(show.addedAt||"")):(name==="Other Shows"||name==="All Shows"||name==="Genre Pending")?mediaShows.filter(show=>name==="All Shows"||isOtherOnlyTVShow(show)||!tvGenreNames(show).length):mediaShows.filter(show=>!isOtherOnlyTVShow(show)&&tvGenreNames(show).includes(name));
+    activeGenreItems=sortTVOTTFirst(pool.slice());
+    count.textContent=activeGenreItems.length.toLocaleString()+" TV shows";renderGenreModalBatch(true);
+  }catch(error){grid.innerHTML='<p class="empty-state">'+escapeHtml(catalogueErrorMessage(error))+'</p>';}
 }
-function tvShelfMarkup(name,shows,extraClass,platformShelf=false){
+function tvShelfMarkup(name,shows,extraClass,platformShelf=false,totalCount=shows.length){
   const seeAllAttribute=platformShelf?'data-tv-platform-name':'data-tv-genre-name';
-  return '<section class="movie-shelf tv-genre-shelf'+(extraClass?' '+extraClass:'')+'"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+shows.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" '+seeAllAttribute+'="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+shows.slice(0,10).map(tvCardMarkup).join("")+'</div></section>';
+  return '<section class="movie-shelf tv-genre-shelf'+(extraClass?' '+extraClass:'')+'"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+Number(totalCount||0).toLocaleString()+' titles</span><button class="shelf-see-all" type="button" '+seeAllAttribute+'="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+shows.slice(0,10).map(tvCardMarkup).join("")+'</div></section>';
 }
 const tvShelfMarkupCache=new WeakMap();
 function patchShelves(container,sections){
@@ -552,46 +575,42 @@ function patchShelves(container,sections){
   }
   existing.forEach(element=>element.remove());
 }
-function renderTVShelves(){
+async function renderTVShelves(){
   const shelves=document.querySelector("#shelvesContainer");if(!shelves)return;
-  shelves.hidden=false;movieGrid.hidden=true;
-  // Curated OTT shelves first, then every show grouped by genre. Genres come from the
-  // scan-time TMDB metadata in the index, so no worker call is needed to build them.
-  const sections=featuredTVGroups().map(group=>({
-    key:"ott:"+group.platform,
-    html:tvShelfMarkup(group.platform,group.shows,"tv-ott-shelf",true)
+  shelves.hidden=false;movieGrid.hidden=true;shelves.innerHTML='<p class="empty-state">Loading your TV shelves…</p>';
+  try{await ensureHomeIndexes();}catch(error){shelves.innerHTML='<p class="empty-state">'+escapeHtml(catalogueErrorMessage(error))+'</p>';return;}
+  const index=homeTVIndex;
+  const sections=(index.featured||[]).map(group=>({
+    key:"ott:"+group.name,
+    html:tvShelfMarkup(group.name,group.items||[],"tv-ott-shelf",true,group.count)
   }));
-  const sortNewest=sortTVOTTFirst;
-  const genres=new Map(),unclassified=[];
-  for(const show of mediaShows){
-    const names=tvGenreNames(show);
-    if(isOtherOnlyTVShow(show)||!names.length)unclassified.push(show);
-    for(const genre of names){if(!genres.has(genre))genres.set(genre,[]);genres.get(genre).push(show);}
-  }
-  const genreSections=[...genres.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([name,shows])=>({key:"genre:"+name,html:tvShelfMarkup(name,sortNewest(shows),"")}));
-  // Shows TMDB could not identify stay reachable (See all) instead of disappearing.
-  const otherSection={key:"other",html:unclassified.length?tvShelfMarkup(genres.size?"Other Shows":"All Shows",sortNewest(unclassified),"tv-pending-shelf"):""};
-  const browseHeading={key:"browse-heading",html:genreSections.length||unclassified.length?'<div class="tv-browse-heading"><h2>'+(genres.size?"Browse by genre":"Browse all shows")+'</h2></div>':""};
+  const genreSections=(index.genres||[]).map(group=>({
+    key:"genre:"+group.name,
+    html:tvShelfMarkup(group.name,group.items||[],"",false,group.count)
+  }));
+  const other=index.other||{name:"Other Shows",count:0,items:[]};
+  const otherSection={key:"other",html:other.count?tvShelfMarkup(other.name,other.items||[],"tv-pending-shelf",false,other.count):""};
+  const browseHeading={key:"browse-heading",html:genreSections.length||other.count?'<div class="tv-browse-heading"><h2>'+(genreSections.length?"Browse by genre":"Browse all shows")+'</h2></div>':""};
   patchShelves(shelves,[...sections,browseHeading,...genreSections,otherSection]);
   observeTVPosters(shelves);
-  if(activeTVPlatformName)openTVPlatformModal(activeTVPlatformName);
-  else if(activeTVGenreName)openTVGenreModal(activeTVGenreName);
 }
 async function loadTVCatalog(value=""){
   const shelves=document.querySelector("#shelvesContainer");
+  if(!value){
+    if(shelves)shelves.hidden=false;movieGrid.hidden=true;
+    await renderTVShelves();
+    if(libraryCount)libraryCount.textContent=Number(homeTVIndex?.count||0).toLocaleString()+" TV shows";
+    if(loadMoreButton)loadMoreButton.hidden=true;
+    return;
+  }
   if(shelves)shelves.hidden=true;
-  movieGrid.hidden=false;
-  movieGrid.innerHTML='<p class="empty-state">Loading the TV catalogue…</p>';
+  movieGrid.hidden=false;movieGrid.innerHTML='<p class="empty-state">Loading the TV catalogue…</p>';
   await ensureFullCatalogue();
   const q=normalizedTitle(value);tvShows=mediaShows.filter(show=>!q||normalizedTitle(show.title).includes(q));
-  if(shelves)shelves.hidden=Boolean(value);
-  movieGrid.hidden=!value;
-  if(value){movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(""):'<p class="empty-state">No matching TV shows found.</p>';observeTVPosters(movieGrid);}else renderTVShelves();
-  if(libraryCount)libraryCount.textContent=tvShows.length.toLocaleString()+" TV shows"+(mediaIndex?.complete===false?"":"");
+  movieGrid.innerHTML=tvShows.length?tvShows.map(tvCardMarkup).join(""):'<p class="empty-state">No matching TV shows found.</p>';
+  observeTVPosters(movieGrid);
+  if(libraryCount)libraryCount.textContent=tvShows.length.toLocaleString()+" TV shows";
   if(loadMoreButton)loadMoreButton.hidden=true;
-  // Visible TV cards request metadata through IntersectionObserver.
-  // Do not enqueue lookups for the entire 10k+ show catalogue at once.
-  if(!value)primeUnbakedTVMetadata();
 }
 let tvUnbakedPrimed=false;
 function primeUnbakedTVMetadata(){
@@ -618,40 +637,65 @@ const MOVIE_GENRES={28:"Action",12:"Adventure",16:"Animation",35:"Comedy",80:"Cr
 function movieGenreNames(movie){const tmdb=movie.tmdb;if(!tmdb)return [];const ids=Array.isArray(tmdb.genre_ids)?tmdb.genre_ids:Array.isArray(tmdb.genres)?tmdb.genres.map(g=>g?.id):[];const fromIds=ids.map(id=>MOVIE_GENRES[Number(id)]).filter(Boolean);if(fromIds.length)return [...new Set(fromIds)];const genres=Array.isArray(tmdb.genres)?tmdb.genres:[];return [...new Set(genres.map(g=>MOVIE_GENRES[Number(g?.id)]||String(g?.name||"").trim()).filter(Boolean))];}
 function isReleasedMovie(movie){const date=movieReleaseDate(movie);return Boolean(date&&Date.parse(date)<=Date.now());}
 function movieReleaseDate(movie){return movie.tmdb?.release_date||((movie.year&&/^\d{4}$/.test(String(movie.year)))?String(movie.year)+"-01-01":"");}
+let activeGenreItems=[],activeGenrePage=0,activeGenreType="movie";
+const GENRE_PAGE_SIZE=40;
+function renderGenreModalBatch(reset=true){
+  const grid=document.querySelector("#genreModalGrid");if(!grid)return;
+  if(reset){activeGenrePage=0;grid.innerHTML="";}
+  const begin=activeGenrePage*GENRE_PAGE_SIZE,end=Math.min(activeGenreItems.length,begin+GENRE_PAGE_SIZE);
+  const rows=activeGenreItems.slice(begin,end);
+  const markup=rows.map(item=>activeGenreType==="tv"?tvCardMarkup(item):movieCardMarkup(item)).join("");
+  grid.querySelector("[data-genre-load-more]")?.remove();
+  if(reset)grid.innerHTML=markup||'<p class="empty-state">No titles are available in this collection yet.</p>';
+  else if(markup)grid.insertAdjacentHTML("beforeend",markup);
+  activeGenrePage++;
+  if(end<activeGenreItems.length)grid.insertAdjacentHTML("beforeend",'<button class="button button-outline genre-load-more" type="button" data-genre-load-more>Load 40 more</button>');
+  if(activeGenreType==="tv")observeTVPosters(grid);else observeMovieCards(grid);
+}
 async function openGenreModal(name){
-  activeGenreName=name;
+  activeGenreName=name;activeGenreType="movie";
   const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");
   if(!modal||!grid)return;
-  await ensureFullCatalogue();
-  const items=mediaMovies.filter(movie=>isReleasedMovie(movie)&&(name==="Other Movies"?!movieGenreNames(movie).length:movieGenreNames(movie).includes(name))).sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));
-  title.textContent=name;count.textContent=items.length.toLocaleString()+" movies";
-  grid.innerHTML=items.length?items.map(movieCardMarkup).join(""):'<p class="empty-state">No movies are available in this genre yet.</p>';
-  modal.hidden=false;document.body.classList.add("genre-open");observeMovieCards(grid);
+  title.textContent=name;count.textContent="Loading catalogue…";grid.innerHTML='<p class="empty-state">Loading the full catalogue…</p>';
+  modal.hidden=false;document.body.classList.add("genre-open");
+  try{
+    await ensureFullCatalogue();
+    activeGenreItems=mediaMovies.filter(movie=>isReleasedMovie(movie)&&(name==="Other Movies"?!movieGenreNames(movie).length:movieGenreNames(movie).includes(name))).sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));
+    count.textContent=activeGenreItems.length.toLocaleString()+" movies";renderGenreModalBatch(true);
+  }catch(error){grid.innerHTML='<p class="empty-state">'+escapeHtml(catalogueErrorMessage(error))+'</p>';}
 }
-async function openRecentlyAddedModal(){await ensureFullCatalogue();const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");if(!modal||!grid)return;const now=Date.now(),weekAgo=now-7*24*60*60*1000;const items=mediaMovies.filter(movie=>{const addedAt=Date.parse(movie.addedAt);return Boolean(movie.tmdb?.id)&&Number.isFinite(addedAt)&&addedAt>=weekAgo&&addedAt<=now;}).sort((a,b)=>{const yearA=Number(movieYear(a))||0,yearB=Number(movieYear(b))||0;if(yearA!==yearB)return yearB-yearA;return Date.parse(b.addedAt)-Date.parse(a.addedAt);});activeGenreName=null;title.textContent="Recently Added Movies";count.textContent=items.length.toLocaleString()+" movies";grid.innerHTML=items.length?items.map(movieCardMarkup).join(''):'<p class="empty-state">No recently added movies found.</p>';modal.hidden=false;document.body.classList.add("genre-open");observeMovieCards(grid);}
-function closeGenreModal(){const modal=document.querySelector("#genreModal");if(modal)modal.hidden=true;activeGenreName=null;activeTVGenreName=null;activeTVPlatformName=null;{const tvGrid=document.querySelector("#genreModalGrid");if(tvGrid)delete tvGrid.dataset.tvSignature;}document.body.classList.remove("genre-open");}
+async function openRecentlyAddedModal(){
+  activeGenreName=null;activeGenreType="movie";
+  const modal=document.querySelector("#genreModal"),title=document.querySelector("#genreModalTitle"),count=document.querySelector("#genreModalCount"),grid=document.querySelector("#genreModalGrid");
+  if(!modal||!grid)return;
+  title.textContent="Recently Added Movies";count.textContent="Loading catalogue…";grid.innerHTML='<p class="empty-state">Loading the full catalogue…</p>';
+  modal.hidden=false;document.body.classList.add("genre-open");
+  try{
+    await ensureFullCatalogue();const now=Date.now(),weekAgo=now-7*24*60*60*1000;
+    activeGenreItems=mediaMovies.filter(movie=>{const addedAt=Date.parse(movie.addedAt);return Boolean(movie.tmdb?.id)&&Number.isFinite(addedAt)&&addedAt>=weekAgo&&addedAt<=now;}).sort((a,b)=>{const yearA=Number(movieYear(a))||0,yearB=Number(movieYear(b))||0;if(yearA!==yearB)return yearB-yearA;return Date.parse(b.addedAt)-Date.parse(a.addedAt);});
+    count.textContent=activeGenreItems.length.toLocaleString()+" movies";renderGenreModalBatch(true);
+  }catch(error){grid.innerHTML='<p class="empty-state">'+escapeHtml(catalogueErrorMessage(error))+'</p>';}
+}
+function closeGenreModal(){
+  const modal=document.querySelector("#genreModal");if(modal)modal.hidden=true;
+  activeGenreName=null;activeTVGenreName=null;activeTVPlatformName=null;activeGenreItems=[];activeGenrePage=0;
+  {const tvGrid=document.querySelector("#genreModalGrid");if(tvGrid)delete tvGrid.dataset.tvSignature;}
+  document.body.classList.remove("genre-open");
+}
 async function loadShelves(){
-  const shelves=document.querySelector('#shelvesContainer');if(!shelves)return;
-  shelves.hidden=false;movieGrid.hidden=true;
-  const releasedMovies=mediaMovies.filter(isReleasedMovie);
-  const groups=new Map();
-  for(const movie of releasedMovies){for(const genre of movieGenreNames(movie)){if(!groups.has(genre))groups.set(genre,[]);groups.get(genre).push(movie);}}
-  const genreRows=[...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0]));
-  const now=Date.now();
-  const weekAgo=now-7*24*60*60*1000;
-  const recentlyAdded=mediaMovies.filter(movie=>{const addedAt=Date.parse(movie.addedAt);return Boolean(movie.tmdb?.id)&&Number.isFinite(addedAt)&&addedAt>=weekAgo&&addedAt<=now;}).sort((a,b)=>{const yearA=Number(movieYear(a))||0,yearB=Number(movieYear(b))||0;if(yearA!==yearB)return yearB-yearA;return Date.parse(b.addedAt)-Date.parse(a.addedAt);});
-  const latestShelf='<section class="movie-shelf recently-added-shelf"><div class="shelf-heading"><h3>Recently Added Movies</h3><div class="shelf-actions"><span>Added in the past 7 days · '+recentlyAdded.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" data-recently-added-see-all>See all</button></div></div><div class="shelf-track" id="recentlyAddedMoviesTrack">' +(recentlyAdded.length?recentlyAdded.slice(0,10).map(movieCardMarkup).join(''):'<p class="empty-state">No recently added movies found.</p>')+'</div></section>';
-  const shelfMarkup=(name,items)=>{items.sort((a,b)=>(Date.parse(movieReleaseDate(b))||0)-(Date.parse(movieReleaseDate(a))||0));return '<section class="movie-shelf genre-movie-shelf"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+items.length.toLocaleString()+' titles</span><button class="shelf-see-all" type="button" data-genre-name="'+escapeHtml(name)+'">See all</button></div></div><div class="shelf-track">'+items.slice(0,10).map(movieCardMarkup).join('')+'</div></section>';};
-  const genreShelves=genreRows.map(([name,items])=>shelfMarkup(name,items)).join('');
-  // Movies TMDB could not identify stay reachable (See all) instead of disappearing.
-  const unclassified=releasedMovies.filter(movie=>!movieGenreNames(movie).length);
-  const otherShelf=unclassified.length?shelfMarkup("Other Movies",unclassified):"";
-  // Always show movies even when TMDB genre enrichment has not completed or matched yet.
-  shelves.innerHTML=latestShelf+(genreShelves?genreShelves+otherShelf:otherShelf||'<p class="empty-state genre-loading">Loading movie genres and posters…</p>');
-  if(libraryCount)libraryCount.textContent=mediaMovies.length.toLocaleString()+" movies"+(mediaIndex?.complete===false?" · scanning…":"");
+  const shelves=document.querySelector("#shelvesContainer");if(!shelves)return;
+  shelves.hidden=false;movieGrid.hidden=true;shelves.innerHTML='<p class="empty-state">Loading your movie shelves…</p>';
+  try{await ensureHomeIndexes();}catch(error){shelves.innerHTML='<p class="empty-state">'+escapeHtml(catalogueErrorMessage(error))+'</p>';return;}
+  const index=homeMovieIndex;
+  const shelfMarkup=(name,count,items,kind)=>'<section class="movie-shelf '+kind+'"><div class="shelf-heading"><h3>'+escapeHtml(name)+'</h3><div class="shelf-actions"><span>'+Number(count||0).toLocaleString()+' titles</span><button class="shelf-see-all" type="button" '+(name==="Recently Added Movies"?'data-recently-added-see-all':'data-genre-name="'+escapeHtml(name)+'"')+'>See all</button></div></div><div class="shelf-track">'+(items.length?items.map(movieCardMarkup).join(""):'<p class="empty-state">No titles available yet.</p>')+'</div></section>';
+  const recent=index.recentlyAdded||{count:0,items:[]};
+  const genres=(index.genres||[]).map(row=>shelfMarkup(row.name,row.count,row.items||[],"genre-movie-shelf")).join("");
+  const other=index.other||{name:"Other Movies",count:0,items:[]};
+  shelves.innerHTML=shelfMarkup("Recently Added Movies",recent.count,recent.items||[],"recently-added-shelf")+
+    genres+(other.count?shelfMarkup(other.name,other.count,other.items||[],"genre-movie-shelf"):"");
+  if(libraryCount)libraryCount.textContent=Number(index.stats?.movies||0).toLocaleString()+" movies";
   if(loadMoreButton)loadMoreButton.hidden=true;
   observeMovieCards(shelves);
-  if(activeGenreName)openGenreModal(activeGenreName);
 }
 let movieMetadataPrimed=false;
 function primeMovieGenreMetadata(){
@@ -746,6 +790,7 @@ function startPlayer(sourceId,title,fileName,type,sourceUrl){
 function playSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"movie",url);}
 function playTvSource(sourceId,title,fileName,url){startPlayer(sourceId,title,fileName,"tv",url);}
 async function openTVDetails(id){
+  await ensureFullCatalogue();
   activeTvId=id;const show=mediaShows.find(x=>String(x.id)===String(id));if(!show)return;
   detailsModal.hidden=false;detailsModal.setAttribute("aria-hidden","false");document.body.classList.add("details-open");updateSponsorCountdown();
   const eyebrow=document.querySelector("#detailsEyebrow");if(eyebrow)eyebrow.textContent="TV SERIES";
@@ -804,6 +849,7 @@ async function openDetails(id){
   const extra=document.querySelector("#movieExtraDetails");if(extra)extra.innerHTML=(info.tagline?'<p class="details-tagline">“'+escapeHtml(info.tagline)+'”</p>':"")+detailGenres(info,"movie")+detailFactsMarkup(info,"movie")+detailCastMarkup(info,"movie");
 }
 document.addEventListener("click",event=>{
+  const loadGenreMore=event.target.closest("[data-genre-load-more]");if(loadGenreMore){renderGenreModalBatch(false);return;}
   const recentSeeAll=event.target.closest("[data-recently-added-see-all]");if(recentSeeAll){openRecentlyAddedModal();return;}
   const tvPlatformSeeAll=event.target.closest("[data-tv-platform-name]");if(tvPlatformSeeAll){openTVPlatformModal(tvPlatformSeeAll.dataset.tvPlatformName);return;}
   const tvSeeAll=event.target.closest("[data-tv-genre-name]");if(tvSeeAll){openTVGenreModal(tvSeeAll.dataset.tvGenreName);return;}
@@ -867,4 +913,4 @@ document.querySelectorAll(".main-nav a[data-mode]").forEach(link=>link.addEventL
 
 const yearNode=document.querySelector("#year");
 if(yearNode)yearNode.textContent=new Date().getFullYear();
-(async()=>{await ensureFullCatalogue();if(!mediaMovies.length&&!mediaShows.length)throw new Error("The CTG Fun catalogue contains no playable movies or TV episodes.");primeMovieGenreMetadata();restoreRoute();})().catch(error=>{console.error(error);const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent="Index unavailable";});
+(async()=>{await ensureHomeIndexes();restoreRoute();})().catch(error=>{console.error(error);const shelves=document.querySelector("#shelvesContainer");if(shelves)shelves.innerHTML='<p class="empty-state">'+escapeHtml(error.message)+'</p>';if(libraryCount)libraryCount.textContent="Index unavailable";});

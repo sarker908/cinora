@@ -64,16 +64,50 @@ def slugify(value):
     return slug or "other"
 
 
-def build_genre_indexes(movies, out, updated_at):
-    """Write compact home shelves and paged genre catalogues after TMDB enrichment."""
+def compact_tv_show(show):
+    tmdb = show.get("tmdb") if isinstance(show.get("tmdb"), dict) else {}
+    ids = tmdb.get("genre_ids") or [g.get("id") for g in tmdb.get("genres", []) if isinstance(g, dict)]
+    genre_ids = sorted({int(value) for value in ids if str(value).isdigit() and int(value) in TV_GENRES})
+    return {
+        "id": str(show["id"]), "title": show.get("title", ""), "year": show.get("year"),
+        "episodeCount": show.get("episodeCount", 0), "seasonNumbers": show.get("seasonNumbers", []),
+        "addedAt": show.get("addedAt", ""),
+        "tmdb": {
+            "id": tmdb.get("id"), "name": tmdb.get("name") or tmdb.get("title") or show.get("title", ""),
+            "first_air_date": tmdb.get("first_air_date") or tmdb.get("release_date", ""),
+            "poster_path": tmdb.get("poster_path"), "backdrop_path": tmdb.get("backdrop_path"),
+            "vote_average": tmdb.get("vote_average", 0), "overview": tmdb.get("overview", ""),
+            "genre_ids": genre_ids,
+        } if tmdb.get("id") else None,
+    }
+
+
+TV_GENRES = {
+    10759: "Action & Adventure", 16: "Animation", 35: "Comedy", 80: "Crime",
+    99: "Documentary", 18: "Drama", 10751: "Family", 10762: "Kids",
+    9648: "Mystery", 10763: "News", 10764: "Reality", 10765: "Sci-Fi & Fantasy",
+    10766: "Soap", 10767: "Talk", 10768: "War & Politics", 37: "Western",
+}
+FEATURED_TV_BY_PLATFORM = {
+    "Netflix": ["Dark", "Stranger Things", "The Witcher", "Money Heist", "Squid Game", "Black Mirror", "Narcos", "Ozark", "The Crown", "Peaky Blinders", "Mindhunter", "The Queen's Gambit", "Alice in Borderland", "Wednesday", "One Piece", "The Sandman", "The Umbrella Academy", "The Haunting of Hill House", "The Glory", "The Night Agent"],
+    "Prime Video": ["The Boys", "The Family Man", "Panchayat", "Reacher", "The Expanse", "Invincible", "Fleabag", "The Marvelous Mrs. Maisel", "Fallout", "Good Omens"],
+    "Max / HBO": ["Game of Thrones", "The Last of Us", "Succession", "The Sopranos", "The Wire", "Chernobyl", "House of the Dragon", "The Penguin", "True Detective", "Band of Brothers"],
+    "Disney+": ["The Mandalorian", "Loki", "WandaVision", "Moon Knight", "Andor"],
+    "Apple TV+": ["Severance", "Ted Lasso", "Silo", "Slow Horses", "For All Mankind"],
+}
+
+
+def build_genre_indexes(movies, out, updated_at, tv_shows=None):
+    """Write small, content-addressed home indexes for CTG Fun movies and TV."""
+    out.mkdir(parents=True, exist_ok=True)
+    today = datetime.now(timezone.utc).date()
     grouped = {name: [] for name in MOVIE_GENRES.values()}
     unclassified = []
     compact_by_id = {}
     without_genre_count = 0
-    today = datetime.now(timezone.utc).date()
     for movie in movies:
         ids = movie_genre_ids(movie)
-        compact = compact_shelf_movie(movie, include_sources=True)
+        compact = compact_shelf_movie(movie, include_sources=False)
         compact_by_id[compact["id"]] = compact
         if not ids:
             without_genre_count += 1
@@ -86,55 +120,138 @@ def build_genre_indexes(movies, out, updated_at):
             else:
                 unclassified.append(compact)
 
-    def sort_rows(rows):
+    def movie_sort(rows):
         return sorted(rows, key=lambda item: (
             str((item.get("tmdb") or {}).get("release_date") or str(item.get("year") or "") + "-01-01"),
             item.get("title", "").casefold()
         ), reverse=True)
 
     genres = []
-    files = []
     for name in sorted(grouped, key=str.casefold):
-        rows = grouped[name]
-        rows = sort_rows(rows)
-        if not rows:
-            continue
-        slug = slugify(name)
-        pages = []
-        for start in range(0, len(rows), 100):
-            filename = f"ctgfun-genre-{slug}-{start // 100 + 1:04d}.json"
-            (out / filename).write_text(json.dumps(rows[start:start + 100], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-            pages.append(filename)
-            files.append(filename)
-        genres.append({
-            "id": next(key for key, value in MOVIE_GENRES.items() if value == name),
-            "name": name, "count": len(rows), "items": [
-                {key: value for key, value in item.items() if key != "sources"} for item in rows[:24]
-            ], "pages": pages,
-        })
-
-    unclassified = sort_rows(unclassified)
-    other_pages = []
-    for start in range(0, len(unclassified), 100):
-        filename = f"ctgfun-genre-other-movies-{start // 100 + 1:04d}.json"
-        (out / filename).write_text(json.dumps(unclassified[start:start + 100], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        other_pages.append(filename)
-        files.append(filename)
-
+        rows = movie_sort(grouped[name])
+        if rows:
+            genres.append({
+                "id": next(key for key, value in MOVIE_GENRES.items() if value == name),
+                "name": name, "count": len(rows), "items": rows[:10],
+            })
+    unclassified = movie_sort(unclassified)
     cutoff = (today - timedelta(days=7)).isoformat()
-    recent = [item for item in compact_by_id.values() if item.get("addedAt") and item.get("tmdb") and item["tmdb"].get("id") and cutoff <= item["addedAt"][:10] <= today.isoformat()]
-    recent = sorted(recent, key=lambda item: (item.get("addedAt", ""), item.get("title", "").casefold()), reverse=True)
-    index = {
-        "schemaVersion": 1, "updatedAt": updated_at, "homeLimit": 24, "pageSize": 100,
-        "recentlyAdded": {"count": len(recent), "items": [{key: value for key, value in item.items() if key != "sources"} for item in recent[:10]]},
+    recent = [item for item in compact_by_id.values()
+              if item.get("addedAt") and item.get("tmdb") and item["tmdb"].get("id")
+              and cutoff <= item["addedAt"][:10] <= today.isoformat()]
+    recent.sort(key=lambda item: (item.get("addedAt", ""), item.get("title", "").casefold()), reverse=True)
+    movie_index = {
+        "schemaVersion": 1, "updatedAt": updated_at, "homeLimit": 10,
+        "recentlyAdded": {"count": len(recent), "items": recent[:10]},
         "genres": genres,
-        "other": {"name": "Other Movies", "count": len(unclassified),
-                  "items": [{key: value for key, value in item.items() if key != "sources"} for item in unclassified[:24]],
-                  "pages": other_pages},
+        "other": {"name": "Other Movies", "count": len(unclassified), "items": unclassified[:10]},
         "stats": {"movies": len(movies), "withoutGenre": without_genre_count},
     }
-    (out / "ctgfun-home-index.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    return index, files
+    movie_bytes = json.dumps(movie_index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    movie_name = "ctgfun-home-index-" + hashlib.sha256(movie_bytes).hexdigest()[:16] + ".json"
+    (out / movie_name).write_bytes(movie_bytes)
+
+    shows = [show for show in (tv_shows or []) if isinstance(show, dict)]
+    compact_shows = [compact_tv_show(show) for show in shows]
+    by_title = {norm(show.get("title")): show for show in compact_shows}
+    featured = []
+    for platform, titles in FEATURED_TV_BY_PLATFORM.items():
+        items = [by_title[norm(title)] for title in titles if norm(title) in by_title]
+        if items:
+            featured.append({"name": platform, "count": len(items), "items": items[:10]})
+    tv_groups = {}
+    other_shows = []
+    for source, compact in zip(shows, compact_shows):
+        tmdb = compact.get("tmdb") or {}
+        source_dir = str(source.get("sourceDirectory") or "").replace("\\", "/")
+        if source.get("excludeFromGenres") is True or source_dir.startswith("TV-Series/Pakistani-TV-Series"):
+            other_shows.append(compact)
+            continue
+        ids = tmdb.get("genre_ids") or []
+        names = [TV_GENRES[value] for value in ids if value in TV_GENRES]
+        if not names:
+            other_shows.append(compact)
+        for name in names:
+            tv_groups.setdefault(name, []).append(compact)
+
+    def tv_sort(rows):
+        return sorted(rows, key=lambda item: (
+            str(item.get("addedAt") or ""),
+            str((item.get("tmdb") or {}).get("first_air_date") or ""),
+            str(item.get("title") or "").casefold()
+        ), reverse=True)
+
+    tv_genres = [
+        {"name": name, "count": len(rows), "items": tv_sort(rows)[:10]}
+        for name, rows in sorted(tv_groups.items(), key=lambda pair: pair[0].casefold()) if rows
+    ]
+    other_shows = tv_sort(other_shows)
+    tv_index = {
+        "schemaVersion": 1, "updatedAt": updated_at, "homeLimit": 10,
+        "count": len(compact_shows), "featured": featured, "genres": tv_genres,
+        "other": {"name": "Other Shows" if tv_genres else "All Shows",
+                  "count": len(other_shows), "items": other_shows[:10]},
+    }
+    tv_bytes = json.dumps(tv_index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    tv_name = "ctgfun-tv-home-index-" + hashlib.sha256(tv_bytes).hexdigest()[:16] + ".json"
+    (out / tv_name).write_bytes(tv_bytes)
+    return movie_name, tv_name
+
+
+def build_indexes_from_output(out, cache_out):
+    """Build browser indexes and retain private TMDB lookup state for the next publish."""
+    manifest_path = out / "ctgfun-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    grouped = {}
+    for filename in manifest["chunks"]["movies"]:
+        rows = json.loads((out / filename).read_text(encoding="utf-8"))
+        for row in rows:
+            key = str(row.get("id") or "")
+            if not key:
+                continue
+            movie = grouped.setdefault(key, {
+                "id": key, "title": row.get("title", ""), "year": row.get("year"),
+                "addedAt": row.get("addedAt", ""), "tmdb": row.get("tmdb"), "sources": [],
+            })
+            if row.get("directUrl"):
+                movie["sources"].append(row)
+    shows_path = out / manifest["tvShows"]
+    shows = json.loads(shows_path.read_text(encoding="utf-8"))
+    movie_index_name, tv_index_name = build_genre_indexes(
+        list(grouped.values()), out, manifest.get("updatedAt"), shows
+    )
+
+    cache_out.mkdir(parents=True, exist_ok=True)
+    cache_chunks = []
+    for filename in manifest["chunks"]["movies"]:
+        rows = json.loads((out / filename).read_text(encoding="utf-8"))
+        (cache_out / filename).write_text(
+            json.dumps(rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+        )
+        cache_chunks.append(filename)
+        for row in rows:
+            row.pop("tmdbCheckedAt", None)
+            row.pop("tmdbSearchVersion", None)
+        (out / filename).write_text(
+            json.dumps(rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+        )
+    (cache_out / "ctgfun-tvshows.json").write_text(
+        json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+    )
+    for show in shows:
+        show.pop("tmdbCheckedAt", None)
+        show.pop("tmdbSearchVersion", None)
+    shows_path.write_text(json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+    cache_manifest = {"schemaVersion": 1, "movieChunks": cache_chunks, "tvShows": "ctgfun-tvshows.json"}
+    (cache_out / "ctgfun-publish-cache-manifest.json").write_text(
+        json.dumps(cache_manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+    )
+    manifest["genreIndex"] = movie_index_name
+    manifest["tvHomeIndex"] = tv_index_name
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return manifest
+
 
 def clean_show_group_title(value):
     """Normalize release-labelled folder variants for grouping, not for display."""
@@ -300,7 +417,7 @@ def self_test():
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা", "genre_ids": [28], "poster_path": "/bangla.jpg"}}], "episodes": []}
+        source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা", "genre_ids": [28], "poster_path": "/bangla.jpg"}, "tmdbCheckedAt": "2026-12-29", "tmdbSearchVersion": 4}], "episodes": []}
         first, second = root / "first", root / "second"
         build(source, first, root / "history.json")
         rows = json.loads((first / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
@@ -324,7 +441,17 @@ def self_test():
         assert manifest["moviesWithoutGenre"] == 1, manifest
         assert manifest["chunks"]["movies"] == ["ctgfun-movies-0000.json"]
         assert "genreIndex" not in manifest and "genreFiles" not in manifest
-        assert not (third / "ctgfun-home-index.json").exists()
+        cache_dir = root / "publish-cache"
+        built = build_indexes_from_output(third, cache_dir)
+        assert built["genreIndex"].startswith("ctgfun-home-index-")
+        assert built["tvHomeIndex"].startswith("ctgfun-tv-home-index-")
+        assert (third / built["genreIndex"]).is_file() and (third / built["tvHomeIndex"]).is_file()
+        public_row = json.loads((third / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))[0]
+        private_rows = json.loads((cache_dir / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        private_row = next(row for row in private_rows if row["title"] == "বাংলা সিনেমা")
+        assert "tmdbCheckedAt" not in public_row and "tmdbSearchVersion" not in public_row
+        assert private_row.get("tmdbCheckedAt") == "2026-12-29"
+        assert private_row.get("tmdbSearchVersion") == 4
         matched = next(x for x in rows if x["title"] == "বাংলা সিনেমা")
         assert matched["tmdb"]["id"] == 9
         assert matched["tmdb"]["genre_ids"] == [28]
@@ -364,12 +491,16 @@ def main():
     parser.add_argument("output", nargs="?")
     parser.add_argument("--first-seen", type=Path)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--build-indexes", action="store_true", help="build content-hashed home indexes and a private publish cache from an existing output directory")
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return
     if not args.source or not args.output:
         parser.error("source and output are required")
+    if args.build_indexes:
+        build_indexes_from_output(Path(args.source), Path(args.output))
+        return
     build(json.loads(Path(args.source).read_text(encoding="utf-8")), Path(args.output), args.first_seen)
 
 
