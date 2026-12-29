@@ -15,9 +15,37 @@ const metadataQueues={movie:[],tv:[]};
 let metadataActive=0;
 let metadataObserver=null;
 let mediaIndex=null,mediaMovies=[],mediaShows=[];
+let homeMovieIndex=null,homeTVIndex=null,homeIndexesPromise=null;
 function normalizedTitle(value){return String(value||"").normalize("NFKD").toLowerCase().replace(/(?<=\p{Script=Latin})[\u0300-\u036f]/gu,"").replace(/[^\p{L}\p{M}\p{N}]+/gu,"");}
 function directMediaUrl(value,type){
   try{const u=new URL(value),validFile=/\.(mp4|mkv|m4v|webm|avi|mov|ts|mpg|mpeg)$/i.test(u.pathname);if(u.protocol!=="https:"||!validFile)return "";return CTG_HOSTS.has(u.hostname)?u.href:"";}catch{return "";}
+}
+async function ensureHomeIndexes(){
+  if(homeMovieIndex&&homeTVIndex)return true;
+  if(homeIndexesPromise)return homeIndexesPromise;
+  homeIndexesPromise=(async()=>{
+    let manifest=mediaIndex;
+    if(!manifest){
+      const response=await fetch(DATA_BASE+"/ctgfun-manifest.json",{cache:"no-store"});
+      if(!response.ok)throw new Error("CTG Fun home manifest could not be loaded ("+response.status+").");
+      manifest=await response.json();
+    }
+    if(manifest.schemaVersion!==2||!manifest.genreIndex||!manifest.tvHomeIndex)throw new Error("CTG Fun home indexes are not available yet. Please try again shortly.");
+    const version=encodeURIComponent(manifest.updatedAt||"");
+    const loadIndex=async(file,label)=>{
+      const response=await fetch(DATA_BASE+"/"+encodeURIComponent(file)+"?v="+version);
+      if(!response.ok)throw new Error("CTG Fun "+label+" failed ("+response.status+").");
+      return response.json();
+    };
+    const [movies,shows]=await Promise.all([
+      loadIndex(manifest.genreIndex,"movie home index"),
+      loadIndex(manifest.tvHomeIndex,"TV home index")
+    ]);
+    if(!Array.isArray(movies.genres)||!Array.isArray(shows.genres)||!Array.isArray(shows.featured))throw new Error("CTG Fun home indexes have an unsupported format.");
+    mediaIndex=manifest;homeMovieIndex=movies;homeTVIndex=shows;
+    return true;
+  })();
+  try{return await homeIndexesPromise;}finally{homeIndexesPromise=null;}
 }
 async function loadCTGMovies(){
   if(ctgMoviesLoaded)return false;
