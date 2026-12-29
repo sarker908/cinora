@@ -217,7 +217,6 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          python scripts/prepare_ctgfun.py --build-indexes data/ctgfun data/ctgfun-publish-cache
           root = Path("data/ctgfun")
           manifest_path = root / "ctgfun-manifest.json"
           manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -234,6 +233,7 @@ jobs:
           assert manifest["chunks"]["movies"], "No movie chunks were generated."
           print("Validated chunked CTG Fun catalogue:", stats)
           PY
+          python scripts/prepare_ctgfun.py --build-indexes data/ctgfun data/ctgfun-publish-cache
           python - <<'PY'
           import json
           from pathlib import Path
