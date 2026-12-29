@@ -93,25 +93,52 @@ jobs:
           # The previously published CTG Fun catalogue is the sole TMDB cache.
           # Download and validate every required object before enrichment or publishing.
           aws s3 cp s3://cinemate-data/ctgfun-manifest.json previous-movies/ctgfun-manifest.json --endpoint-url "$ENDPOINT" --only-show-errors
-          aws s3 cp s3://cinemate-data/ctgfun-tvshows.json previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
+          CACHE_MODE="legacy-public"
+          if aws s3api head-object --bucket cinemate-data --key ctgfun-publish-cache-manifest.json --endpoint-url "$ENDPOINT" >/dev/null 2>cache-head.err; then
+            aws s3 cp s3://cinemate-data/ctgfun-publish-cache-manifest.json previous-movies/ctgfun-publish-cache-manifest.json --endpoint-url "$ENDPOINT" --only-show-errors
+            CACHE_MODE="private-cache"
+          elif grep -Eq '404|Not Found|NoSuchKey' cache-head.err; then
+            echo "No private publish cache exists yet; bootstrapping once from the previous public CTG chunks."
+          else
+            cat cache-head.err
+            echo "Could not verify the private CTG publish cache; refusing to continue."
+            exit 1
+          fi
+          export CACHE_MODE
           python - <<'PY'
-          import json
+          import json, os
           from pathlib import Path
           manifest=json.loads(Path("previous-movies/ctgfun-manifest.json").read_text(encoding="utf-8"))
           movies=manifest.get("chunks",{}).get("movies",[])
           if not movies:
               raise SystemExit("::error::Published CTG manifest has no movie cache chunks.")
           episodes=sorted({name for names in manifest.get("showChunks",{}).values() for name in names})
-          if not Path("previous-movies/ctgfun-tvshows.json").is_file():
-              raise SystemExit("::error::Published CTG TV show cache is missing.")
-          Path("previous-movies/movie-chunks.txt").write_text("\n".join(movies)+"\n",encoding="utf-8")
+          if os.environ.get("CACHE_MODE")=="private-cache":
+              cache=json.loads(Path("previous-movies/ctgfun-publish-cache-manifest.json").read_text(encoding="utf-8"))
+              if cache.get("schemaVersion")!=1 or cache.get("movieChunks")!=movies or not cache.get("tvShows"):
+                  raise SystemExit("::error::Private CTG publish cache manifest does not match the public catalogue.")
+              tv_index=cache["tvShows"]
+          else:
+              tv_index=manifest["tvShows"]
+          Path("previous-movies/cache-movie-chunks.txt").write_text("\n".join(movies)+"\n",encoding="utf-8")
+          Path("previous-movies/cache-tv-index.txt").write_text(tv_index,encoding="utf-8")
           Path("previous-series/chunks.txt").write_text("\n".join(episodes)+"\n",encoding="utf-8")
           print(f"Required CTG cache: {len(movies)} movie chunks, {len(episodes)} episode chunks.")
           PY
           while IFS= read -r chunk; do
             [ -z "$chunk" ] && continue
-            aws s3 cp "s3://cinemate-data/$chunk" "previous-movies/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
-          done < previous-movies/movie-chunks.txt
+            if [ "$CACHE_MODE" = "private-cache" ]; then
+              aws s3 cp "s3://cinemate-data/publish-cache/$chunk" "previous-movies/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
+            else
+              aws s3 cp "s3://cinemate-data/$chunk" "previous-movies/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
+            fi
+          done < previous-movies/cache-movie-chunks.txt
+          CACHE_TV_INDEX="$(cat previous-movies/cache-tv-index.txt)"
+          if [ "$CACHE_MODE" = "private-cache" ]; then
+            aws s3 cp "s3://cinemate-data/publish-cache/$CACHE_TV_INDEX" previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
+          else
+            aws s3 cp "s3://cinemate-data/$CACHE_TV_INDEX" previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
+          fi
           while IFS= read -r chunk; do
             [ -z "$chunk" ] && continue
             aws s3 cp "s3://cinemate-data/$chunk" "previous-series/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
@@ -190,6 +217,7 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
+          python scripts/prepare_ctgfun.py --build-indexes data/ctgfun data/ctgfun-publish-cache
           root = Path("data/ctgfun")
           manifest_path = root / "ctgfun-manifest.json"
           manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -212,8 +240,10 @@ jobs:
           root = Path("data/ctgfun")
           manifest = json.loads((root / "ctgfun-manifest.json").read_text(encoding="utf-8"))
           movie_files = manifest["chunks"]["movies"]
-          startup_files = [root / "ctgfun-manifest.json", *(root / name for name in movie_files), root / manifest["tvShows"]]
+          startup_files = [root / "ctgfun-manifest.json", root / manifest["genreIndex"], root / manifest["tvHomeIndex"]]
           startup_bytes = sum(path.stat().st_size for path in startup_files)
+          full_catalogue_files = [*(root / name for name in movie_files), root / manifest["tvShows"]]
+          full_catalogue_bytes = sum(path.stat().st_size for path in full_catalogue_files)
           rows = [row for name in movie_files for row in json.loads((root / name).read_text(encoding="utf-8"))]
           matched = [row for row in rows if isinstance(row.get("tmdb"), dict) and row["tmdb"].get("id")]
           def rows_missing_genres(source_rows):
@@ -224,11 +254,17 @@ jobs:
           missing_posters = [row for row in matched if not row["tmdb"].get("poster_path")]
           if missing_genres:
             print(f"::warning::{len(missing_genres)} matched rows have no TMDB genres")
-          print(f"Startup loading: {len(startup_files)} requests; {startup_bytes:,} bytes (manifest + all {len(movie_files)} movie chunks + TV show index)")
+          print(f"Startup loading: {len(startup_files)} requests; {startup_bytes:,} bytes (manifest + compact movie and TV home indexes)")
+          print(f"Deferred full catalogue: {len(full_catalogue_files)} requests; {full_catalogue_bytes:,} bytes")
           print(f"Movie groups: {manifest['stats']['movies']:,}; source rows: {len(rows):,}; matched source rows: {len(matched):,}")
           print(f"Matched rows missing genres: {len(missing_genres):,}; matched rows with poster: {len(matched)-len(missing_posters):,}; matched rows without poster: {len(missing_posters):,}")
           print(f"Movies without TMDB genre: {manifest['moviesWithoutGenre']:,}")
-          assert "genreIndex" not in manifest and "genreFiles" not in manifest, "Legacy compact genre index must not be required"
+          assert manifest.get("genreIndex") and manifest.get("tvHomeIndex"), "Compact home indexes were not generated"
+          for filename in movie_files:
+            for row in json.loads((root / filename).read_text(encoding="utf-8")):
+              assert "tmdbCheckedAt" not in row and "tmdbSearchVersion" not in row, "Publish-only movie fields leaked into browser data"
+          for row in json.loads((root / manifest["tvShows"]).read_text(encoding="utf-8")):
+            assert "tmdbCheckedAt" not in row and "tmdbSearchVersion" not in row, "Publish-only TV fields leaked into browser data"
           PY
       - name: Upload first-seen history to R2
         env:
@@ -249,11 +285,22 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
         run: |
+          aws s3 sync data/ctgfun-publish-cache/ s3://cinemate-data/publish-cache/ \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --exclude "*" --include "*.json" \
+            --content-type "application/json" \
+            --cache-control "private, max-age=300" \
+            --only-show-errors
+          aws s3 cp data/ctgfun-publish-cache/ctgfun-publish-cache-manifest.json s3://cinemate-data/ctgfun-publish-cache-manifest.json \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --content-type "application/json" \
+            --cache-control "public, max-age=60, s-maxage=300" \
+            --only-show-errors
           aws s3 sync data/ctgfun/ s3://cinemate-data/ \
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
             --exclude "*" --include "*.json" --exclude "ctgfun-manifest.json" \
             --content-type "application/json" \
-            --cache-control "public, max-age=300, s-maxage=1800" \
+            --cache-control "public, max-age=31536000, immutable" \
             --only-show-errors
           aws s3 cp data/ctgfun/ctgfun-manifest.json s3://cinemate-data/ctgfun-manifest.json \
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
