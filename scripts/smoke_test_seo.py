@@ -81,7 +81,7 @@ def main() -> int:
         path = sample[len(SITE):]
         body, _ = fetch(path)
         require(r"<title>[^<]+</title>", body, f"genre title on {path}")
-        require(r'<a href="https://cinemate\\.fun/(?:movie|tvshows)/\\d+/', body, f"genre detail links on {path}")
+        require(r'<a href="https://cinemate\.fun/(?:movie|tvshows)/\d+/', body, f"genre detail links on {path}")
         print(f"HTTP 200 + genre links: {path}")
     print(f"SEO live smoke test passed: {len(all_urls):,} sitemap URLs.")
     return 0
