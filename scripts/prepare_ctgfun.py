@@ -76,7 +76,7 @@ def compact_tv_show(show):
             "id": tmdb.get("id"), "name": tmdb.get("name") or tmdb.get("title") or show.get("title", ""),
             "first_air_date": tmdb.get("first_air_date") or tmdb.get("release_date", ""),
             "poster_path": tmdb.get("poster_path"), "backdrop_path": tmdb.get("backdrop_path"),
-            "vote_average": tmdb.get("vote_average", 0), "overview": tmdb.get("overview", ""),
+            "vote_average": tmdb.get("vote_average", 0),
             "genre_ids": genre_ids,
         } if tmdb.get("id") else None,
     }
