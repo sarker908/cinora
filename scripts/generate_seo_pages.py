@@ -443,7 +443,7 @@ def self_test() -> None:
     sample = {"title": "Test Movie", "year": 2020, "tmdb": {"id": 123, "title": "Test Movie", "release_date": "2020-01-02", "overview": "A test synopsis.", "poster_path": "/test.jpg", "vote_average": 7.5, "genre_ids": [28], "cast": ["Test Actor"], "original_language": "en"}}
     page, url = build_detail_page(template, sample, "movie")
     assert url == "https://cinemate.fun/movie/123/"
-    assert "<title>Test Movie (2020) | Cinemate</title>" in page
+    assert "<title>Test Movie (2020) | Movie | Cinemate</title>" in page
     assert 'name="description"' in page and "A test synopsis." in page
     assert 'rel="canonical" href="https://cinemate.fun/movie/123/"' in page
     assert '"@type":"Movie"' in page and "Action" in page and "Test Actor" in page and "Original language" in page
