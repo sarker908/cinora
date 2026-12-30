@@ -47,6 +47,8 @@ def write_list_shards(rows, output_dir: Path, prefix: str, max_bytes: int = DEFA
             batch, batch_bytes = [], 3
     if batch:
         names.append(_write_payload(output_dir, prefix, _array_payload(batch)))
+    elif not names:
+        names.append(_write_payload(output_dir, prefix, b"[]\n"))
     return names
 
 
