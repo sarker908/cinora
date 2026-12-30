@@ -6,6 +6,7 @@ import argparse
 import html
 import json
 import re
+import shutil
 import sys
 import tempfile
 import urllib.parse
@@ -350,6 +351,8 @@ def listing_page(title: str, description: str, canonical: str, links: list[tuple
 def generate(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> dict:
     template = (root / "index.html").read_text(encoding="utf-8")
     movies, shows = read_catalogue(root, catalogue_base)
+    for generated_dir in ("home", "movie", "tvshows", "genre"):
+        shutil.rmtree(root / generated_dir, ignore_errors=True)
     image = next((image_url((item.get("tmdb") or {}).get("backdrop_path") or (item.get("tmdb") or {}).get("poster_path"), "w1280") for item in movies + shows if image_url((item.get("tmdb") or {}).get("backdrop_path") or (item.get("tmdb") or {}).get("poster_path"), "w1280")), "")
     if image:
         if re.search(r'<meta property="og:image"[^>]*>', template, re.I):
