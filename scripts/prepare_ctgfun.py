@@ -217,6 +217,20 @@ def build_indexes_from_output(out, cache_out):
                 movie["sources"].append(row)
     shows_path = out / manifest["tvShows"]
     shows = json.loads(shows_path.read_text(encoding="utf-8"))
+    # Restore synopses from the separate public sidecar chunks before caching the
+    # full TMDB lookup record privately for the next publish and SEO generation.
+    overview_by_tmdb_id = {}
+    for filename in manifest.get("tvOverviewChunks", []):
+        chunk = json.loads((out / filename).read_text(encoding="utf-8"))
+        if not isinstance(chunk, dict):
+            raise ValueError(f"TV overview chunk is not an object: {filename}")
+        overview_by_tmdb_id.update({str(key): str(value) for key, value in chunk.items() if str(value).strip()})
+    for show in shows:
+        tmdb = show.get("tmdb")
+        if isinstance(tmdb, dict) and tmdb.get("id") is not None:
+            overview = overview_by_tmdb_id.get(str(tmdb["id"]))
+            if overview:
+                tmdb["overview"] = overview
     movie_index_name, tv_index_name = build_genre_indexes(
         list(grouped.values()), out, manifest.get("updatedAt"), shows
     )
@@ -239,6 +253,9 @@ def build_indexes_from_output(out, cache_out):
         json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
     )
     for show in shows:
+        tmdb = show.get("tmdb")
+        if isinstance(tmdb, dict):
+            tmdb.pop("overview", None)
         show.pop("tmdbCheckedAt", None)
         show.pop("tmdbSearchVersion", None)
     shows_path.write_text(json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
