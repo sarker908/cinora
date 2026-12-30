@@ -120,14 +120,22 @@ jobs:
           episodes=sorted({name for names in manifest.get("showChunks",{}).values() for name in names})
           if os.environ.get("CACHE_MODE")=="private-cache":
               cache=json.loads(Path("previous-movies/ctgfun-publish-cache-manifest.json").read_text(encoding="utf-8"))
-              if cache.get("schemaVersion") not in (1,2) or cache.get("movieChunks")!=movies or not cache.get("tvShows"):
-                  raise SystemExit("::error::Private CTG publish cache manifest does not match the public catalogue.")
+              movie_cache_files=cache.get("movieChunks")
+              if cache.get("schemaVersion") not in (1,2) or not isinstance(movie_cache_files,list) or not movie_cache_files or not cache.get("tvShows"):
+                  raise SystemExit("::error::Private CTG publish cache manifest is invalid.")
               tv_indexes=cache.get("tvShowChunks") or [cache["tvShows"]]
+              # Private TMDB cache shards have their own content hashes and may differ
+              # from sanitized public movie shards. Merge/enrichment consume these names.
+              manifest["chunks"]["movies"]=movie_cache_files
+              Path("previous-movies/ctgfun-manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
           else:
+              movie_cache_files=movies
               tv_indexes=manifest.get("tvShowChunks") or [manifest["tvShows"]]
+          if not movie_cache_files or not all(isinstance(name,str) for name in movie_cache_files):
+              raise SystemExit("::error::Published CTG manifest has no valid movie cache shards.")
           if not tv_indexes or not all(isinstance(name,str) for name in tv_indexes):
               raise SystemExit("::error::Published CTG manifest has no valid TV index shards.")
-          Path("previous-movies/movie-chunks.txt").write_text("\n".join(movies)+"\n",encoding="utf-8")
+          Path("previous-movies/movie-chunks.txt").write_text("\n".join(movie_cache_files)+"\n",encoding="utf-8")
           Path("previous-movies/cache-tv-index.txt").write_text("\n".join(tv_indexes)+"\n",encoding="utf-8")
           Path("previous-series/chunks.txt").write_text("\n".join(episodes)+"\n",encoding="utf-8")
           print(f"Required CTG cache: {len(movies)} movie chunks, {len(episodes)} episode chunks.")
