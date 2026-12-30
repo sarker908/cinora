@@ -133,11 +133,14 @@ def build_detail_page(template: str, item: dict, kind: str) -> tuple[str, str]:
 
     overview = clean_overview(tmdb.get("overview"))
     description = make_description(title, year, genres, rating_value, overview)
+    description = ("Movie: " if kind == "movie" else "TV series: ") + description
+    if len(description) > 158:
+        description = description[:155].rsplit(" ", 1)[0].rstrip(" ,.;:") + "..."
     route = "movie" if kind == "movie" else "tvshows"
     canonical = f"{SITE}/{route}/{identifier}/"
     poster = image_url(tmdb.get("poster_path"))
     backdrop = image_url(tmdb.get("backdrop_path"), "w1280")
-    page_title = title + (f" ({year})" if year else "") + " | Cinemate"
+    page_title = title + (f" ({year})" if year else "") + (" | Movie | Cinemate" if kind == "movie" else " | TV Series | Cinemate")
     meta_title, meta_description = esc(page_title), esc(description)
     meta_url, meta_image = esc(canonical), esc(poster or backdrop)
     og_type = "video.movie" if kind == "movie" else "video.tv_show"
@@ -398,9 +401,12 @@ def generate(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> dict:
         target.write_text(listing_page(title, description, canonical, links), encoding="utf-8")
         urls.append(canonical)
 
-    save("/home/", "Cinemate | Movies and TV Shows", "Browse movie and TV show collections, genres and title pages on Cinemate.", movie_links[:100] + show_links[:100])
-    save("/movie/", "Movies | Cinemate", "Browse movies available in the Cinemate collection.", movie_links)
-    save("/tvshows/", "TV Shows | Cinemate", "Browse TV shows available in the Cinemate collection.", show_links)
+    movie_genre_links = [(name + " Movies", SITE + "/genre/movie/" + slugify(name) + "/") for name in sorted(genres["movie"])]
+    tv_genre_links = [(name + " TV Shows", SITE + "/genre/tv/" + slugify(name) + "/") for name in sorted(genres["tv"])]
+    home_links = [("Movies", SITE + "/movie/"), ("TV Shows", SITE + "/tvshows/")] + movie_genre_links + tv_genre_links + movie_links[:100] + show_links[:100]
+    save("/home/", "Cinemate | Movies and TV Shows", "Browse movie and TV show collections, genres and title pages on Cinemate.", home_links)
+    save("/movie/", "Movies | Cinemate", "Browse movies available in the Cinemate collection.", movie_genre_links + movie_links)
+    save("/tvshows/", "TV Shows | Cinemate", "Browse TV shows available in the Cinemate collection.", tv_genre_links + show_links)
     for kind, groups in genres.items():
         for name, links in sorted(groups.items()):
             slug = slugify(name)
