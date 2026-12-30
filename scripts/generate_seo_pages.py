@@ -479,11 +479,14 @@ def self_test() -> None:
     from unittest.mock import patch
     fixture = {
         "ctgfun-manifest.json": {"schemaVersion": 2, "complete": True, "chunks": {"movies": []},
-                                 "tvShows": "ctgfun-tvshows.json", "tvOverviewChunks": ["tv-overviews.json"],
+                                 "tvShows": "tv-a.json", "tvShowChunks": ["tv-a.json", "tv-b.json"],
+                                 "tvOverviewChunks": ["tv-overviews.json"],
                                  "showChunks": {"source-show": ["episodes.json"]}},
-        "ctgfun-tvshows.json": [{"id": "source-show", "title": "Test Series", "year": 2021,
-                                 "episodeCount": 1, "seasonNumbers": [1],
-                                 "tmdb": {"id": 456, "name": "Test Series", "genre_ids": [18], "genres": ["Drama"]}}],
+        "tv-a.json": [{"id": "source-show", "title": "Test Series", "year": 2021,
+                       "episodeCount": 1, "seasonNumbers": [1],
+                       "tmdb": {"id": 456, "name": "Test Series", "genre_ids": [18], "genres": ["Drama"]}}],
+        "tv-b.json": [{"id": "unmatched-show", "title": "Unmatched Series", "year": 2020,
+                       "episodeCount": 0, "seasonNumbers": [], "tmdb": None}],
         "tv-overviews.json": {"456": "A separately stored full TV synopsis."},
         "episodes.json": {"source-show": [{"sources": [{"quality": "1080p", "language": "English"}]}]},
     }
