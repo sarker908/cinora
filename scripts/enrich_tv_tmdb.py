@@ -390,8 +390,8 @@ def read_json(path: Path, default):
         return default
 
 
-def write_overview_chunks(shows, output_dir: Path, chunk_size: int = 250):
-    """Persist TMDB synopses separately, then remove them from browser-facing TV rows."""
+def write_overview_chunks(shows, output_dir: Path):
+    """Persist TMDB synopses in content-addressed shards bounded by encoded bytes."""
     overviews = {}
     for show in shows:
         tmdb = show.get("tmdb")
@@ -402,17 +402,8 @@ def write_overview_chunks(shows, output_dir: Path, chunk_size: int = 250):
             key = str(int(tmdb["id"]))
             if key not in overviews or len(overview) > len(overviews[key]):
                 overviews[key] = overview
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    names = []
-    ordered = sorted(overviews.items(), key=lambda pair: int(pair[0]))
-    for start in range(0, len(ordered), max(1, chunk_size)):
-        payload = encode(dict(ordered[start:start + max(1, chunk_size)]))
-        digest = __import__("hashlib").sha256(payload).hexdigest()[:12]
-        name = f"ctgfun-tv-overviews-{start // max(1, chunk_size):04d}-{digest}.json"
-        (output_dir / name).write_bytes(payload)
-        names.append(name)
-
+    names = write_mapping_shards(dict(sorted(overviews.items(), key=lambda pair: int(pair[0]))),
+                                 output_dir, "ctgfun-tv-overviews")
     for show in shows:
         tmdb = show.get("tmdb")
         if isinstance(tmdb, dict):
@@ -610,19 +601,20 @@ def main(argv=None) -> int:
             raise ValueError(f"Missing or invalid CTG manifest: {manifest_path}")
         manifest["tvOverviewChunks"] = overview_chunks
         manifest["tvOverviewCount"] = overview_count
+        tv_chunks = write_list_shards(shows, args.tv_shows.parent, "ctgfun-tvshows")
+        if not tv_chunks:
+            raise ValueError("TV sharding produced no index files.")
+        manifest["tvShowChunks"] = tv_chunks
+        manifest["tvShows"] = tv_chunks[0]
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        payload = encode(shows)
-        assert len(payload) <= 8 * 1024 * 1024, f"overview-free TV index would be {len(payload)} bytes"
+        payload_bytes = sum((args.tv_shows.parent / name).stat().st_size for name in tv_chunks)
     except (AssertionError, ValueError) as error:
         print(f"::error::Enriched TV index failed validation, leaving it unchanged: {error}")
         return 1
-    temporary = args.tv_shows.with_suffix(".json.tmp")
-    temporary.write_bytes(payload)
-    temporary.replace(args.tv_shows)
     unmatched = len(shows) - matched
     print(json.dumps({"shows": len(shows), "withTmdb": matched, "withoutTmdb": unmatched, **stats,
                       "requests": client.requests, "seconds": round(time.monotonic() - started, 1),
-                      "indexBytes": len(payload), "overviewCount": overview_count,
+                      "indexBytes": payload_bytes, "tvIndexChunks": len(tv_chunks), "overviewCount": overview_count,
                       "overviewChunks": len(overview_chunks), "overviewBytes": overview_bytes}))
     if unmatched:
         print(f"::notice::{unmatched} shows have no TMDB match and appear under 'Other Shows' on the site.")
