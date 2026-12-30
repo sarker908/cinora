@@ -139,6 +139,13 @@ def compact_movie(raw: dict) -> dict:
             out[key] = str(raw[key])
     if raw.get("vote_average"):
         out["vote_average"] = round(float(raw["vote_average"]), 1)
+    if raw.get("overview"):
+        out["overview"] = str(raw["overview"]).strip()
+    if raw.get("original_language"):
+        out["original_language"] = str(raw["original_language"])
+    cast = raw.get("credits", {}).get("cast", []) if isinstance(raw.get("credits"), dict) else []
+    if cast:
+        out["cast"] = [str(person.get("name", "")).strip() for person in cast[:8] if isinstance(person, dict) and person.get("name")]
     if ids:
         out["genre_ids"] = ids
     return out
@@ -223,7 +230,7 @@ def lookup_movie(client: TmdbClient, group: dict, override=None, previous_tmdb=N
         if tmdb_id in seen:
             continue
         seen.add(tmdb_id)
-        raw = client.get(f"/movie/{urllib.parse.quote(tmdb_id)}", language="en-US")
+        raw = client.get(f"/movie/{urllib.parse.quote(tmdb_id)}", language="en-US", append_to_response="credits")
         if raw and raw.get("id"):
             compact = compact_movie(raw)
             # Preserve a known poster if TMDB omits it from a later detail response.
@@ -287,7 +294,7 @@ def enrich(groups, previous, overrides, client, today=None, workers=6, max_looku
         old = previous.get(key)
         if old and not refresh:
             if old["tmdb"] and (forced is None or old["tmdb"].get("id") == forced):
-                if has_genre_metadata(old["tmdb"]):
+                if has_genre_metadata(old["tmdb"]) and bool(str(old["tmdb"].get("overview") or "").strip()):
                     apply_result(group, old["tmdb"])
                     stats["reused"] += 1
                     continue
