@@ -282,7 +282,7 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
         if not isinstance(payload, dict):
             raise ValueError(f"TV episode chunk is not an object: {filename}")
         for show_id, episodes in payload.items():
-            show = shows_by_id.get(str((next((row.get("tmdb", {}).get("id") for row in tv_rows if isinstance(row, dict) and str(row.get("id")) == str(show_id) and isinstance(row.get("tmdb"), dict)), ""))))
+            show = shows_by_id.get(show_tmdb_ids.get(str(show_id)) or "")
             if not show or not isinstance(episodes, list):
                 continue
             for episode in episodes:
@@ -301,7 +301,7 @@ def slugify(value: str) -> str:
 
 
 def write_sitemap(root: Path, urls: list[str]) -> int:
-    unique = sorted(set(urls))
+    for stale in root.glob("sitemap-*.xml"):\n        stale.unlink()\n    unique = sorted(set(urls))
     if not unique:
         raise ValueError("Refusing to publish an empty sitemap.")
     ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
