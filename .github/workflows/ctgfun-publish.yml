@@ -120,13 +120,15 @@ jobs:
           episodes=sorted({name for names in manifest.get("showChunks",{}).values() for name in names})
           if os.environ.get("CACHE_MODE")=="private-cache":
               cache=json.loads(Path("previous-movies/ctgfun-publish-cache-manifest.json").read_text(encoding="utf-8"))
-              if cache.get("schemaVersion")!=1 or cache.get("movieChunks")!=movies or not cache.get("tvShows"):
+              if cache.get("schemaVersion") not in (1,2) or cache.get("movieChunks")!=movies or not cache.get("tvShows"):
                   raise SystemExit("::error::Private CTG publish cache manifest does not match the public catalogue.")
-              tv_index=cache["tvShows"]
+              tv_indexes=cache.get("tvShowChunks") or [cache["tvShows"]]
           else:
-              tv_index=manifest["tvShows"]
+              tv_indexes=manifest.get("tvShowChunks") or [manifest["tvShows"]]
+          if not tv_indexes or not all(isinstance(name,str) for name in tv_indexes):
+              raise SystemExit("::error::Published CTG manifest has no valid TV index shards.")
           Path("previous-movies/movie-chunks.txt").write_text("\n".join(movies)+"\n",encoding="utf-8")
-          Path("previous-movies/cache-tv-index.txt").write_text(tv_index,encoding="utf-8")
+          Path("previous-movies/cache-tv-index.txt").write_text("\n".join(tv_indexes)+"\n",encoding="utf-8")
           Path("previous-series/chunks.txt").write_text("\n".join(episodes)+"\n",encoding="utf-8")
           print(f"Required CTG cache: {len(movies)} movie chunks, {len(episodes)} episode chunks.")
           PY
@@ -138,12 +140,29 @@ jobs:
               aws s3 cp "s3://cinemate-data/$chunk" "previous-movies/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
             fi
           done < previous-movies/movie-chunks.txt
-          CACHE_TV_INDEX="$(cat previous-movies/cache-tv-index.txt)"
-          if [ "$CACHE_MODE" = "private-cache" ]; then
-            aws s3 cp "s3://cinemate-data/publish-cache/$CACHE_TV_INDEX" previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
-          else
-            aws s3 cp "s3://cinemate-data/$CACHE_TV_INDEX" previous-movies/ctgfun-tvshows.json --endpoint-url "$ENDPOINT" --only-show-errors
-          fi
+          mkdir -p previous-movies/tv-cache-shards
+          while IFS= read -r chunk; do
+            [ -z "$chunk" ] && continue
+            if [ "$CACHE_MODE" = "private-cache" ]; then
+              aws s3 cp "s3://cinemate-data/publish-cache/$chunk" "previous-movies/tv-cache-shards/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
+            else
+              aws s3 cp "s3://cinemate-data/$chunk" "previous-movies/tv-cache-shards/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
+            fi
+          done < previous-movies/cache-tv-index.txt
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows=[]
+          for path in sorted(Path("previous-movies/tv-cache-shards").glob("*.json")):
+              shard=json.loads(path.read_text(encoding="utf-8"))
+              if not isinstance(shard,list):
+                  raise SystemExit(f"::error::Invalid TV metadata cache shard: {path.name}")
+              rows.extend(shard)
+          if not rows:
+              raise SystemExit("::error::Downloaded TV metadata cache is empty.")
+          Path("previous-movies/ctgfun-tvshows.json").write_text(json.dumps(rows,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
+          print(f"Reassembled {len(rows):,} TV metadata cache rows from {len(list(Path('previous-movies/tv-cache-shards').glob('*.json')))} shards.")
+          PY
           while IFS= read -r chunk; do
             [ -z "$chunk" ] && continue
             aws s3 cp "s3://cinemate-data/$chunk" "previous-series/$chunk" --endpoint-url "$ENDPOINT" --only-show-errors
@@ -225,7 +244,12 @@ jobs:
           root = Path("data/ctgfun")
           manifest_path = root / "ctgfun-manifest.json"
           manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-          shows = json.loads((root / manifest["tvShows"]).read_text(encoding="utf-8"))
+          tv_files = manifest.get("tvShowChunks") or [manifest["tvShows"]]
+          shows = []
+          for filename in tv_files:
+            rows = json.loads((root / filename).read_text(encoding="utf-8"))
+            assert isinstance(rows, list), f"Invalid TV index shard: {filename}"
+            shows.extend(rows)
           matched = [show for show in shows if isinstance(show.get("tmdb"), dict) and show["tmdb"].get("id")]
           stats = manifest["stats"]
           stats["showsWithTmdb"] = len(matched)
@@ -249,7 +273,8 @@ jobs:
           startup_bytes = sum(path.stat().st_size for path in startup_files)
           overview_files = manifest.get("tvOverviewChunks", [])
           overview_catalogue_files = [root / name for name in overview_files]
-          full_catalogue_files = [*(root / name for name in movie_files), root / manifest["tvShows"], *overview_catalogue_files]
+          tv_files = manifest.get("tvShowChunks") or [manifest["tvShows"]]
+          full_catalogue_files = [*(root / name for name in movie_files), *(root / name for name in tv_files), *overview_catalogue_files]
           full_catalogue_bytes = sum(path.stat().st_size for path in full_catalogue_files)
           rows = [row for name in movie_files for row in json.loads((root / name).read_text(encoding="utf-8"))]
           matched = [row for row in rows if isinstance(row.get("tmdb"), dict) and row["tmdb"].get("id")]
@@ -270,7 +295,9 @@ jobs:
           for filename in movie_files:
             for row in json.loads((root / filename).read_text(encoding="utf-8")):
               assert "tmdbCheckedAt" not in row and "tmdbSearchVersion" not in row, "Publish-only movie fields leaked into browser data"
-          tv_rows = json.loads((root / manifest["tvShows"]).read_text(encoding="utf-8"))
+          tv_rows = []
+          for filename in tv_files:
+            tv_rows.extend(json.loads((root / filename).read_text(encoding="utf-8")))
           for row in tv_rows:
             assert "tmdbCheckedAt" not in row and "tmdbSearchVersion" not in row, "Publish-only TV fields leaked into browser data"
             assert not (isinstance(row.get("tmdb"), dict) and "overview" in row["tmdb"]), "TV synopsis leaked into browser TV index"
@@ -280,12 +307,17 @@ jobs:
             assert isinstance(chunk, dict), f"Invalid TV overview chunk: {filename}"
             overview_map.update(chunk)
           assert len(overview_map) == manifest.get("tvOverviewCount", 0), "TV overview chunks do not match manifest count"
-          private_tv = json.loads(Path("data/ctgfun-publish-cache/ctgfun-tvshows.json").read_text(encoding="utf-8"))
+          cache_root = Path("data/ctgfun-publish-cache")
+          cache_manifest = json.loads((cache_root / "ctgfun-publish-cache-manifest.json").read_text(encoding="utf-8"))
+          cache_tv_files = cache_manifest.get("tvShowChunks") or [cache_manifest["tvShows"]]
+          private_tv = []
+          for filename in cache_tv_files:
+            private_tv.extend(json.loads((cache_root / filename).read_text(encoding="utf-8")))
           private_overview_ids = {str(row["tmdb"]["id"]) for row in private_tv if isinstance(row.get("tmdb"), dict) and row["tmdb"].get("id") and row["tmdb"].get("overview")}
           assert private_overview_ids == set(overview_map), "Private next-publish TV cache did not retain all synopses"
           tv_home_json = json.dumps(json.loads((root / manifest["tvHomeIndex"]).read_text(encoding="utf-8")))
           assert '"overview"' not in tv_home_json, "Synopsis leaked into compact TV home index"
-          print(f"TV browser index: {(root / manifest['tvShows']).stat().st_size:,} bytes; separate synopses: {len(overview_files)} chunks / {len(overview_map):,} records / {sum(p.stat().st_size for p in overview_catalogue_files):,} bytes")
+          print(f"TV browser index: {len(tv_files)} shards / {sum((root / name).stat().st_size for name in tv_files):,} bytes; separate synopses: {len(overview_files)} chunks / {len(overview_map):,} records / {sum(p.stat().st_size for p in overview_catalogue_files):,} bytes")
           PY
       - name: Upload first-seen history to R2
         env:
