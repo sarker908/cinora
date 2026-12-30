@@ -9,7 +9,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from json_sharding import write_list_shards
+from json_sharding import write_list_shards, write_mapping_shards_indexed
 
 
 def norm(value):
@@ -388,39 +388,30 @@ def build(data, out, first_seen_path=None):
                 seen.add(url)
                 movie_rows.append({"id": movie["id"], "title": movie["title"], "year": movie["year"], "addedAt": movie["addedAt"], "tmdb": movie.get("tmdb"), "tmdbCheckedAt": source.get("tmdbCheckedAt"), "tmdbSearchVersion": source.get("tmdbSearchVersion"), **{k: source.get(k) for k in ("directUrl", "fileName", "sourceHost", "extension", "quality", "sourceDirectory")}})
     movie_rows.sort(key=lambda x: (x["title"].casefold(), x.get("year") or 0, x.get("fileName") or ""))
-    movie_chunks = []
-    for start in range(0, len(movie_rows), 1000):
-        name = f"ctgfun-movies-{start//1000:04d}.json"
-        (out / name).write_text(json.dumps(movie_rows[start:start+1000], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        movie_chunks.append(name)
+    movie_chunks = write_list_shards(movie_rows, out, "ctgfun-movies")
 
-    show_rows, show_chunks = [], {}
-    episode_chunk_size = 100
+    show_rows, episode_payload = [], {}
     show_items = sorted(shows.values(), key=lambda x: x["title"].casefold())
-    for start in range(0, len(show_items), episode_chunk_size):
-        batch, payload = show_items[start:start+episode_chunk_size], {}
-        for show in batch:
-            episodes = sorted(show["episodes"].values(), key=lambda x: (x["seasonNumber"], x["episodeNumber"], x["fileName"]))
-            for episode in episodes:
-                def quality_rank(source):
-                    match = re.search(r"\d+", source.get("quality", ""))
-                    return int(match.group()) if match else 0
-                episode["sources"].sort(key=lambda source: (-quality_rank(source), source.get("sourceHost", "")))
-                primary = episode["sources"][0] if episode["sources"] else {}
-                episode.update({k: primary.get(k) for k in ("directUrl", "fileName", "sourceHost", "extension", "quality")})
-            payload[show["id"]] = episodes
-            seasons = sorted({int(ep["seasonNumber"]) for ep in episodes})
-            show_rows.append({
-                "id": show["id"], "title": show["title"], "year": show["year"],
-                "episodeCount": len(episodes), "seasonNumbers": seasons, "episodesLoaded": False,
-                "tmdbId": show.get("tmdbId") or "", "tmdb": show.get("tmdb"),
-                "tmdbCheckedAt": show.get("tmdbCheckedAt"), "tmdbSearchVersion": show.get("tmdbSearchVersion"),
-                "sourceDirectory": show.get("sourceDirectory") or "",
-            })
-        name = "ctgfun-episodes-{0:04d}.json".format(start//episode_chunk_size)
-        (out / name).write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        for show in batch:
-            show_chunks[show["id"]] = [name]
+    for show in show_items:
+        episodes = sorted(show["episodes"].values(), key=lambda x: (x["seasonNumber"], x["episodeNumber"], x["fileName"]))
+        for episode in episodes:
+            def quality_rank(source):
+                match = re.search(r"\d+", source.get("quality", ""))
+                return int(match.group()) if match else 0
+            episode["sources"].sort(key=lambda source: (-quality_rank(source), source.get("sourceHost", "")))
+            primary = episode["sources"][0] if episode["sources"] else {}
+            episode.update({k: primary.get(k) for k in ("directUrl", "fileName", "sourceHost", "extension", "quality")})
+        episode_payload[show["id"]] = episodes
+        seasons = sorted({int(ep["seasonNumber"]) for ep in episodes})
+        show_rows.append({
+            "id": show["id"], "title": show["title"], "year": show["year"],
+            "episodeCount": len(episodes), "seasonNumbers": seasons, "episodesLoaded": False,
+            "tmdbId": show.get("tmdbId") or "", "tmdb": show.get("tmdb"),
+            "tmdbCheckedAt": show.get("tmdbCheckedAt"), "tmdbSearchVersion": show.get("tmdbSearchVersion"),
+            "sourceDirectory": show.get("sourceDirectory") or "",
+        })
+    _, episode_chunk_by_show = write_mapping_shards_indexed(episode_payload, out, "ctgfun-episodes")
+    show_chunks = {show_id: [episode_chunk_by_show[show_id]] for show_id in episode_payload}
 
     (out / "ctgfun-tvshows.json").write_text(json.dumps(show_rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     stats = data.get("stats", {})
