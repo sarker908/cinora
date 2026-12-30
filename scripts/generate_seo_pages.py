@@ -198,6 +198,12 @@ def build_detail_page(template: str, item: dict, kind: str) -> tuple[str, str]:
     language = str(tmdb.get("original_language") or "").strip()
     if language:
         blocks.append('<p><strong>Original language:</strong> ' + esc(language.upper()) + '</p>')
+    available_languages = [str(value).strip() for value in item.get("languages", []) if str(value).strip()]
+    if available_languages:
+        blocks.append('<p><strong>Available language:</strong> ' + esc(", ".join(available_languages[:8])) + '</p>')
+    qualities = [str(value).strip() for value in item.get("qualities", []) if str(value).strip()]
+    if qualities:
+        blocks.append('<p><strong>Available quality:</strong> ' + esc(", ".join(qualities[:8])) + '</p>')
     if kind == "tv":
         if item.get("episodeCount"):
             blocks.append(f'<p><strong>Episodes listed in Cinemate:</strong> {int(item["episodeCount"])}</p>')
@@ -245,7 +251,12 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
             score = sum(bool(tmdb.get(k)) for k in ("overview", "poster_path", "backdrop_path", "genre_ids", "vote_average"))
             old_score = sum(bool(existing["tmdb"].get(k)) for k in ("overview", "poster_path", "backdrop_path", "genre_ids", "vote_average")) if existing else -1
             if existing is None or score > old_score:
-                movies_by_id[identifier] = {"title": row.get("title", ""), "year": row.get("year", ""), "tmdb": tmdb}
+                movies_by_id[identifier] = {"title": row.get("title", ""), "year": row.get("year", ""), "tmdb": tmdb, "qualities": [], "languages": []}
+            record = movies_by_id[identifier]
+            for field, keys in (("qualities", ("quality",)), ("languages", ("language", "audioLanguage", "audio_language"))):
+                value = next((str(row.get(key) or "").strip() for key in keys if str(row.get(key) or "").strip()), "")
+                if value and value not in record[field]:
+                    record[field].append(value)
 
     tv_rows = read_json(tv_file)
     if not isinstance(tv_rows, list):
@@ -263,6 +274,26 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
         old_score = sum(bool(existing["tmdb"].get(k)) for k in ("overview", "poster_path", "backdrop_path", "genres", "vote_average")) if existing else -1
         if existing is None or score > old_score:
             shows_by_id[identifier] = candidate
+    # Read the shared episode chunks once to collect only source language/quality labels.
+    show_chunks = manifest.get("showChunks", {})
+    episode_files = sorted({name for names in show_chunks.values() for name in names})
+    for filename in episode_files:
+        payload = read_json(filename)
+        if not isinstance(payload, dict):
+            raise ValueError(f"TV episode chunk is not an object: {filename}")
+        for show_id, episodes in payload.items():
+            show = shows_by_id.get(str((next((row.get("tmdb", {}).get("id") for row in tv_rows if isinstance(row, dict) and str(row.get("id")) == str(show_id) and isinstance(row.get("tmdb"), dict)), ""))))
+            if not show or not isinstance(episodes, list):
+                continue
+            for episode in episodes:
+                sources = episode.get("sources") if isinstance(episode, dict) else []
+                for source in (sources if isinstance(sources, list) else [episode]):
+                    if not isinstance(source, dict):
+                        continue
+                    for field, keys in (("qualities", ("quality",)), ("languages", ("language", "audioLanguage", "audio_language"))):
+                        value = next((str(source.get(key) or "").strip() for key in keys if str(source.get(key) or "").strip()), "")
+                        if value and value not in show.setdefault(field, []):
+                            show[field].append(value)
     return list(movies_by_id.values()), list(shows_by_id.values())
 
 def slugify(value: str) -> str:
