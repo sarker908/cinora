@@ -1,59 +1,108 @@
-# Simple workflow for deploying static content to GitHub Pages
-# Fresh push run to deploy the latest site changes after duplicate artifacts in a previous run.
 name: Deploy static content to Pages
 
 on:
-  # Runs on pushes targeting the default branch
-  push:
-    branches: ["main"]
-
-  # Allows you to run this workflow manually from the Actions tab
+  workflow_run:
+    workflows: ["Publish CTG Fun movie sources"]
+    types: [completed]
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
   contents: read
   pages: write
   id-token: write
+  actions: read
 
-# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
-# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
 concurrency:
-  group: "pages"
+  group: pages
   cancel-in-progress: false
 
 jobs:
-  # Single deploy job since we're just deploying
   deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
+      - name: Compute daily deployment key
+        id: daily
+        run: echo "key=cinemate-pages-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore daily deployment guard
+        id: daily_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .seo-deploy-marker
+          key: ${{ steps.daily.outputs.key }}
+
       - name: Checkout
+        if: steps.daily_cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
+
       - name: Setup Pages
+        if: steps.daily_cache.outputs.cache-hit != 'true'
         uses: actions/configure-pages@v5
+
       - name: Set up Python
+        if: steps.daily_cache.outputs.cache-hit != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Generate and validate SEO detail pages
+
+      - name: Generate and validate SEO pages
+        if: steps.daily_cache.outputs.cache-hit != 'true'
         run: |
+          set -euo pipefail
           node --check assets/js/app.js
+          python -m py_compile scripts/generate_seo_pages.py scripts/enrich_movies_tmdb.py scripts/enrich_tv_tmdb.py scripts/smoke_test_seo.py
           python scripts/scan_ctgfun.py --self-test
           python scripts/prepare_ctgfun.py --self-test
           python scripts/enrich_movies_tmdb.py --self-test
+          python scripts/enrich_tv_tmdb.py --self-test
           python scripts/generate_seo_pages.py --self-test
           python scripts/generate_seo_pages.py --catalogue-base https://pub-84b088de470c4dcb92d9283c1963e790.r2.dev
+          SITE_BYTES="$(du -sb --exclude=.git . | cut -f1)"
+          echo "Generated Pages payload: ${SITE_BYTES} bytes"
+          if [ "$SITE_BYTES" -gt 950000000 ]; then
+            echo "::error::Generated Pages site exceeds the 950 MB safety limit."
+            exit 1
+          fi
+          test -s sitemap.xml
+          test -s home/index.html
+          test -s movie/index.html
+          test -s tvshows/index.html
+
       - name: Upload artifact
+        if: steps.daily_cache.outputs.cache-hit != 'true'
         uses: actions/upload-pages-artifact@v3
         with:
-          # Keep artifact names unique across reruns of the same workflow run.
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: '.'
+
       - name: Deploy to GitHub Pages
+        if: steps.daily_cache.outputs.cache-hit != 'true'
         id: deployment
         uses: actions/deploy-pages@v5
         with:
           artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Verify live SEO pages and sitemap
+        if: steps.daily_cache.outputs.cache-hit != 'true'
+        run: python scripts/smoke_test_seo.py https://cinemate.fun
+
+      - name: Record successful daily deployment
+        if: steps.daily_cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .seo-deploy-marker
+          date -u +%Y-%m-%dT%H:%M:%SZ > .seo-deploy-marker/success
+
+      - name: Save daily deployment guard
+        if: steps.daily_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .seo-deploy-marker
+          key: ${{ steps.daily.outputs.key }}
+
+      - name: Report daily limit
+        if: steps.daily_cache.outputs.cache-hit == 'true'
+        run: echo "Pages and sitemap were already rebuilt successfully today; skipping this run."
