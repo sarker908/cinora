@@ -231,7 +231,10 @@ def lookup_show(client: TmdbClient, show: dict, override=None):
         if raw and raw.get("id"):
             return compact_tv(raw), method
     found = search_show(client, show)
-    return (found, "search") if found else (None, "none")
+    if found:
+        detail = client.get(f"/tv/{urllib.parse.quote(str(found['id']))}", language="en-US", append_to_response="credits")
+        return (compact_tv(detail) if detail else found), "search"
+    return None, "none"
 
 
 def is_fresh(entry: dict, today: dt.date, refresh_days: int, search_version: int = TV_SEARCH_VERSION) -> bool:
@@ -398,7 +401,7 @@ def self_test() -> int:
     full = compact_tv({"id": 5, "name": "X", "genres": [{"id": 18, "name": "Drama"}, {"id": 37, "name": "Western"}],
                        "poster_path": "/p.jpg", "vote_average": 7.456, "first_air_date": "2020-01-01", "overview": "dropped"})
     assert full == {"id": 5, "name": "X", "first_air_date": "2020-01-01", "poster_path": "/p.jpg", "vote_average": 7.5,
-                    "genre_ids": [18, 37], "genres": ["Drama", "Western"]}, full
+                    "genre_ids": [18, 37], "genres": ["Drama", "Western"], "overview": "dropped"}, full
     assert compact_tv({"id": 6, "name": "Y", "genre_ids": [37, 18, 99999]})["genres"] == ["Western", "Drama"]
 
     calls = []
