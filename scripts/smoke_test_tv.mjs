@@ -87,7 +87,7 @@ try {
   startupComplete = true;
   startupLoadMs = Date.now() - navigationStartedAt;
   assert(startupR2Requests.length === 3, "Home startup should request only the manifest and two compact home indexes; got " + startupR2Requests.length);
-  assert(!startupR2Requests.some(url => /ctgfun-movies-\d+\.json|ctgfun-tvshows\.json/i.test(url)),
+  assert(!startupR2Requests.some(url => /ctgfun-movies-[a-f0-9]{16}\.json|ctgfun-tvshows-[a-f0-9]{16}\.json|ctgfun-tvshows\.json/i.test(url)),
     "The full catalogue was downloaded during home startup");
 
   const movieShelfReport = await page.locator("#shelvesContainer .genre-movie-shelf").evaluateAll(shelves =>
