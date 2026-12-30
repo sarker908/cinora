@@ -470,7 +470,7 @@ def self_test():
         assert built["genreIndex"].startswith("ctgfun-home-index-")
         assert built["tvHomeIndex"].startswith("ctgfun-tv-home-index-")
         assert (third / built["genreIndex"]).is_file() and (third / built["tvHomeIndex"]).is_file()
-        public_row = json.loads((third / manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))[0]
+        public_row = json.loads((third / built["chunks"]["movies"][0]).read_text(encoding="utf-8"))[0]
         cache_manifest = json.loads((cache_dir / "ctgfun-publish-cache-manifest.json").read_text(encoding="utf-8"))
         private_rows = json.loads((cache_dir / cache_manifest["movieChunks"][0]).read_text(encoding="utf-8"))
         private_row = next(row for row in private_rows if row["title"] == "বাংলা সিনেমা")
