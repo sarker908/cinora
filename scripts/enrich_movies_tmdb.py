@@ -240,7 +240,10 @@ def lookup_movie(client: TmdbClient, group: dict, override=None, previous_tmdb=N
             if has_genre_metadata(compact):
                 return compact, method
     found = search_movie(client, group)
-    return (found, "search") if found else (None, "none")
+    if found:
+        detail = client.get(f"/movie/{urllib.parse.quote(str(found['id']))}", language="en-US", append_to_response="credits")
+        return (compact_movie(detail) if detail else found), "search"
+    return None, "none"
 
 
 def load_previous(directory) -> dict:
@@ -443,7 +446,7 @@ def self_test() -> int:
     assert noisy_release["title"] == "7 Dogs Hindi Arabic", "cleanup must not mutate catalogue titles"
     full = compact_movie({"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 7.9876,
                           "genre_ids": [28, 80], "overview": "dropped", "popularity": 50})
-    assert full == {"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 8.0, "genre_ids": [28, 80]}, full
+    assert full == {"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 8.0, "genre_ids": [28, 80], "overview": "dropped"}, full
     assert compact_movie({"id": 3, "title": "X", "genres": [{"id": 18, "name": "Drama"}]})["genre_ids"] == [18]
 
     calls = []
