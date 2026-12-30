@@ -451,14 +451,14 @@ def self_test() -> int:
 
     calls = []
     search_queries = []
-    movies_db = {"/movie/100": {"id": 100, "title": "Folder Movie", "release_date": "2019-05-01", "genres": [{"id": 35, "name": "Comedy"}]},
-                 "/movie/300": {"id": 300, "title": "Override Movie", "release_date": "2000-01-01", "genre_ids": [27]},
-                 "/movie/444": {"id": 444, "title": "Genre Repair", "release_date": "2020-01-01", "genres": [{"id": 28, "name": "Action"}]}}
+    movies_db = {"/movie/100": {"id": 100, "title": "Folder Movie", "release_date": "2019-05-01", "genres": [{"id": 35, "name": "Comedy"}], "overview": "A synopsis."},
+                 "/movie/300": {"id": 300, "title": "Override Movie", "release_date": "2000-01-01", "genre_ids": [27], "overview": "A synopsis."},
+                 "/movie/444": {"id": 444, "title": "Genre Repair", "release_date": "2020-01-01", "genres": [{"id": 28, "name": "Action"}], "overview": "A synopsis."}}
     searches = {
         "Noisy Movie": {"results": [
             {"id": 11, "title": "Noisy Movie", "release_date": "2010-01-01", "genre_ids": [18], "popularity": 99},
             {"id": 12, "title": "Noisy Movie", "release_date": "2021-02-01", "genre_ids": [28], "popularity": 5},
-            {"id": 13, "title": "Noisy Movie", "release_date": "2020-12-31", "genre_ids": [12], "popularity": 50}]},
+            {"id": 13, "title": "Noisy Movie", "release_date": "2020-12-31", "genre_ids": [12], "popularity": 50, "overview": "A synopsis."}]},
         "Late Result": {"results": []},
         "Unknown Thing": {"results": [{"id": 21, "title": "Something Else", "release_date": "2021-01-01", "genre_ids": [18]}]},
         "7 Dogs": {"results": [{"id": 71, "title": "7 Dogs", "release_date": "2026-01-01", "genre_ids": [18]}]},
@@ -477,7 +477,7 @@ def self_test() -> int:
             search_queries.append(title)
             body = searches.get(title, {"results": []})
             if title == "Late Result" and year is None:  # only found without the year filter
-                body = {"results": [{"id": 31, "title": "Late Result", "release_date": "2018-06-01", "genre_ids": [53], "popularity": 1}]}
+                body = {"results": [{"id": 31, "title": "Late Result", "release_date": "2018-06-01", "genre_ids": [53], "popularity": 1, "overview": "A synopsis."}]}
             return 200, json.dumps(body).encode(), {}
         return 500, b"{}", {}
 
