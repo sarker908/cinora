@@ -34,7 +34,7 @@ def main() -> int:
             require(r'<meta property="og:image"[^>]+content="https?://', body, "home og:image")
             require(r'<meta name="twitter:card"[^>]+summary_large_image', body, "home Twitter large image card")
         if path != "/":
-            require(r'<a href="/(?:movie|tvshows)/\d+/', body, f"crawlable detail links on {path}")
+            require(r'<a href="https://cinemate\.fun/(?:movie|tvshows)/\d+/', body, f"crawlable detail links on {path}")
         print(f"HTTP 200 + metadata: {path} ({content_type})")
 
     sitemap, _ = fetch("/sitemap.xml")
