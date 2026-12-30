@@ -243,18 +243,17 @@ def build_indexes_from_output(out, cache_out):
     )
 
     cache_out.mkdir(parents=True, exist_ok=True)
-    cache_chunks = []
+    private_movie_rows = []
     public_movie_rows = []
     for filename in manifest["chunks"]["movies"]:
         rows = json.loads((out / filename).read_text(encoding="utf-8"))
-        (cache_out / filename).write_text(
-            json.dumps(rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
-        )
-        cache_chunks.append(filename)
+        private_movie_rows.extend(rows)
         for row in rows:
-            row.pop("tmdbCheckedAt", None)
-            row.pop("tmdbSearchVersion", None)
-            public_movie_rows.append(row)
+            public_row = dict(row)
+            public_row.pop("tmdbCheckedAt", None)
+            public_row.pop("tmdbSearchVersion", None)
+            public_movie_rows.append(public_row)
+    cache_chunks = write_list_shards(private_movie_rows, cache_out, "ctgfun-movie-cache")
     public_movie_chunks = write_list_shards(public_movie_rows, out, "ctgfun-movies")
     manifest["chunks"]["movies"] = public_movie_chunks
     cache_tv_chunks = write_list_shards(shows, cache_out, "ctgfun-tv-cache")
