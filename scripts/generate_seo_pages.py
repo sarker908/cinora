@@ -304,7 +304,9 @@ def slugify(value: str) -> str:
 
 
 def write_sitemap(root: Path, urls: list[str]) -> int:
-    for stale in root.glob("sitemap-*.xml"):\n        stale.unlink()\n    unique = sorted(set(urls))
+    for stale in root.glob("sitemap-*.xml"):
+        stale.unlink()
+    unique = sorted(set(urls))
     if not unique:
         raise ValueError("Refusing to publish an empty sitemap.")
     ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
