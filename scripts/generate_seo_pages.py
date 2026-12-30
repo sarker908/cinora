@@ -347,8 +347,14 @@ def generate(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> dict:
     movies, shows = read_catalogue(root, catalogue_base)
     image = next((image_url((item.get("tmdb") or {}).get("backdrop_path") or (item.get("tmdb") or {}).get("poster_path"), "w1280") for item in movies + shows if image_url((item.get("tmdb") or {}).get("backdrop_path") or (item.get("tmdb") or {}).get("poster_path"), "w1280")), "")
     if image:
-        if 'property="og:image"' not in template:
-            template = replace_once(template, r"</head>", f'<meta property="og:image" content="{esc(image)}"><meta name="twitter:image" content="{esc(image)}"></head>', "home social image")
+        if re.search(r'<meta property="og:image"[^>]*>', template, re.I):
+            template = replace_once(template, r'<meta property="og:image"[^>]*>', f'<meta property="og:image" content="{esc(image)}">', "home Open Graph image")
+        else:
+            template = replace_once(template, r"</head>", f'<meta property="og:image" content="{esc(image)}"></head>', "home Open Graph image")
+        if re.search(r'<meta name="twitter:image"[^>]*>', template, re.I):
+            template = replace_once(template, r'<meta name="twitter:image"[^>]*>', f'<meta name="twitter:image" content="{esc(image)}">', "home Twitter image")
+        else:
+            template = replace_once(template, r"</head>", f'<meta name="twitter:image" content="{esc(image)}"></head>', "home Twitter image")
         template = re.sub(r'<meta name="twitter:card"[^>]*>', '<meta name="twitter:card" content="summary_large_image">', template, count=1, flags=re.I)
         (root / "index.html").write_text(template, encoding="utf-8")
 
@@ -428,13 +434,13 @@ def generate(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> dict:
 
 def self_test() -> None:
     template = """<!doctype html><html><head><title>Home</title><meta name="description" content="home"><link rel="canonical" href="https://cinemate.fun/"><meta property="og:type" content="website"><meta property="og:title" content="home"><meta property="og:description" content="home"><meta property="og:url" content="https://cinemate.fun/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="home"><meta name="twitter:description" content="home"></head><body><main></main><div class="details-modal" id="detailsModal" hidden aria-hidden="true"><section class="details-hero" id="detailsBackdrop"><p class="details-eyebrow" id="detailsEyebrow">CINEMATE</p><h2 id="detailsTitle">Loading</h2><div class="details-meta" id="detailsMeta"></div><p class="details-overview" id="detailsOverview">Loading</p></section><section class="details-lower" id="detailsLower"><p>Loading</p></section></div></body></html>"""
-    sample = {"title": "Test Movie", "year": 2020, "tmdb": {"id": 123, "title": "Test Movie", "release_date": "2020-01-02", "overview": "A test synopsis.", "poster_path": "/test.jpg", "vote_average": 7.5, "genre_ids": [28]}}
+    sample = {"title": "Test Movie", "year": 2020, "tmdb": {"id": 123, "title": "Test Movie", "release_date": "2020-01-02", "overview": "A test synopsis.", "poster_path": "/test.jpg", "vote_average": 7.5, "genre_ids": [28], "cast": ["Test Actor"], "original_language": "en"}}
     page, url = build_detail_page(template, sample, "movie")
     assert url == "https://cinemate.fun/movie/123/"
     assert "<title>Test Movie (2020) | Cinemate</title>" in page
     assert 'name="description"' in page and "A test synopsis." in page
     assert 'rel="canonical" href="https://cinemate.fun/movie/123/"' in page
-    assert '"@type":"Movie"' in page and "Action" in page
+    assert '"@type":"Movie"' in page and "Action" in page and "Test Actor" in page and "Original language" in page
     assert 'id="detailsModal" aria-hidden="false"' in page and 'class="details-open"' in page
     tv = {"title": "Test Series", "year": 2021, "episodeCount": 8, "seasonNumbers": [1], "tmdb": {"id": 456, "name": "Test Series", "first_air_date": "2021-01-01", "genres": ["Drama"], "vote_average": 8.1}}
     tv_page, tv_url = build_detail_page(template, tv, "tv")
@@ -444,6 +450,11 @@ def self_test() -> None:
         write_sitemap(root, ["https://cinemate.fun/", "https://cinemate.fun/movie/123/"])
         parsed = ET.parse(root / "sitemap.xml").getroot()
         assert len(parsed.findall(".//{*}loc")) == 2
+        listing = listing_page("Action Movies | Cinemate", "Browse Action movies.", "https://cinemate.fun/genre/movie/action/", [("Test Movie", "https://cinemate.fun/movie/123/")])
+        assert 'href="https://cinemate.fun/movie/123/"' in listing and "<title>Action Movies | Cinemate</title>" in listing
+        write_sitemap(root, ["https://cinemate.fun/" + str(i) for i in range(45001)])
+        sitemap_index = ET.parse(root / "sitemap.xml").getroot()
+        assert sitemap_index.tag.endswith("sitemapindex") and len(sitemap_index.findall(".//{*}sitemap")) == 2
     print("SEO generator self-tests passed.")
 
 
