@@ -39,7 +39,6 @@ def main() -> int:
 
     sitemap, _ = fetch("/sitemap.xml")
     root = ET.fromstring(sitemap)
-    detail_urls = []
     if root.tag == NS + "sitemapindex":
         child_urls = [node.text for node in root.findall(".//" + NS + "loc") if node.text]
         if not child_urls:
@@ -75,7 +74,16 @@ def main() -> int:
         require(r'id="detailsTitle">[^<]+</h', body, f"visible detail title on {path}")
         require(r'id="detailsOverview">[^<]+</p>', body, f"visible overview on {path}")
         print(f"HTTP 200 + detail tags: {path}")
-    print(f"SEO live smoke test passed: {len(all_urls):,} sitemap URLs, {len(detail_urls)} detail samples.")
+    for prefix in (SITE + "/genre/movie/", SITE + "/genre/tv/"):
+        sample = next((url for url in all_urls if url.startswith(prefix)), None)
+        if not sample:
+            raise RuntimeError(f"No genre URLs found for {prefix}")
+        path = sample[len(SITE):]
+        body, _ = fetch(path)
+        require(r"<title>[^<]+</title>", body, f"genre title on {path}")
+        require(r'<a href="https://cinemate\\.fun/(?:movie|tvshows)/\\d+/', body, f"genre detail links on {path}")
+        print(f"HTTP 200 + genre links: {path}")
+    print(f"SEO live smoke test passed: {len(all_urls):,} sitemap URLs.")
     return 0
 
 
