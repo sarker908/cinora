@@ -9,7 +9,9 @@ on:
       - "scripts/merge_ctgfun_series.py"
       - "scripts/generate_seo_pages.py"
       - "scripts/smoke_test_seo.py"
+      - "scripts/smoke_test_tv.mjs"
       - ".github/workflows/static.yml"
+      - ".github/workflows/tv-live-smoke.yml"
       - ".github/workflows/ctgfun-publish.yml"
       - ".github/workflows/ctgfun-series-inventory.yml"
   workflow_dispatch:
@@ -245,7 +247,9 @@ jobs:
           movie_files = manifest["chunks"]["movies"]
           startup_files = [root / "ctgfun-manifest.json", root / manifest["genreIndex"], root / manifest["tvHomeIndex"]]
           startup_bytes = sum(path.stat().st_size for path in startup_files)
-          full_catalogue_files = [*(root / name for name in movie_files), root / manifest["tvShows"]]
+          overview_files = manifest.get("tvOverviewChunks", [])
+          overview_catalogue_files = [root / name for name in overview_files]
+          full_catalogue_files = [*(root / name for name in movie_files), root / manifest["tvShows"], *overview_catalogue_files]
           full_catalogue_bytes = sum(path.stat().st_size for path in full_catalogue_files)
           rows = [row for name in movie_files for row in json.loads((root / name).read_text(encoding="utf-8"))]
           matched = [row for row in rows if isinstance(row.get("tmdb"), dict) and row["tmdb"].get("id")]
@@ -266,8 +270,21 @@ jobs:
           for filename in movie_files:
             for row in json.loads((root / filename).read_text(encoding="utf-8")):
               assert "tmdbCheckedAt" not in row and "tmdbSearchVersion" not in row, "Publish-only movie fields leaked into browser data"
-          for row in json.loads((root / manifest["tvShows"]).read_text(encoding="utf-8")):
+          tv_rows = json.loads((root / manifest["tvShows"]).read_text(encoding="utf-8"))
+          for row in tv_rows:
             assert "tmdbCheckedAt" not in row and "tmdbSearchVersion" not in row, "Publish-only TV fields leaked into browser data"
+            assert not (isinstance(row.get("tmdb"), dict) and "overview" in row["tmdb"]), "TV synopsis leaked into browser TV index"
+          overview_map = {}
+          for filename in overview_files:
+            chunk = json.loads((root / filename).read_text(encoding="utf-8"))
+            assert isinstance(chunk, dict), f"Invalid TV overview chunk: {filename}"
+            overview_map.update(chunk)
+          assert len(overview_map) == manifest.get("tvOverviewCount", 0), "TV overview chunks do not match manifest count"
+          private_tv = json.loads(Path("data/ctgfun-publish-cache/ctgfun-tvshows.json").read_text(encoding="utf-8"))
+          private_overview_count = sum(bool((row.get("tmdb") or {}).get("overview")) for row in private_tv)
+          assert private_overview_count == len(overview_map), "Private next-publish TV cache did not retain all synopses"
+          assert not any("overview" in json.dumps(json.loads((root / manifest["tvHomeIndex"]).read_text(encoding="utf-8"))) for _ in [0]), "Synopsis leaked into compact TV home index"
+          print(f"TV browser index: {(root / manifest['tvShows']).stat().st_size:,} bytes; separate synopses: {len(overview_files)} chunks / {len(overview_map):,} records / {sum(p.stat().st_size for p in overview_catalogue_files):,} bytes")
           PY
       - name: Upload first-seen history to R2
         env:
