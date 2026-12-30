@@ -388,6 +388,36 @@ def read_json(path: Path, default):
         return default
 
 
+def write_overview_chunks(shows, output_dir: Path, chunk_size: int = 250):
+    """Persist TMDB synopses separately, then remove them from browser-facing TV rows."""
+    overviews = {}
+    for show in shows:
+        tmdb = show.get("tmdb")
+        if not isinstance(tmdb, dict) or not tmdb.get("id"):
+            continue
+        overview = str(tmdb.get("overview") or "").strip()
+        if overview:
+            key = str(int(tmdb["id"]))
+            if key not in overviews or len(overview) > len(overviews[key]):
+                overviews[key] = overview
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    names = []
+    ordered = sorted(overviews.items(), key=lambda pair: int(pair[0]))
+    for start in range(0, len(ordered), max(1, chunk_size)):
+        payload = encode(dict(ordered[start:start + max(1, chunk_size)]))
+        digest = __import__("hashlib").sha256(payload).hexdigest()[:12]
+        name = f"ctgfun-tv-overviews-{start // max(1, chunk_size):04d}-{digest}.json"
+        (output_dir / name).write_bytes(payload)
+        names.append(name)
+
+    for show in shows:
+        tmdb = show.get("tmdb")
+        if isinstance(tmdb, dict):
+            tmdb.pop("overview", None)
+    return names, len(overviews), sum((output_dir / name).stat().st_size for name in names)
+
+
 def self_test() -> int:
     """Offline checks with a fake TMDB. No network, no credentials."""
     assert norm("Wolfsbane: Ünïcode!") == "wolfsbaneunicode" and norm("বাংলা 2") == "বাংলা2"
@@ -500,7 +530,31 @@ def self_test() -> int:
     many = [{"id": f"s{i}", "title": f"Show {i}", "year": 2020, "tmdbId": str(500 + i)} for i in range(400)]
     stats5 = enrich(many, {}, {}, down, today, workers=1, error_limit=5, log=lambda *_: None)
     assert attempts["n"] <= 10 and stats5["aborted"] >= 390 and stats5["errors"] <= 10, (attempts, stats5)
-    print("Enrichment self-tests passed")
+
+    # Production-sized regression: synopses belong in separate chunks, not the TV index.
+    large = [{
+        "id": f"large-{i}", "title": f"Large Catalogue Show {i}",
+        "tmdbCheckedAt": today.isoformat(), "tmdbSearchVersion": TV_SEARCH_VERSION,
+        "tmdbLookupStatus": "matched",
+        "tmdb": {"id": 100000 + i, "name": f"Large Catalogue Show {i}",
+                 "overview": ("A long but real-looking synopsis for this synthetic test. " * 18).strip(),
+                 "genre_ids": [18], "genres": ["Drama"], "poster_path": "/poster.jpg",
+                 "vote_average": 7.5, "first_air_date": "2020-01-01"}
+    } for i in range(4000)]
+    validate_index(large)
+    full_size = len(encode(large))
+    assert full_size > MAX_INDEX_BYTES, f"Large-catalogue fixture should exceed the current index cap: {full_size}"
+    with __import__("tempfile").TemporaryDirectory() as tmp:
+        chunk_names, overview_count, overview_bytes = write_overview_chunks(large, Path(tmp), chunk_size=200)
+        browser_payload = encode(large)
+        assert len(browser_payload) <= MAX_INDEX_BYTES, f"overview-free TV index still exceeds cap: {len(browser_payload)}"
+        assert overview_count == 4000 and len(chunk_names) == 20 and overview_bytes > 0
+        restored = {}
+        for name in chunk_names:
+            restored.update(read_json(Path(tmp) / name, {}))
+        assert len(restored) == 4000 and len(restored["100000"]) > 500
+        assert all("overview" not in row["tmdb"] for row in large)
+    print(f"Enrichment self-tests passed (large catalogue: {full_size:,} bytes full, {len(browser_payload):,} bytes browser index, {len(chunk_names)} overview chunks)")
     return 0
 
 
@@ -547,9 +601,17 @@ def main(argv=None) -> int:
     matched = sum(1 for show in shows if show.get("tmdb"))
     try:
         validate_index(shows)
+        overview_chunks, overview_count, overview_bytes = write_overview_chunks(shows, args.tv_shows.parent)
+        manifest_path = args.tv_shows.parent / "ctgfun-manifest.json"
+        manifest = read_json(manifest_path, None)
+        if not isinstance(manifest, dict):
+            raise ValueError(f"Missing or invalid CTG manifest: {manifest_path}")
+        manifest["tvOverviewChunks"] = overview_chunks
+        manifest["tvOverviewCount"] = overview_count
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         payload = encode(shows)
-        assert len(payload) <= MAX_INDEX_BYTES, f"TV index would be {len(payload)} bytes"
-    except AssertionError as error:
+        assert len(payload) <= MAX_INDEX_BYTES, f"overview-free TV index would be {len(payload)} bytes"
+    except (AssertionError, ValueError) as error:
         print(f"::error::Enriched TV index failed validation, leaving it unchanged: {error}")
         return 1
     temporary = args.tv_shows.with_suffix(".json.tmp")
@@ -558,7 +620,8 @@ def main(argv=None) -> int:
     unmatched = len(shows) - matched
     print(json.dumps({"shows": len(shows), "withTmdb": matched, "withoutTmdb": unmatched, **stats,
                       "requests": client.requests, "seconds": round(time.monotonic() - started, 1),
-                      "indexBytes": len(payload)}))
+                      "indexBytes": len(payload), "overviewCount": overview_count,
+                      "overviewChunks": len(overview_chunks), "overviewBytes": overview_bytes}))
     if unmatched:
         print(f"::notice::{unmatched} shows have no TMDB match and appear under 'Other Shows' on the site.")
     return 0
