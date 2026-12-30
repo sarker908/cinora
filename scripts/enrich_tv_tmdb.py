@@ -100,6 +100,13 @@ def compact_tv(raw: dict) -> dict:
             out[key] = str(raw[key])
     if raw.get("vote_average"):
         out["vote_average"] = round(float(raw["vote_average"]), 1)
+    if raw.get("overview"):
+        out["overview"] = str(raw["overview"]).strip()
+    if raw.get("original_language"):
+        out["original_language"] = str(raw["original_language"])
+    cast = raw.get("credits", {}).get("cast", []) if isinstance(raw.get("credits"), dict) else []
+    if cast:
+        out["cast"] = [str(person.get("name", "")).strip() for person in cast[:8] if isinstance(person, dict) and person.get("name")]
     if ids:
         out["genre_ids"] = ids
     if names:
@@ -220,7 +227,7 @@ def lookup_show(client: TmdbClient, show: dict, override=None):
     if show.get("tmdbId"):
         candidates.append(("folder-id", str(show["tmdbId"])))
     for method, tmdb_id in candidates:
-        raw = client.get(f"/tv/{urllib.parse.quote(tmdb_id)}", language="en-US")
+        raw = client.get(f"/tv/{urllib.parse.quote(tmdb_id)}", language="en-US", append_to_response="credits")
         if raw and raw.get("id"):
             return compact_tv(raw), method
     found = search_show(client, show)
@@ -228,6 +235,9 @@ def lookup_show(client: TmdbClient, show: dict, override=None):
 
 
 def is_fresh(entry: dict, today: dt.date, refresh_days: int, search_version: int = TV_SEARCH_VERSION) -> bool:
+    tmdb = entry.get("tmdb")
+    if not isinstance(tmdb, dict) or not str(tmdb.get("overview") or "").strip():
+        return False
     if int(entry.get("tmdbSearchVersion") or 0) != search_version or entry.get("tmdbLookupStatus") == "error":
         return False
     try:
