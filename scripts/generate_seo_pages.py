@@ -265,12 +265,26 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
     tv_rows = read_json(tv_file)
     if not isinstance(tv_rows, list):
         raise ValueError("CTG Fun TV show index is not a JSON list.")
+    # Synopses are deliberately stored outside the browser-facing TV index.
+    overview_by_tmdb_id = {}
+    for filename in manifest.get("tvOverviewChunks", []):
+        chunk = read_json(filename)
+        if not isinstance(chunk, dict):
+            raise ValueError(f"TV overview chunk is not an object: {filename}")
+        overview_by_tmdb_id.update({str(key): str(value) for key, value in chunk.items() if str(value).strip()})
+    show_tmdb_ids = {
+        str(row.get("id")): safe_id((row.get("tmdb") or {}).get("id"))
+        for row in tv_rows if isinstance(row, dict) and isinstance(row.get("tmdb"), dict)
+    }
     shows_by_id: dict[str, dict] = {}
     for row in tv_rows:
         tmdb = row.get("tmdb") if isinstance(row, dict) else None
         identifier = safe_id(tmdb.get("id")) if isinstance(tmdb, dict) else None
         if not identifier or not str(tmdb.get("name") or row.get("title") or "").strip():
             continue
+        tmdb = dict(tmdb)
+        if overview_by_tmdb_id.get(identifier):
+            tmdb["overview"] = overview_by_tmdb_id[identifier]
         candidate = {"title": row.get("title", ""), "year": row.get("year", ""), "tmdb": tmdb,
                      "episodeCount": row.get("episodeCount", 0), "seasonNumbers": row.get("seasonNumbers", [])}
         existing = shows_by_id.get(identifier)
@@ -456,6 +470,27 @@ def self_test() -> None:
     tv = {"title": "Test Series", "year": 2021, "episodeCount": 8, "seasonNumbers": [1], "tmdb": {"id": 456, "name": "Test Series", "first_air_date": "2021-01-01", "genres": ["Drama"], "vote_average": 8.1}}
     tv_page, tv_url = build_detail_page(template, tv, "tv")
     assert tv_url == "https://cinemate.fun/tvshows/456/" and '"@type":"TVSeries"' in tv_page
+
+    # read_catalogue must rejoin the separately published synopsis chunks for SEO only.
+    import io
+    from unittest.mock import patch
+    fixture = {
+        "ctgfun-manifest.json": {"schemaVersion": 2, "complete": True, "chunks": {"movies": []},
+                                 "tvShows": "ctgfun-tvshows.json", "tvOverviewChunks": ["tv-overviews.json"],
+                                 "showChunks": {"source-show": ["episodes.json"]}},
+        "ctgfun-tvshows.json": [{"id": "source-show", "title": "Test Series", "year": 2021,
+                                 "episodeCount": 1, "seasonNumbers": [1],
+                                 "tmdb": {"id": 456, "name": "Test Series", "genre_ids": [18], "genres": ["Drama"]}}],
+        "tv-overviews.json": {"456": "A separately stored full TV synopsis."},
+        "episodes.json": {"source-show": [{"sources": [{"quality": "1080p", "language": "English"}]}]},
+    }
+    def fake_open(request, timeout=30):
+        name = urllib.parse.urlparse(request.full_url).path.rsplit("/", 1)[-1]
+        return io.BytesIO(json.dumps(fixture[name]).encode("utf-8"))
+    with patch("urllib.request.urlopen", side_effect=fake_open):
+        _, catalogue_shows = read_catalogue(Path("."), "https://catalogue.test")
+    assert catalogue_shows[0]["tmdb"]["overview"] == "A separately stored full TV synopsis."
+    assert catalogue_shows[0]["qualities"] == ["1080p"] and catalogue_shows[0]["languages"] == ["English"]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         write_sitemap(root, ["https://cinemate.fun/", "https://cinemate.fun/movie/123/"])

@@ -217,6 +217,20 @@ def build_indexes_from_output(out, cache_out):
                 movie["sources"].append(row)
     shows_path = out / manifest["tvShows"]
     shows = json.loads(shows_path.read_text(encoding="utf-8"))
+    # Restore synopses from the separate public sidecar chunks before caching the
+    # full TMDB lookup record privately for the next publish and SEO generation.
+    overview_by_tmdb_id = {}
+    for filename in manifest.get("tvOverviewChunks", []):
+        chunk = json.loads((out / filename).read_text(encoding="utf-8"))
+        if not isinstance(chunk, dict):
+            raise ValueError(f"TV overview chunk is not an object: {filename}")
+        overview_by_tmdb_id.update({str(key): str(value) for key, value in chunk.items() if str(value).strip()})
+    for show in shows:
+        tmdb = show.get("tmdb")
+        if isinstance(tmdb, dict) and tmdb.get("id") is not None:
+            overview = overview_by_tmdb_id.get(str(tmdb["id"]))
+            if overview:
+                tmdb["overview"] = overview
     movie_index_name, tv_index_name = build_genre_indexes(
         list(grouped.values()), out, manifest.get("updatedAt"), shows
     )
@@ -239,6 +253,9 @@ def build_indexes_from_output(out, cache_out):
         json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
     )
     for show in shows:
+        tmdb = show.get("tmdb")
+        if isinstance(tmdb, dict):
+            tmdb.pop("overview", None)
         show.pop("tmdbCheckedAt", None)
         show.pop("tmdbSearchVersion", None)
     shows_path.write_text(json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -470,7 +487,7 @@ def self_test():
         assert empty_rows[0]["tmdb"]["genre_ids"] == [] and movie_genre_ids(empty_rows[0]) == []
         assert matched["directUrl"].startswith("https://movie.ctgfun.com/")
         series_source = {"complete": True, "stats": {}, "movies": [], "episodes": [
-            {"showTitle": "Dark Hindi", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Dark.S01E01.1080p.mkv", "directUrl": "https://data.ctgfun.com/dark-1080.mkv", "quality": "1080p"},
+            {"showTitle": "Dark Hindi", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Dark.S01E01.1080p.mkv", "directUrl": "https://data.ctgfun.com/dark-1080.mkv", "quality": "1080p", "tmdb": {"id": 777, "name": "Dark", "overview": "The full Dark synopsis.", "genre_ids": [18], "genres": ["Drama"]}},
             {"showTitle": "Dark 720p", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 1, "fileName": "Dark.S01E01.720p.mkv", "directUrl": "https://ftp.ctgfun.com/dark-720.mkv", "quality": "720p"},
             {"showTitle": "Dark", "showYear": 2017, "seasonNumber": 1, "episodeNumber": 2, "fileName": "Dark.S01E02.mkv", "directUrl": "https://data.ctgfun.com/dark-2.mkv"},
         ]}
@@ -484,6 +501,21 @@ def self_test():
         episode_chunk = json.loads((series_out / series_manifest["showChunks"][tv_rows[0]["id"]][0]).read_text(encoding="utf-8"))
         grouped = episode_chunk[tv_rows[0]["id"]]
         assert len(grouped) == 2 and len(grouped[0]["sources"]) == 2
+        # Simulate enrichment output: synopsis sidecar is public, TV browser index is not.
+        overview_name = "ctgfun-tv-overviews-test.json"
+        (series_out / overview_name).write_text(json.dumps({"777": "The full Dark synopsis."}), encoding="utf-8")
+        series_manifest["tvOverviewChunks"] = [overview_name]
+        (series_out / "ctgfun-manifest.json").write_text(json.dumps(series_manifest), encoding="utf-8")
+        tv_rows[0]["tmdb"].pop("overview", None)
+        (series_out / "ctgfun-tvshows.json").write_text(json.dumps(tv_rows), encoding="utf-8")
+        series_cache = root / "series-private-cache"
+        build_indexes_from_output(series_out, series_cache)
+        browser_tv = json.loads((series_out / "ctgfun-tvshows.json").read_text(encoding="utf-8"))
+        private_tv = json.loads((series_cache / "ctgfun-tvshows.json").read_text(encoding="utf-8"))
+        home_tv = json.loads((series_out / json.loads((series_out / "ctgfun-manifest.json").read_text())["tvHomeIndex"]).read_text(encoding="utf-8"))
+        assert "overview" not in browser_tv[0]["tmdb"], "Synopsis leaked into browser TV index"
+        assert private_tv[0]["tmdb"]["overview"] == "The full Dark synopsis.", "Private next-publish cache lost synopsis"
+        assert "overview" not in json.dumps(home_tv), "Synopsis leaked into TV home index"
     print("CTG Fun preparation self-tests passed.")
 
 
