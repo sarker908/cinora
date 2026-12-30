@@ -411,6 +411,8 @@ def build(data, out, first_seen_path=None):
 
 
 def self_test():
+    assert "overview" not in compact_tv_show({"id": "show", "title": "Show", "tmdb": {"id": 7, "name": "Show", "overview": "Full synopsis"}})["tmdb"]
+    assert "overview" not in compact_shelf_movie({"id": "movie", "title": "Movie", "sources": [], "tmdb": {"id": 8, "title": "Movie", "overview": "Full synopsis"}})["tmdb"]
     assert norm("বাংলা সিনেমা") == "বাংলাসিনেমা"
     assert norm("Amélie") == "amelie"
     assert norm("ภาพยนตร์ไทย") == "ภาพยนตร์ไทย"
