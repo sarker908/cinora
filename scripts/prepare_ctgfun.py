@@ -9,6 +9,8 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from json_sharding import write_list_shards
+
 
 def norm(value):
     text = unicodedata.normalize("NFKD", str(value or "")).lower()
@@ -215,8 +217,13 @@ def build_indexes_from_output(out, cache_out):
             })
             if row.get("directUrl"):
                 movie["sources"].append(row)
-    shows_path = out / manifest["tvShows"]
-    shows = json.loads(shows_path.read_text(encoding="utf-8"))
+    show_files = manifest.get("tvShowChunks") or [manifest["tvShows"]]
+    shows = []
+    for filename in show_files:
+        rows = json.loads((out / filename).read_text(encoding="utf-8"))
+        if not isinstance(rows, list):
+            raise ValueError(f"TV show shard is not a JSON list: {filename}")
+        shows.extend(rows)
     # Restore synopses from the separate public sidecar chunks before caching the
     # full TMDB lookup record privately for the next publish and SEO generation.
     overview_by_tmdb_id = {}
@@ -249,18 +256,21 @@ def build_indexes_from_output(out, cache_out):
         (out / filename).write_text(
             json.dumps(rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
         )
-    (cache_out / "ctgfun-tvshows.json").write_text(
-        json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
-    )
+    cache_tv_chunks = write_list_shards(shows, cache_out, "ctgfun-tv-cache")
     for show in shows:
         tmdb = show.get("tmdb")
         if isinstance(tmdb, dict):
             tmdb.pop("overview", None)
         show.pop("tmdbCheckedAt", None)
         show.pop("tmdbSearchVersion", None)
-    shows_path.write_text(json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    public_tv_chunks = write_list_shards(shows, out, "ctgfun-tvshows")
+    if not public_tv_chunks:
+        raise ValueError("TV index sharding produced no public shards.")
+    manifest["tvShowChunks"] = public_tv_chunks
+    manifest["tvShows"] = public_tv_chunks[0]
 
-    cache_manifest = {"schemaVersion": 1, "movieChunks": cache_chunks, "tvShows": "ctgfun-tvshows.json"}
+    cache_manifest = {"schemaVersion": 2, "movieChunks": cache_chunks,
+                      "tvShowChunks": cache_tv_chunks, "tvShows": cache_tv_chunks[0] if cache_tv_chunks else ""}
     (cache_out / "ctgfun-publish-cache-manifest.json").write_text(
         json.dumps(cache_manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
     )
