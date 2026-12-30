@@ -329,15 +329,27 @@ def write_sitemap(root: Path, urls: list[str]) -> int:
         raise ValueError("Refusing to publish an empty sitemap.")
     ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
     ET.register_namespace("", ns)
-    chunks = [unique[i:i + 45000] for i in range(0, len(unique), 45000)]
-    names = []
-    for number, chunk in enumerate(chunks, 1):
-        name = "sitemap.xml" if len(chunks) == 1 else f"sitemap-{number:04d}.xml"
+    pending = [unique[i:i + 45000] for i in range(0, len(unique), 45000)]
+    chunks = []
+    while pending:
+        chunk = pending.pop(0)
         root_node = ET.Element(f"{{{ns}}}urlset")
         for url in chunk:
             node = ET.SubElement(root_node, f"{{{ns}}}url")
             ET.SubElement(node, f"{{{ns}}}loc").text = url
-        (root / name).write_bytes(ET.tostring(root_node, encoding="utf-8", xml_declaration=True) + b"\n")
+        payload = ET.tostring(root_node, encoding="utf-8", xml_declaration=True) + b"\n"
+        if len(payload) > 49_000_000 and len(chunk) > 1:
+            middle = len(chunk) // 2
+            pending.insert(0, chunk[middle:])
+            pending.insert(0, chunk[:middle])
+            continue
+        if len(payload) > 49_000_000:
+            raise ValueError("A single sitemap URL exceeds the 49 MB shard safety limit.")
+        chunks.append((chunk, payload))
+    names = []
+    for number, (_chunk, payload) in enumerate(chunks, 1):
+        name = "sitemap.xml" if len(chunks) == 1 else f"sitemap-{number:04d}.xml"
+        (root / name).write_bytes(payload)
         names.append(name)
     if len(chunks) > 1:
         index = ET.Element(f"{{{ns}}}sitemapindex")
