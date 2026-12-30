@@ -7,6 +7,9 @@ on:
       - "scripts/enrich_movies_tmdb.py"
       - "scripts/enrich_tv_tmdb.py"
       - "scripts/merge_ctgfun_series.py"
+      - "scripts/generate_seo_pages.py"
+      - "scripts/smoke_test_seo.py"
+      - ".github/workflows/static.yml"
       - ".github/workflows/ctgfun-publish.yml"
       - ".github/workflows/ctgfun-series-inventory.yml"
   workflow_dispatch:
