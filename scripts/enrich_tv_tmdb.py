@@ -35,6 +35,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from json_sharding import encode_json, write_list_shards, write_mapping_shards
+
 DEFAULT_API_BASE = "https://api.themoviedb.org/3"
 MAX_INDEX_BYTES = 2 * 1024 * 1024 - 64 * 1024
 TV_SEARCH_VERSION = 2
