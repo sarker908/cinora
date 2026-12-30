@@ -237,9 +237,9 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
     if manifest.get("complete") is not True:
         print("::warning::CTG Fun inventory is marked incomplete; generating SEO pages from the currently published chunks.", file=sys.stderr)
     movie_files = manifest.get("chunks", {}).get("movies")
-    tv_file = manifest.get("tvShows")
-    if not isinstance(movie_files, list) or not isinstance(tv_file, str):
-        raise ValueError("The CTG Fun manifest is missing movie chunks or the TV index.")
+    tv_files = manifest.get("tvShowChunks") or ([manifest.get("tvShows")] if manifest.get("tvShows") else [])
+    if not isinstance(movie_files, list) or not isinstance(tv_files, list) or not tv_files or not all(isinstance(name, str) for name in tv_files):
+        raise ValueError("The CTG Fun manifest is missing movie chunks or TV index shards.")
 
     movies_by_id: dict[str, dict] = {}
     for filename in movie_files:
@@ -262,9 +262,12 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
                 if value and value not in record[field]:
                     record[field].append(value)
 
-    tv_rows = read_json(tv_file)
-    if not isinstance(tv_rows, list):
-        raise ValueError("CTG Fun TV show index is not a JSON list.")
+    tv_rows = []
+    for filename in tv_files:
+        shard_rows = read_json(filename)
+        if not isinstance(shard_rows, list):
+            raise ValueError(f"CTG Fun TV show shard is not a JSON list: {filename}")
+        tv_rows.extend(shard_rows)
     # Synopses are deliberately stored outside the browser-facing TV index.
     overview_by_tmdb_id = {}
     for filename in manifest.get("tvOverviewChunks", []):
