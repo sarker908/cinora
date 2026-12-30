@@ -35,6 +35,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from json_sharding import encode_json, write_list_shards, write_mapping_shards
+
 DEFAULT_API_BASE = "https://api.themoviedb.org/3"
 MAX_INDEX_BYTES = 2 * 1024 * 1024 - 64 * 1024
 TV_SEARCH_VERSION = 2
@@ -388,8 +390,8 @@ def read_json(path: Path, default):
         return default
 
 
-def write_overview_chunks(shows, output_dir: Path, chunk_size: int = 250):
-    """Persist TMDB synopses separately, then remove them from browser-facing TV rows."""
+def write_overview_chunks(shows, output_dir: Path):
+    """Persist TMDB synopses in content-addressed shards bounded by encoded bytes."""
     overviews = {}
     for show in shows:
         tmdb = show.get("tmdb")
@@ -400,17 +402,8 @@ def write_overview_chunks(shows, output_dir: Path, chunk_size: int = 250):
             key = str(int(tmdb["id"]))
             if key not in overviews or len(overview) > len(overviews[key]):
                 overviews[key] = overview
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    names = []
-    ordered = sorted(overviews.items(), key=lambda pair: int(pair[0]))
-    for start in range(0, len(ordered), max(1, chunk_size)):
-        payload = encode(dict(ordered[start:start + max(1, chunk_size)]))
-        digest = __import__("hashlib").sha256(payload).hexdigest()[:12]
-        name = f"ctgfun-tv-overviews-{start // max(1, chunk_size):04d}-{digest}.json"
-        (output_dir / name).write_bytes(payload)
-        names.append(name)
-
+    names = write_mapping_shards(dict(sorted(overviews.items(), key=lambda pair: int(pair[0]))),
+                                 output_dir, "ctgfun-tv-overviews")
     for show in shows:
         tmdb = show.get("tmdb")
         if isinstance(tmdb, dict):
@@ -531,7 +524,7 @@ def self_test() -> int:
     stats5 = enrich(many, {}, {}, down, today, workers=1, error_limit=5, log=lambda *_: None)
     assert attempts["n"] <= 10 and stats5["aborted"] >= 390 and stats5["errors"] <= 10, (attempts, stats5)
 
-    # Production-sized regression: synopses belong in separate chunks, not the TV index.
+    # Ten-times-current-catalogue regression plus one record larger than a shard target.
     large = [{
         "id": f"large-{i}", "title": f"Large Catalogue Show {i}",
         "tmdbCheckedAt": today.isoformat(), "tmdbSearchVersion": TV_SEARCH_VERSION,
@@ -543,18 +536,32 @@ def self_test() -> int:
     } for i in range(4000)]
     validate_index(large)
     full_size = len(encode(large))
-    assert full_size > MAX_INDEX_BYTES, f"Large-catalogue fixture should exceed the current index cap: {full_size}"
+    assert full_size > MAX_INDEX_BYTES, f"Large-catalogue fixture should exceed the legacy index cap: {full_size}"
     with __import__("tempfile").TemporaryDirectory() as tmp:
-        chunk_names, overview_count, overview_bytes = write_overview_chunks(large, Path(tmp), chunk_size=200)
-        browser_payload = encode(large)
-        assert len(browser_payload) <= MAX_INDEX_BYTES, f"overview-free TV index still exceeds cap: {len(browser_payload)}"
-        assert overview_count == 4000 and len(chunk_names) == 20 and overview_bytes > 0
+        chunk_names, overview_count, overview_bytes = write_overview_chunks(large, Path(tmp))
         restored = {}
         for name in chunk_names:
-            restored.update(read_json(Path(tmp) / name, {}))
-        assert len(restored) == 4000 and len(restored["100000"]) > 500
+            path = Path(tmp) / name
+            assert path.stat().st_size <= 1_500_000
+            restored.update(read_json(path, {}))
+        assert overview_count == 4000 and len(restored) == 4000 and len(restored["100000"]) > 500
         assert all("overview" not in row["tmdb"] for row in large)
-    print(f"Enrichment self-tests passed (large catalogue: {full_size:,} bytes full, {len(browser_payload):,} bytes browser index, {len(chunk_names)} overview chunks)")
+
+        ten_x = [{"id": f"10x-{i}", "title": f"Synthetic Series {i}", "tmdb": {"id": i + 1}}
+                 for i in range(40000)]
+        ten_x_names = write_list_shards(ten_x, Path(tmp), "ten-x-tv")
+        ten_x_rows = []
+        for name in ten_x_names:
+            path = Path(tmp) / name
+            assert path.stat().st_size <= 1_500_000, f"Regular TV shard exceeded byte target: {name}"
+            ten_x_rows.extend(read_json(path, []))
+        assert len(ten_x_rows) == 40000 and len(ten_x_names) > 1
+
+        oversized = [{"id": "oversized", "title": "Large record", "payload": "x" * 1_600_000}]
+        oversized_names = write_list_shards(oversized, Path(tmp), "oversized-tv")
+        assert len(oversized_names) == 1
+        assert read_json(Path(tmp) / oversized_names[0], [])[0]["id"] == "oversized"
+    print(f"Enrichment self-tests passed (base: {full_size:,} bytes; 10x catalogue: 40,000 records / {len(ten_x_names)} shards; overview shards: {len(chunk_names)}; overview bytes: {overview_bytes:,})")
     return 0
 
 
@@ -608,19 +615,20 @@ def main(argv=None) -> int:
             raise ValueError(f"Missing or invalid CTG manifest: {manifest_path}")
         manifest["tvOverviewChunks"] = overview_chunks
         manifest["tvOverviewCount"] = overview_count
+        tv_chunks = write_list_shards(shows, args.tv_shows.parent, "ctgfun-tvshows")
+        if not tv_chunks:
+            raise ValueError("TV sharding produced no index files.")
+        manifest["tvShowChunks"] = tv_chunks
+        manifest["tvShows"] = tv_chunks[0]
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        payload = encode(shows)
-        assert len(payload) <= 8 * 1024 * 1024, f"overview-free TV index would be {len(payload)} bytes"
+        payload_bytes = sum((args.tv_shows.parent / name).stat().st_size for name in tv_chunks)
     except (AssertionError, ValueError) as error:
         print(f"::error::Enriched TV index failed validation, leaving it unchanged: {error}")
         return 1
-    temporary = args.tv_shows.with_suffix(".json.tmp")
-    temporary.write_bytes(payload)
-    temporary.replace(args.tv_shows)
     unmatched = len(shows) - matched
     print(json.dumps({"shows": len(shows), "withTmdb": matched, "withoutTmdb": unmatched, **stats,
                       "requests": client.requests, "seconds": round(time.monotonic() - started, 1),
-                      "indexBytes": len(payload), "overviewCount": overview_count,
+                      "indexBytes": payload_bytes, "tvIndexChunks": len(tv_chunks), "overviewCount": overview_count,
                       "overviewChunks": len(overview_chunks), "overviewBytes": overview_bytes}))
     if unmatched:
         print(f"::notice::{unmatched} shows have no TMDB match and appear under 'Other Shows' on the site.")

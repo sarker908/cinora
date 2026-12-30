@@ -237,9 +237,9 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
     if manifest.get("complete") is not True:
         print("::warning::CTG Fun inventory is marked incomplete; generating SEO pages from the currently published chunks.", file=sys.stderr)
     movie_files = manifest.get("chunks", {}).get("movies")
-    tv_file = manifest.get("tvShows")
-    if not isinstance(movie_files, list) or not isinstance(tv_file, str):
-        raise ValueError("The CTG Fun manifest is missing movie chunks or the TV index.")
+    tv_files = manifest.get("tvShowChunks") or ([manifest.get("tvShows")] if manifest.get("tvShows") else [])
+    if not isinstance(movie_files, list) or not isinstance(tv_files, list) or not tv_files or not all(isinstance(name, str) for name in tv_files):
+        raise ValueError("The CTG Fun manifest is missing movie chunks or TV index shards.")
 
     movies_by_id: dict[str, dict] = {}
     for filename in movie_files:
@@ -262,9 +262,12 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
                 if value and value not in record[field]:
                     record[field].append(value)
 
-    tv_rows = read_json(tv_file)
-    if not isinstance(tv_rows, list):
-        raise ValueError("CTG Fun TV show index is not a JSON list.")
+    tv_rows = []
+    for filename in tv_files:
+        shard_rows = read_json(filename)
+        if not isinstance(shard_rows, list):
+            raise ValueError(f"CTG Fun TV show shard is not a JSON list: {filename}")
+        tv_rows.extend(shard_rows)
     # Synopses are deliberately stored outside the browser-facing TV index.
     overview_by_tmdb_id = {}
     for filename in manifest.get("tvOverviewChunks", []):
@@ -326,15 +329,27 @@ def write_sitemap(root: Path, urls: list[str]) -> int:
         raise ValueError("Refusing to publish an empty sitemap.")
     ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
     ET.register_namespace("", ns)
-    chunks = [unique[i:i + 45000] for i in range(0, len(unique), 45000)]
-    names = []
-    for number, chunk in enumerate(chunks, 1):
-        name = "sitemap.xml" if len(chunks) == 1 else f"sitemap-{number:04d}.xml"
+    pending = [unique[i:i + 45000] for i in range(0, len(unique), 45000)]
+    chunks = []
+    while pending:
+        chunk = pending.pop(0)
         root_node = ET.Element(f"{{{ns}}}urlset")
         for url in chunk:
             node = ET.SubElement(root_node, f"{{{ns}}}url")
             ET.SubElement(node, f"{{{ns}}}loc").text = url
-        (root / name).write_bytes(ET.tostring(root_node, encoding="utf-8", xml_declaration=True) + b"\n")
+        payload = ET.tostring(root_node, encoding="utf-8", xml_declaration=True) + b"\n"
+        if len(payload) > 49_000_000 and len(chunk) > 1:
+            middle = len(chunk) // 2
+            pending.insert(0, chunk[middle:])
+            pending.insert(0, chunk[:middle])
+            continue
+        if len(payload) > 49_000_000:
+            raise ValueError("A single sitemap URL exceeds the 49 MB shard safety limit.")
+        chunks.append((chunk, payload))
+    names = []
+    for number, (_chunk, payload) in enumerate(chunks, 1):
+        name = "sitemap.xml" if len(chunks) == 1 else f"sitemap-{number:04d}.xml"
+        (root / name).write_bytes(payload)
         names.append(name)
     if len(chunks) > 1:
         index = ET.Element(f"{{{ns}}}sitemapindex")
@@ -476,11 +491,14 @@ def self_test() -> None:
     from unittest.mock import patch
     fixture = {
         "ctgfun-manifest.json": {"schemaVersion": 2, "complete": True, "chunks": {"movies": []},
-                                 "tvShows": "ctgfun-tvshows.json", "tvOverviewChunks": ["tv-overviews.json"],
+                                 "tvShows": "tv-a.json", "tvShowChunks": ["tv-a.json", "tv-b.json"],
+                                 "tvOverviewChunks": ["tv-overviews.json"],
                                  "showChunks": {"source-show": ["episodes.json"]}},
-        "ctgfun-tvshows.json": [{"id": "source-show", "title": "Test Series", "year": 2021,
-                                 "episodeCount": 1, "seasonNumbers": [1],
-                                 "tmdb": {"id": 456, "name": "Test Series", "genre_ids": [18], "genres": ["Drama"]}}],
+        "tv-a.json": [{"id": "source-show", "title": "Test Series", "year": 2021,
+                       "episodeCount": 1, "seasonNumbers": [1],
+                       "tmdb": {"id": 456, "name": "Test Series", "genre_ids": [18], "genres": ["Drama"]}}],
+        "tv-b.json": [{"id": "unmatched-show", "title": "Unmatched Series", "year": 2020,
+                       "episodeCount": 0, "seasonNumbers": [], "tmdb": None}],
         "tv-overviews.json": {"456": "A separately stored full TV synopsis."},
         "episodes.json": {"source-show": [{"sources": [{"quality": "1080p", "language": "English"}]}]},
     }

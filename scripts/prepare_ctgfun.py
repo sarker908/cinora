@@ -9,6 +9,8 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from json_sharding import write_list_shards, write_mapping_shards_indexed
+
 
 def norm(value):
     text = unicodedata.normalize("NFKD", str(value or "")).lower()
@@ -215,8 +217,13 @@ def build_indexes_from_output(out, cache_out):
             })
             if row.get("directUrl"):
                 movie["sources"].append(row)
-    shows_path = out / manifest["tvShows"]
-    shows = json.loads(shows_path.read_text(encoding="utf-8"))
+    show_files = manifest.get("tvShowChunks") or [manifest["tvShows"]]
+    shows = []
+    for filename in show_files:
+        rows = json.loads((out / filename).read_text(encoding="utf-8"))
+        if not isinstance(rows, list):
+            raise ValueError(f"TV show shard is not a JSON list: {filename}")
+        shows.extend(rows)
     # Restore synopses from the separate public sidecar chunks before caching the
     # full TMDB lookup record privately for the next publish and SEO generation.
     overview_by_tmdb_id = {}
@@ -236,31 +243,34 @@ def build_indexes_from_output(out, cache_out):
     )
 
     cache_out.mkdir(parents=True, exist_ok=True)
-    cache_chunks = []
+    private_movie_rows = []
+    public_movie_rows = []
     for filename in manifest["chunks"]["movies"]:
         rows = json.loads((out / filename).read_text(encoding="utf-8"))
-        (cache_out / filename).write_text(
-            json.dumps(rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
-        )
-        cache_chunks.append(filename)
+        private_movie_rows.extend(rows)
         for row in rows:
-            row.pop("tmdbCheckedAt", None)
-            row.pop("tmdbSearchVersion", None)
-        (out / filename).write_text(
-            json.dumps(rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
-        )
-    (cache_out / "ctgfun-tvshows.json").write_text(
-        json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
-    )
+            public_row = dict(row)
+            public_row.pop("tmdbCheckedAt", None)
+            public_row.pop("tmdbSearchVersion", None)
+            public_movie_rows.append(public_row)
+    cache_chunks = write_list_shards(private_movie_rows, cache_out, "ctgfun-movie-cache")
+    public_movie_chunks = write_list_shards(public_movie_rows, out, "ctgfun-movies")
+    manifest["chunks"]["movies"] = public_movie_chunks
+    cache_tv_chunks = write_list_shards(shows, cache_out, "ctgfun-tv-cache")
     for show in shows:
         tmdb = show.get("tmdb")
         if isinstance(tmdb, dict):
             tmdb.pop("overview", None)
         show.pop("tmdbCheckedAt", None)
         show.pop("tmdbSearchVersion", None)
-    shows_path.write_text(json.dumps(shows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    public_tv_chunks = write_list_shards(shows, out, "ctgfun-tvshows")
+    if not public_tv_chunks:
+        raise ValueError("TV index sharding produced no public shards.")
+    manifest["tvShowChunks"] = public_tv_chunks
+    manifest["tvShows"] = public_tv_chunks[0]
 
-    cache_manifest = {"schemaVersion": 1, "movieChunks": cache_chunks, "tvShows": "ctgfun-tvshows.json"}
+    cache_manifest = {"schemaVersion": 2, "movieChunks": cache_chunks,
+                      "tvShowChunks": cache_tv_chunks, "tvShows": cache_tv_chunks[0] if cache_tv_chunks else ""}
     (cache_out / "ctgfun-publish-cache-manifest.json").write_text(
         json.dumps(cache_manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
     )
@@ -378,39 +388,30 @@ def build(data, out, first_seen_path=None):
                 seen.add(url)
                 movie_rows.append({"id": movie["id"], "title": movie["title"], "year": movie["year"], "addedAt": movie["addedAt"], "tmdb": movie.get("tmdb"), "tmdbCheckedAt": source.get("tmdbCheckedAt"), "tmdbSearchVersion": source.get("tmdbSearchVersion"), **{k: source.get(k) for k in ("directUrl", "fileName", "sourceHost", "extension", "quality", "sourceDirectory")}})
     movie_rows.sort(key=lambda x: (x["title"].casefold(), x.get("year") or 0, x.get("fileName") or ""))
-    movie_chunks = []
-    for start in range(0, len(movie_rows), 1000):
-        name = f"ctgfun-movies-{start//1000:04d}.json"
-        (out / name).write_text(json.dumps(movie_rows[start:start+1000], ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        movie_chunks.append(name)
+    movie_chunks = write_list_shards(movie_rows, out, "ctgfun-movies")
 
-    show_rows, show_chunks = [], {}
-    episode_chunk_size = 100
+    show_rows, episode_payload = [], {}
     show_items = sorted(shows.values(), key=lambda x: x["title"].casefold())
-    for start in range(0, len(show_items), episode_chunk_size):
-        batch, payload = show_items[start:start+episode_chunk_size], {}
-        for show in batch:
-            episodes = sorted(show["episodes"].values(), key=lambda x: (x["seasonNumber"], x["episodeNumber"], x["fileName"]))
-            for episode in episodes:
-                def quality_rank(source):
-                    match = re.search(r"\d+", source.get("quality", ""))
-                    return int(match.group()) if match else 0
-                episode["sources"].sort(key=lambda source: (-quality_rank(source), source.get("sourceHost", "")))
-                primary = episode["sources"][0] if episode["sources"] else {}
-                episode.update({k: primary.get(k) for k in ("directUrl", "fileName", "sourceHost", "extension", "quality")})
-            payload[show["id"]] = episodes
-            seasons = sorted({int(ep["seasonNumber"]) for ep in episodes})
-            show_rows.append({
-                "id": show["id"], "title": show["title"], "year": show["year"],
-                "episodeCount": len(episodes), "seasonNumbers": seasons, "episodesLoaded": False,
-                "tmdbId": show.get("tmdbId") or "", "tmdb": show.get("tmdb"),
-                "tmdbCheckedAt": show.get("tmdbCheckedAt"), "tmdbSearchVersion": show.get("tmdbSearchVersion"),
-                "sourceDirectory": show.get("sourceDirectory") or "",
-            })
-        name = "ctgfun-episodes-{0:04d}.json".format(start//episode_chunk_size)
-        (out / name).write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        for show in batch:
-            show_chunks[show["id"]] = [name]
+    for show in show_items:
+        episodes = sorted(show["episodes"].values(), key=lambda x: (x["seasonNumber"], x["episodeNumber"], x["fileName"]))
+        for episode in episodes:
+            def quality_rank(source):
+                match = re.search(r"\d+", source.get("quality", ""))
+                return int(match.group()) if match else 0
+            episode["sources"].sort(key=lambda source: (-quality_rank(source), source.get("sourceHost", "")))
+            primary = episode["sources"][0] if episode["sources"] else {}
+            episode.update({k: primary.get(k) for k in ("directUrl", "fileName", "sourceHost", "extension", "quality")})
+        episode_payload[show["id"]] = episodes
+        seasons = sorted({int(ep["seasonNumber"]) for ep in episodes})
+        show_rows.append({
+            "id": show["id"], "title": show["title"], "year": show["year"],
+            "episodeCount": len(episodes), "seasonNumbers": seasons, "episodesLoaded": False,
+            "tmdbId": show.get("tmdbId") or "", "tmdb": show.get("tmdb"),
+            "tmdbCheckedAt": show.get("tmdbCheckedAt"), "tmdbSearchVersion": show.get("tmdbSearchVersion"),
+            "sourceDirectory": show.get("sourceDirectory") or "",
+        })
+    _, episode_chunk_by_show = write_mapping_shards_indexed(episode_payload, out, "ctgfun-episodes")
+    show_chunks = {show_id: [episode_chunk_by_show[show_id]] for show_id in episode_payload}
 
     (out / "ctgfun-tvshows.json").write_text(json.dumps(show_rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     stats = data.get("stats", {})
@@ -439,34 +440,39 @@ def self_test():
         source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা", "genre_ids": [28], "poster_path": "/bangla.jpg"}, "tmdbCheckedAt": "2026-12-29", "tmdbSearchVersion": 4}], "episodes": []}
         first, second = root / "first", root / "second"
         build(source, first, root / "history.json")
-        rows = json.loads((first / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        first_manifest = json.loads((first / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        rows = json.loads((first / first_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         assert rows[0]["addedAt"] == "" and rows[0]["tmdb"]["id"] == 9
         cache_source = {"complete": True, "stats": {}, "movies": [{"title": "Unmatched Cache", "year": 2025, "directUrl": "https://movie.ctgfun.com/cache.mp4", "tmdb": None, "tmdbCheckedAt": "2026-12-28", "tmdbSearchVersion": 3}], "episodes": []}
         cache_out = root / "cache-version"
         build(cache_source, cache_out)
-        cache_rows = json.loads((cache_out / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        cache_manifest = json.loads((cache_out / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        cache_rows = json.loads((cache_out / cache_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         cached_miss = next(x for x in cache_rows if x["title"] == "Unmatched Cache")
         assert cached_miss["tmdb"] is None and cached_miss["tmdbSearchVersion"] == 3
         assert cached_miss["tmdbCheckedAt"] == "2026-12-28"
         build(source, second, root / "history.json")
-        rows = json.loads((second / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        second_manifest = json.loads((second / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        rows = json.loads((second / second_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         assert rows[0]["addedAt"] == ""
         source["movies"].append({"title": "New Movie", "year": 2025, "directUrl": "https://movie.ctgfun.com/b.mp4"})
         third = root / "third"
         build(source, third, root / "history.json")
-        rows = json.loads((third / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        third_manifest = json.loads((third / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        rows = json.loads((third / third_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         assert next(x for x in rows if x["title"] == "New Movie")["addedAt"]
         manifest = json.loads((third / "ctgfun-manifest.json").read_text(encoding="utf-8"))
         assert manifest["moviesWithoutGenre"] == 1, manifest
-        assert manifest["chunks"]["movies"] == ["ctgfun-movies-0000.json"]
+        assert len(manifest["chunks"]["movies"]) == 1 and manifest["chunks"]["movies"][0].startswith("ctgfun-movies-")
         assert "genreIndex" not in manifest and "genreFiles" not in manifest
         cache_dir = root / "publish-cache"
         built = build_indexes_from_output(third, cache_dir)
         assert built["genreIndex"].startswith("ctgfun-home-index-")
         assert built["tvHomeIndex"].startswith("ctgfun-tv-home-index-")
         assert (third / built["genreIndex"]).is_file() and (third / built["tvHomeIndex"]).is_file()
-        public_row = json.loads((third / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))[0]
-        private_rows = json.loads((cache_dir / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        public_row = json.loads((third / built["chunks"]["movies"][0]).read_text(encoding="utf-8"))[0]
+        cache_manifest = json.loads((cache_dir / "ctgfun-publish-cache-manifest.json").read_text(encoding="utf-8"))
+        private_rows = json.loads((cache_dir / cache_manifest["movieChunks"][0]).read_text(encoding="utf-8"))
         private_row = next(row for row in private_rows if row["title"] == "বাংলা সিনেমা")
         assert "tmdbCheckedAt" not in public_row and "tmdbSearchVersion" not in public_row
         assert private_row.get("tmdbCheckedAt") == "2026-12-29"
@@ -482,7 +488,8 @@ def self_test():
         ], "episodes": []}
         empty_out = root / "empty-genres"
         build(empty_genre_source, empty_out)
-        empty_rows = json.loads((empty_out / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        empty_manifest = json.loads((empty_out / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        empty_rows = json.loads((empty_out / empty_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         assert len(empty_rows) == 1 and empty_rows[0]["tmdb"]["id"] == 999999
         assert empty_rows[0]["tmdb"]["genre_ids"] == [] and movie_genre_ids(empty_rows[0]) == []
         assert matched["directUrl"].startswith("https://movie.ctgfun.com/")
@@ -510,9 +517,15 @@ def self_test():
         (series_out / "ctgfun-tvshows.json").write_text(json.dumps(tv_rows), encoding="utf-8")
         series_cache = root / "series-private-cache"
         build_indexes_from_output(series_out, series_cache)
-        browser_tv = json.loads((series_out / "ctgfun-tvshows.json").read_text(encoding="utf-8"))
-        private_tv = json.loads((series_cache / "ctgfun-tvshows.json").read_text(encoding="utf-8"))
-        home_tv = json.loads((series_out / json.loads((series_out / "ctgfun-manifest.json").read_text())["tvHomeIndex"]).read_text(encoding="utf-8"))
+        final_manifest = json.loads((series_out / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        browser_tv = []
+        for filename in final_manifest["tvShowChunks"]:
+            browser_tv.extend(json.loads((series_out / filename).read_text(encoding="utf-8")))
+        private_manifest = json.loads((series_cache / "ctgfun-publish-cache-manifest.json").read_text(encoding="utf-8"))
+        private_tv = []
+        for filename in private_manifest["tvShowChunks"]:
+            private_tv.extend(json.loads((series_cache / filename).read_text(encoding="utf-8")))
+        home_tv = json.loads((series_out / final_manifest["tvHomeIndex"]).read_text(encoding="utf-8"))
         assert "overview" not in browser_tv[0]["tmdb"], "Synopsis leaked into browser TV index"
         assert private_tv[0]["tmdb"]["overview"] == "The full Dark synopsis.", "Private next-publish cache lost synopsis"
         assert "overview" not in json.dumps(home_tv), "Synopsis leaked into TV home index"

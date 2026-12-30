@@ -58,6 +58,7 @@ await context.route("https://directyp.org/**", route => route.abort());
 const page = await context.newPage();
 const pageErrors = [];
 const episodeChunkRequests = [];
+const tvIndexRequests = [];
 const startupR2Requests = [];
 const startupBodyTasks = [];
 let startupBytes = 0;
@@ -66,7 +67,8 @@ let startupComplete = false;
 const navigationStartedAt = Date.now();
 page.on("pageerror", error => pageErrors.push(error.message));
 page.on("request", request => {
-  if (/ctgfun-episodes-\d+\.json/i.test(request.url())) episodeChunkRequests.push(request.url());
+  if (/ctgfun-episodes-[a-f0-9]{16}\.json/i.test(request.url())) episodeChunkRequests.push(request.url());
+  if (/ctgfun-tvshows-[a-f0-9]{16}\.json/i.test(request.url())) tvIndexRequests.push(request.url());
   if (!startupComplete && /r2\.dev\//i.test(request.url())) startupR2Requests.push(request.url());
 });
 page.on("response", response => {
@@ -85,7 +87,7 @@ try {
   startupComplete = true;
   startupLoadMs = Date.now() - navigationStartedAt;
   assert(startupR2Requests.length === 3, "Home startup should request only the manifest and two compact home indexes; got " + startupR2Requests.length);
-  assert(!startupR2Requests.some(url => /ctgfun-movies-\d+\.json|ctgfun-tvshows\.json/i.test(url)),
+  assert(!startupR2Requests.some(url => /ctgfun-movies-[a-f0-9]{16}\.json|ctgfun-tvshows-[a-f0-9]{16}\.json|ctgfun-tvshows\.json/i.test(url)),
     "The full catalogue was downloaded during home startup");
 
   const movieShelfReport = await page.locator("#shelvesContainer .genre-movie-shelf").evaluateAll(shelves =>
@@ -152,6 +154,7 @@ try {
       className: shelf.className,
     }))
   );
+  assert(tvIndexRequests.length > 0, "Manifest-listed TV index shards were not downloaded");
   assert(shelfReport.length > 0, "TV shelves were not rendered");
   assert(shelfReport.some(shelf => !shelf.className.includes("tv-ott-shelf") && !shelf.className.includes("tv-pending-shelf")),
     "No TMDB genre shelves were rendered");
@@ -231,6 +234,7 @@ try {
     movieSearchResults,
     movieSourceCount,
     moviePlayback,
+    tvIndexShardRequests: tvIndexRequests.length,
     tvShelves: shelfReport.length,
     genreShelves: shelfReport.filter(shelf => !shelf.className.includes("tv-ott-shelf") && !shelf.className.includes("tv-pending-shelf")).length,
     otherShowsShelf: shelfReport.some(shelf => shelf.name === "Other Shows"),

@@ -38,6 +38,8 @@ def main() -> int:
         print(f"HTTP 200 + metadata: {path} ({content_type})")
 
     sitemap, _ = fetch("/sitemap.xml")
+    if len(sitemap.encode("utf-8")) > 50_000_000:
+        raise RuntimeError("Root sitemap exceeds 50 MB.")
     root = ET.fromstring(sitemap)
     if root.tag == NS + "sitemapindex":
         child_urls = [node.text for node in root.findall(".//" + NS + "loc") if node.text]
@@ -47,6 +49,8 @@ def main() -> int:
         for child_url in child_urls:
             path = child_url.replace(SITE, "")
             payload, _ = fetch(path)
+            if len(payload.encode("utf-8")) > 50_000_000:
+                raise RuntimeError(f"Sitemap exceeds 50 MB: {path}")
             child = ET.fromstring(payload)
             if child.tag != NS + "urlset":
                 raise RuntimeError(f"Invalid child sitemap: {path}")

@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           node --check assets/js/app.js
-          python -m py_compile scripts/generate_seo_pages.py scripts/enrich_movies_tmdb.py scripts/enrich_tv_tmdb.py scripts/smoke_test_seo.py
+          python -m py_compile scripts/generate_seo_pages.py scripts/enrich_movies_tmdb.py scripts/enrich_tv_tmdb.py scripts/json_sharding.py scripts/smoke_test_seo.py
           python scripts/scan_ctgfun.py --self-test
           python scripts/prepare_ctgfun.py --self-test
           python scripts/enrich_movies_tmdb.py --self-test
