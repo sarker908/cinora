@@ -610,7 +610,7 @@ def main(argv=None) -> int:
         manifest["tvOverviewCount"] = overview_count
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         payload = encode(shows)
-        assert len(payload) <= MAX_INDEX_BYTES, f"overview-free TV index would be {len(payload)} bytes"
+        assert len(payload) <= 8 * 1024 * 1024, f"overview-free TV index would be {len(payload)} bytes"
     except (AssertionError, ValueError) as error:
         print(f"::error::Enriched TV index failed validation, leaving it unchanged: {error}")
         return 1
