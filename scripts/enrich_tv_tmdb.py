@@ -239,7 +239,7 @@ def lookup_show(client: TmdbClient, show: dict, override=None):
 
 def is_fresh(entry: dict, today: dt.date, refresh_days: int, search_version: int = TV_SEARCH_VERSION) -> bool:
     tmdb = entry.get("tmdb")
-    if not isinstance(tmdb, dict) or not str(tmdb.get("overview") or "").strip():
+    if isinstance(tmdb, dict) and not str(tmdb.get("overview") or "").strip():
         return False
     if int(entry.get("tmdbSearchVersion") or 0) != search_version or entry.get("tmdbLookupStatus") == "error":
         return False
@@ -406,14 +406,14 @@ def self_test() -> int:
 
     calls = []
     routes = {
-        "/tv/100": {"id": 100, "name": "Folder Show", "genres": [{"id": 35, "name": "Comedy"}], "first_air_date": "2019-05-01"},
-        "/tv/300": {"id": 300, "name": "Override Show", "genres": [{"id": 80, "name": "Crime"}]},
+        "/tv/100": {"id": 100, "name": "Folder Show", "genres": [{"id": 35, "name": "Comedy"}], "first_air_date": "2019-05-01", "overview": "A synopsis."},
+        "/tv/300": {"id": 300, "name": "Override Show", "genres": [{"id": 80, "name": "Crime"}], "overview": "A synopsis."},
     }
     searches = {
         "Noisy Show": {"results": [
             {"id": 11, "name": "Noisy Show", "first_air_date": "2010-01-01", "genre_ids": [18], "popularity": 99},
             {"id": 12, "name": "Noisy Show", "first_air_date": "2021-02-01", "genre_ids": [16], "popularity": 5},
-            {"id": 13, "name": "Noisy Show", "first_air_date": "2021-09-01", "genre_ids": [10765], "popularity": 50}]},
+            {"id": 13, "name": "Noisy Show", "first_air_date": "2021-09-01", "genre_ids": [10765], "popularity": 50, "overview": "A synopsis."}]},
         "Unknown Thing": {"results": [{"id": 21, "name": "Something Else", "first_air_date": "2021-01-01", "genre_ids": [18]}]},
     }
     state = {"fail_429": 1}
@@ -447,7 +447,7 @@ def self_test() -> int:
         {"id": "e", "title": "Mystery Title", "year": 2020},
         {"id": "f", "title": "Retry Me", "year": 2020, "tmdbId": "429"},
     ]
-    routes["/tv/429"] = {"id": 429, "name": "Retry Me", "genres": [{"id": 18, "name": "Drama"}]}
+    routes["/tv/429"] = {"id": 429, "name": "Retry Me", "genres": [{"id": 18, "name": "Drama"}], "overview": "A synopsis."}
     overrides = {"e": 300}
     stats = enrich(shows, {}, overrides, make_client(), today, log=lambda *_: None)
     by_id = {s["id"]: s for s in shows}
