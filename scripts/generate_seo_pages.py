@@ -265,12 +265,26 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
     tv_rows = read_json(tv_file)
     if not isinstance(tv_rows, list):
         raise ValueError("CTG Fun TV show index is not a JSON list.")
+    # Synopses are deliberately stored outside the browser-facing TV index.
+    overview_by_tmdb_id = {}
+    for filename in manifest.get("tvOverviewChunks", []):
+        chunk = read_json(filename)
+        if not isinstance(chunk, dict):
+            raise ValueError(f"TV overview chunk is not an object: {filename}")
+        overview_by_tmdb_id.update({str(key): str(value) for key, value in chunk.items() if str(value).strip()})
+    show_tmdb_ids = {
+        str(row.get("id")): safe_id((row.get("tmdb") or {}).get("id"))
+        for row in tv_rows if isinstance(row, dict) and isinstance(row.get("tmdb"), dict)
+    }
     shows_by_id: dict[str, dict] = {}
     for row in tv_rows:
         tmdb = row.get("tmdb") if isinstance(row, dict) else None
         identifier = safe_id(tmdb.get("id")) if isinstance(tmdb, dict) else None
         if not identifier or not str(tmdb.get("name") or row.get("title") or "").strip():
             continue
+        tmdb = dict(tmdb)
+        if overview_by_tmdb_id.get(identifier):
+            tmdb["overview"] = overview_by_tmdb_id[identifier]
         candidate = {"title": row.get("title", ""), "year": row.get("year", ""), "tmdb": tmdb,
                      "episodeCount": row.get("episodeCount", 0), "seasonNumbers": row.get("seasonNumbers", [])}
         existing = shows_by_id.get(identifier)
