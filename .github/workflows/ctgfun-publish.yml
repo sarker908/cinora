@@ -348,7 +348,7 @@ jobs:
         run: |
           aws s3 sync data/ctgfun-publish-cache/ s3://cinemate-data/publish-cache/ \
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
-            --exclude "*" --include "*.json" \
+            --exclude "*" --include "*.json" --exclude "ctgfun-publish-cache-manifest.json" \
             --content-type "application/json" \
             --cache-control "private, max-age=300" \
             --only-show-errors
