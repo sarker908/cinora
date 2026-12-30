@@ -440,34 +440,39 @@ def self_test():
         source = {"complete": False, "stats": {}, "movies": [{"title": "বাংলা সিনেমা", "year": 2024, "directUrl": "https://movie.ctgfun.com/a.mp4", "tmdb": {"id": 9, "title": "বাংলা সিনেমা", "genre_ids": [28], "poster_path": "/bangla.jpg"}, "tmdbCheckedAt": "2026-12-29", "tmdbSearchVersion": 4}], "episodes": []}
         first, second = root / "first", root / "second"
         build(source, first, root / "history.json")
-        rows = json.loads((first / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        first_manifest = json.loads((first / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        rows = json.loads((first / first_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         assert rows[0]["addedAt"] == "" and rows[0]["tmdb"]["id"] == 9
         cache_source = {"complete": True, "stats": {}, "movies": [{"title": "Unmatched Cache", "year": 2025, "directUrl": "https://movie.ctgfun.com/cache.mp4", "tmdb": None, "tmdbCheckedAt": "2026-12-28", "tmdbSearchVersion": 3}], "episodes": []}
         cache_out = root / "cache-version"
         build(cache_source, cache_out)
-        cache_rows = json.loads((cache_out / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        cache_manifest = json.loads((cache_out / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        cache_rows = json.loads((cache_out / cache_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         cached_miss = next(x for x in cache_rows if x["title"] == "Unmatched Cache")
         assert cached_miss["tmdb"] is None and cached_miss["tmdbSearchVersion"] == 3
         assert cached_miss["tmdbCheckedAt"] == "2026-12-28"
         build(source, second, root / "history.json")
-        rows = json.loads((second / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        second_manifest = json.loads((second / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        rows = json.loads((second / second_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         assert rows[0]["addedAt"] == ""
         source["movies"].append({"title": "New Movie", "year": 2025, "directUrl": "https://movie.ctgfun.com/b.mp4"})
         third = root / "third"
         build(source, third, root / "history.json")
-        rows = json.loads((third / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        third_manifest = json.loads((third / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        rows = json.loads((third / third_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         assert next(x for x in rows if x["title"] == "New Movie")["addedAt"]
         manifest = json.loads((third / "ctgfun-manifest.json").read_text(encoding="utf-8"))
         assert manifest["moviesWithoutGenre"] == 1, manifest
-        assert manifest["chunks"]["movies"] == ["ctgfun-movies-0000.json"]
+        assert len(manifest["chunks"]["movies"]) == 1 and manifest["chunks"]["movies"][0].startswith("ctgfun-movies-")
         assert "genreIndex" not in manifest and "genreFiles" not in manifest
         cache_dir = root / "publish-cache"
         built = build_indexes_from_output(third, cache_dir)
         assert built["genreIndex"].startswith("ctgfun-home-index-")
         assert built["tvHomeIndex"].startswith("ctgfun-tv-home-index-")
         assert (third / built["genreIndex"]).is_file() and (third / built["tvHomeIndex"]).is_file()
-        public_row = json.loads((third / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))[0]
-        private_rows = json.loads((cache_dir / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        public_row = json.loads((third / manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))[0]
+        cache_manifest = json.loads((cache_dir / "ctgfun-publish-cache-manifest.json").read_text(encoding="utf-8"))
+        private_rows = json.loads((cache_dir / cache_manifest["movieChunks"][0]).read_text(encoding="utf-8"))
         private_row = next(row for row in private_rows if row["title"] == "বাংলা সিনেমা")
         assert "tmdbCheckedAt" not in public_row and "tmdbSearchVersion" not in public_row
         assert private_row.get("tmdbCheckedAt") == "2026-12-29"
@@ -483,7 +488,8 @@ def self_test():
         ], "episodes": []}
         empty_out = root / "empty-genres"
         build(empty_genre_source, empty_out)
-        empty_rows = json.loads((empty_out / "ctgfun-movies-0000.json").read_text(encoding="utf-8"))
+        empty_manifest = json.loads((empty_out / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        empty_rows = json.loads((empty_out / empty_manifest["chunks"]["movies"][0]).read_text(encoding="utf-8"))
         assert len(empty_rows) == 1 and empty_rows[0]["tmdb"]["id"] == 999999
         assert empty_rows[0]["tmdb"]["genre_ids"] == [] and movie_genre_ids(empty_rows[0]) == []
         assert matched["directUrl"].startswith("https://movie.ctgfun.com/")
@@ -511,9 +517,15 @@ def self_test():
         (series_out / "ctgfun-tvshows.json").write_text(json.dumps(tv_rows), encoding="utf-8")
         series_cache = root / "series-private-cache"
         build_indexes_from_output(series_out, series_cache)
-        browser_tv = json.loads((series_out / "ctgfun-tvshows.json").read_text(encoding="utf-8"))
-        private_tv = json.loads((series_cache / "ctgfun-tvshows.json").read_text(encoding="utf-8"))
-        home_tv = json.loads((series_out / json.loads((series_out / "ctgfun-manifest.json").read_text())["tvHomeIndex"]).read_text(encoding="utf-8"))
+        final_manifest = json.loads((series_out / "ctgfun-manifest.json").read_text(encoding="utf-8"))
+        browser_tv = []
+        for filename in final_manifest["tvShowChunks"]:
+            browser_tv.extend(json.loads((series_out / filename).read_text(encoding="utf-8")))
+        private_manifest = json.loads((series_cache / "ctgfun-publish-cache-manifest.json").read_text(encoding="utf-8"))
+        private_tv = []
+        for filename in private_manifest["tvShowChunks"]:
+            private_tv.extend(json.loads((series_cache / filename).read_text(encoding="utf-8")))
+        home_tv = json.loads((series_out / final_manifest["tvHomeIndex"]).read_text(encoding="utf-8"))
         assert "overview" not in browser_tv[0]["tmdb"], "Synopsis leaked into browser TV index"
         assert private_tv[0]["tmdb"]["overview"] == "The full Dark synopsis.", "Private next-publish cache lost synopsis"
         assert "overview" not in json.dumps(home_tv), "Synopsis leaked into TV home index"
