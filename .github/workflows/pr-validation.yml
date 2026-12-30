@@ -40,7 +40,7 @@ jobs:
           node --check assets/js/app.js
           node --check scripts/smoke_test_tv.mjs
           node --input-type=module --check < worker/cinehub-media-worker.js
-          python -m py_compile scripts/scan_ctgfun.py scripts/prepare_ctgfun.py scripts/enrich_movies_tmdb.py scripts/enrich_tv_tmdb.py scripts/merge_ctgfun_series.py scripts/generate_seo_pages.py
+          python -m py_compile scripts/scan_ctgfun.py scripts/prepare_ctgfun.py scripts/enrich_movies_tmdb.py scripts/enrich_tv_tmdb.py scripts/merge_ctgfun_series.py scripts/generate_seo_pages.py scripts/smoke_test_seo.py
       - name: Run all workflow self-tests
         run: |
           python scripts/scan_ctgfun.py --self-test

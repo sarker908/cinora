@@ -139,6 +139,13 @@ def compact_movie(raw: dict) -> dict:
             out[key] = str(raw[key])
     if raw.get("vote_average"):
         out["vote_average"] = round(float(raw["vote_average"]), 1)
+    if raw.get("overview"):
+        out["overview"] = str(raw["overview"]).strip()
+    if raw.get("original_language"):
+        out["original_language"] = str(raw["original_language"])
+    cast = raw.get("credits", {}).get("cast", []) if isinstance(raw.get("credits"), dict) else []
+    if cast:
+        out["cast"] = [str(person.get("name", "")).strip() for person in cast[:8] if isinstance(person, dict) and person.get("name")]
     if ids:
         out["genre_ids"] = ids
     return out
@@ -223,7 +230,7 @@ def lookup_movie(client: TmdbClient, group: dict, override=None, previous_tmdb=N
         if tmdb_id in seen:
             continue
         seen.add(tmdb_id)
-        raw = client.get(f"/movie/{urllib.parse.quote(tmdb_id)}", language="en-US")
+        raw = client.get(f"/movie/{urllib.parse.quote(tmdb_id)}", language="en-US", append_to_response="credits")
         if raw and raw.get("id"):
             compact = compact_movie(raw)
             # Preserve a known poster if TMDB omits it from a later detail response.
@@ -233,7 +240,10 @@ def lookup_movie(client: TmdbClient, group: dict, override=None, previous_tmdb=N
             if has_genre_metadata(compact):
                 return compact, method
     found = search_movie(client, group)
-    return (found, "search") if found else (None, "none")
+    if found:
+        detail = client.get(f"/movie/{urllib.parse.quote(str(found['id']))}", language="en-US", append_to_response="credits")
+        return (compact_movie(detail) if detail else found), "search"
+    return None, "none"
 
 
 def load_previous(directory) -> dict:
@@ -287,7 +297,7 @@ def enrich(groups, previous, overrides, client, today=None, workers=6, max_looku
         old = previous.get(key)
         if old and not refresh:
             if old["tmdb"] and (forced is None or old["tmdb"].get("id") == forced):
-                if has_genre_metadata(old["tmdb"]):
+                if has_genre_metadata(old["tmdb"]) and bool(str(old["tmdb"].get("overview") or "").strip()):
                     apply_result(group, old["tmdb"])
                     stats["reused"] += 1
                     continue
@@ -436,19 +446,19 @@ def self_test() -> int:
     assert noisy_release["title"] == "7 Dogs Hindi Arabic", "cleanup must not mutate catalogue titles"
     full = compact_movie({"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 7.9876,
                           "genre_ids": [28, 80], "overview": "dropped", "popularity": 50})
-    assert full == {"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 8.0, "genre_ids": [28, 80]}, full
+    assert full == {"id": 9, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/p.jpg", "vote_average": 8.0, "genre_ids": [28, 80], "overview": "dropped"}, full
     assert compact_movie({"id": 3, "title": "X", "genres": [{"id": 18, "name": "Drama"}]})["genre_ids"] == [18]
 
     calls = []
     search_queries = []
-    movies_db = {"/movie/100": {"id": 100, "title": "Folder Movie", "release_date": "2019-05-01", "genres": [{"id": 35, "name": "Comedy"}]},
-                 "/movie/300": {"id": 300, "title": "Override Movie", "release_date": "2000-01-01", "genre_ids": [27]},
-                 "/movie/444": {"id": 444, "title": "Genre Repair", "release_date": "2020-01-01", "genres": [{"id": 28, "name": "Action"}]}}
+    movies_db = {"/movie/100": {"id": 100, "title": "Folder Movie", "release_date": "2019-05-01", "genres": [{"id": 35, "name": "Comedy"}], "overview": "A synopsis."},
+                 "/movie/300": {"id": 300, "title": "Override Movie", "release_date": "2000-01-01", "genre_ids": [27], "overview": "A synopsis."},
+                 "/movie/444": {"id": 444, "title": "Genre Repair", "release_date": "2020-01-01", "genres": [{"id": 28, "name": "Action"}], "overview": "A synopsis."}}
     searches = {
         "Noisy Movie": {"results": [
             {"id": 11, "title": "Noisy Movie", "release_date": "2010-01-01", "genre_ids": [18], "popularity": 99},
             {"id": 12, "title": "Noisy Movie", "release_date": "2021-02-01", "genre_ids": [28], "popularity": 5},
-            {"id": 13, "title": "Noisy Movie", "release_date": "2020-12-31", "genre_ids": [12], "popularity": 50}]},
+            {"id": 13, "title": "Noisy Movie", "release_date": "2020-12-31", "genre_ids": [12], "popularity": 50, "overview": "A synopsis."}]},
         "Late Result": {"results": []},
         "Unknown Thing": {"results": [{"id": 21, "title": "Something Else", "release_date": "2021-01-01", "genre_ids": [18]}]},
         "7 Dogs": {"results": [{"id": 71, "title": "7 Dogs", "release_date": "2026-01-01", "genre_ids": [18]}]},
@@ -467,7 +477,7 @@ def self_test() -> int:
             search_queries.append(title)
             body = searches.get(title, {"results": []})
             if title == "Late Result" and year is None:  # only found without the year filter
-                body = {"results": [{"id": 31, "title": "Late Result", "release_date": "2018-06-01", "genre_ids": [53], "popularity": 1}]}
+                body = {"results": [{"id": 31, "title": "Late Result", "release_date": "2018-06-01", "genre_ids": [53], "popularity": 1, "overview": "A synopsis."}]}
             return 200, json.dumps(body).encode(), {}
         return 500, b"{}", {}
 
@@ -548,7 +558,7 @@ def self_test() -> int:
 
     # time limit: stop early and keep previous metadata
     timed = [row(100 + i, f"Movie {i}", 2020) for i in range(20)]
-    old = {group_key("Movie 0", 2020): {"tmdb": {"id": 1, "title": "Movie 0", "genre_ids": [18]}, "checked": None}}
+    old = {group_key("Movie 0", 2020): {"tmdb": {"id": 1, "title": "Movie 0", "genre_ids": [18], "overview": "A synopsis."}, "checked": None}}
     stats4 = enrich(build_groups(timed), old, {}, make_client(), workers=1, deadline=time.monotonic() - 1, log=lambda *_: None)
     assert stats4["aborted"] == 19 and stats4["reused"] == 1, stats4
     # outage: circuit breaker

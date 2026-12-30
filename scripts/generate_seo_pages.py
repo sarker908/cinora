@@ -6,6 +6,7 @@ import argparse
 import html
 import json
 import re
+import shutil
 import sys
 import tempfile
 import urllib.parse
@@ -133,11 +134,14 @@ def build_detail_page(template: str, item: dict, kind: str) -> tuple[str, str]:
 
     overview = clean_overview(tmdb.get("overview"))
     description = make_description(title, year, genres, rating_value, overview)
+    description = ("Movie: " if kind == "movie" else "TV series: ") + description
+    if len(description) > 158:
+        description = description[:155].rsplit(" ", 1)[0].rstrip(" ,.;:") + "..."
     route = "movie" if kind == "movie" else "tvshows"
     canonical = f"{SITE}/{route}/{identifier}/"
     poster = image_url(tmdb.get("poster_path"))
     backdrop = image_url(tmdb.get("backdrop_path"), "w1280")
-    page_title = title + (f" ({year})" if year else "") + " | Cinemate"
+    page_title = title + (f" ({year})" if year else "") + (" | Movie | Cinemate" if kind == "movie" else " | TV Series | Cinemate")
     meta_title, meta_description = esc(page_title), esc(description)
     meta_url, meta_image = esc(canonical), esc(poster or backdrop)
     og_type = "video.movie" if kind == "movie" else "video.tv_show"
@@ -178,7 +182,7 @@ def build_detail_page(template: str, item: dict, kind: str) -> tuple[str, str]:
             facts.append(f"{season_count} seasons represented")
     document = replace_once(document, r'<div class="details-meta" id="detailsMeta"></div>', f'<div class="details-meta" id="detailsMeta">{esc(" · ".join(facts))}</div>', "visible detail metadata")
 
-    visible_overview = overview or description
+    visible_overview = overview or "No synopsis is available for this title."
     document = replace_once(document, r'<p class="details-overview" id="detailsOverview">.*?</p>', f'<p class="details-overview" id="detailsOverview">{esc(visible_overview)}</p>', "visible overview")
     if backdrop:
         document = replace_once(document, r'<section class="details-hero" id="detailsBackdrop">', f'<section class="details-hero" id="detailsBackdrop" style="background-image:url(&quot;{esc(backdrop)}&quot;)">', "detail backdrop")
@@ -192,6 +196,18 @@ def build_detail_page(template: str, item: dict, kind: str) -> tuple[str, str]:
         blocks.append(f'<div class="details-genres" aria-label="Genres">{genre_html}</div>')
     if rating_value:
         blocks.append(f'<p><strong>TMDB rating:</strong> {rating_value:.1f}/10</p>')
+    cast = [str(name).strip() for name in tmdb.get("cast", []) if str(name).strip()]
+    if cast:
+        blocks.append('<p><strong>Cast:</strong> ' + esc(", ".join(cast[:8])) + '</p>')
+    language = str(tmdb.get("original_language") or "").strip()
+    if language:
+        blocks.append('<p><strong>Original language:</strong> ' + esc(language.upper()) + '</p>')
+    available_languages = [str(value).strip() for value in item.get("languages", []) if str(value).strip()]
+    if available_languages:
+        blocks.append('<p><strong>Available language:</strong> ' + esc(", ".join(available_languages[:8])) + '</p>')
+    qualities = [str(value).strip() for value in item.get("qualities", []) if str(value).strip()]
+    if qualities:
+        blocks.append('<p><strong>Available quality:</strong> ' + esc(", ".join(qualities[:8])) + '</p>')
     if kind == "tv":
         if item.get("episodeCount"):
             blocks.append(f'<p><strong>Episodes listed in Cinemate:</strong> {int(item["episodeCount"])}</p>')
@@ -239,7 +255,12 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
             score = sum(bool(tmdb.get(k)) for k in ("overview", "poster_path", "backdrop_path", "genre_ids", "vote_average"))
             old_score = sum(bool(existing["tmdb"].get(k)) for k in ("overview", "poster_path", "backdrop_path", "genre_ids", "vote_average")) if existing else -1
             if existing is None or score > old_score:
-                movies_by_id[identifier] = {"title": row.get("title", ""), "year": row.get("year", ""), "tmdb": tmdb}
+                movies_by_id[identifier] = {"title": row.get("title", ""), "year": row.get("year", ""), "tmdb": tmdb, "qualities": [], "languages": []}
+            record = movies_by_id[identifier]
+            for field, keys in (("qualities", ("quality",)), ("languages", ("language", "audioLanguage", "audio_language"))):
+                value = next((str(row.get(key) or "").strip() for key in keys if str(row.get(key) or "").strip()), "")
+                if value and value not in record[field]:
+                    record[field].append(value)
 
     tv_rows = read_json(tv_file)
     if not isinstance(tv_rows, list):
@@ -257,65 +278,180 @@ def read_catalogue(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> tupl
         old_score = sum(bool(existing["tmdb"].get(k)) for k in ("overview", "poster_path", "backdrop_path", "genres", "vote_average")) if existing else -1
         if existing is None or score > old_score:
             shows_by_id[identifier] = candidate
+    # Read the shared episode chunks once to collect only source language/quality labels.
+    show_chunks = manifest.get("showChunks", {})
+    episode_files = sorted({name for names in show_chunks.values() for name in names})
+    for filename in episode_files:
+        payload = read_json(filename)
+        if not isinstance(payload, dict):
+            raise ValueError(f"TV episode chunk is not an object: {filename}")
+        for show_id, episodes in payload.items():
+            show = shows_by_id.get(show_tmdb_ids.get(str(show_id)) or "")
+            if not show or not isinstance(episodes, list):
+                continue
+            for episode in episodes:
+                sources = episode.get("sources") if isinstance(episode, dict) else []
+                for source in (sources if isinstance(sources, list) else [episode]):
+                    if not isinstance(source, dict):
+                        continue
+                    for field, keys in (("qualities", ("quality",)), ("languages", ("language", "audioLanguage", "audio_language"))):
+                        value = next((str(source.get(key) or "").strip() for key in keys if str(source.get(key) or "").strip()), "")
+                        if value and value not in show.setdefault(field, []):
+                            show[field].append(value)
     return list(movies_by_id.values()), list(shows_by_id.values())
 
-def write_sitemap(root: Path, urls: list[str]) -> None:
-    unique_urls = sorted(set(urls))
-    if not unique_urls or len(unique_urls) > 50000:
-        raise ValueError(f"Invalid sitemap URL count: {len(unique_urls)}")
-    namespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
-    ET.register_namespace("", namespace)
-    urlset = ET.Element(f"{{{namespace}}}urlset")
-    for url in unique_urls:
-        entry = ET.SubElement(urlset, f"{{{namespace}}}url")
-        ET.SubElement(entry, f"{{{namespace}}}loc").text = url
-    payload = ET.tostring(urlset, encoding="utf-8", xml_declaration=True)
-    (root / "sitemap.xml").write_bytes(payload + b"\n")
+def slugify(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-") or "other"
+
+
+def write_sitemap(root: Path, urls: list[str]) -> int:
+    for stale in root.glob("sitemap-*.xml"):
+        stale.unlink()
+    unique = sorted(set(urls))
+    if not unique:
+        raise ValueError("Refusing to publish an empty sitemap.")
+    ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
+    ET.register_namespace("", ns)
+    chunks = [unique[i:i + 45000] for i in range(0, len(unique), 45000)]
+    names = []
+    for number, chunk in enumerate(chunks, 1):
+        name = "sitemap.xml" if len(chunks) == 1 else f"sitemap-{number:04d}.xml"
+        root_node = ET.Element(f"{{{ns}}}urlset")
+        for url in chunk:
+            node = ET.SubElement(root_node, f"{{{ns}}}url")
+            ET.SubElement(node, f"{{{ns}}}loc").text = url
+        (root / name).write_bytes(ET.tostring(root_node, encoding="utf-8", xml_declaration=True) + b"\n")
+        names.append(name)
+    if len(chunks) > 1:
+        index = ET.Element(f"{{{ns}}}sitemapindex")
+        for name in names:
+            node = ET.SubElement(index, f"{{{ns}}}sitemap")
+            ET.SubElement(node, f"{{{ns}}}loc").text = SITE + "/" + name
+        (root / "sitemap.xml").write_bytes(ET.tostring(index, encoding="utf-8", xml_declaration=True) + b"\n")
+    return len(unique)
+
+
+def listing_page(title: str, description: str, canonical: str, links: list[tuple[str, str]]) -> str:
+    rows = "".join(f'<li><a href="{esc(url)}">{esc(label)}</a></li>' for label, url in links)
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{esc(title)}</title>
+<meta name="description" content="{esc(description)}"><link rel="canonical" href="{esc(canonical)}">
+<meta name="robots" content="index,follow"><meta property="og:type" content="website">
+<meta property="og:site_name" content="Cinemate"><meta property="og:title" content="{esc(title)}">
+<meta property="og:description" content="{esc(description)}"><meta property="og:url" content="{esc(canonical)}">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{esc(title)}">
+<meta name="twitter:description" content="{esc(description)}"><link rel="stylesheet" href="/assets/css/styles.css">
+</head><body><header class="site-header"><a class="brand" href="/home/">cinemate</a>
+<nav class="main-nav"><a href="/home/">Home</a><a href="/movie/">Movies</a><a href="/tvshows/">TV Shows</a></nav></header>
+<main class="content-section"><p class="section-kicker">CINEMATE COLLECTION</p><h1>{esc(title)}</h1>
+<p>{esc(description)}</p><ul class="seo-link-list">{rows}</ul></main>
+<footer class="site-footer"><a href="/home/">Cinemate</a><p>Every story, closer.</p></footer></body></html>"""
 
 
 def generate(root: Path, catalogue_base: str = CTG_CATALOGUE_BASE) -> dict:
     template = (root / "index.html").read_text(encoding="utf-8")
     movies, shows = read_catalogue(root, catalogue_base)
-    urls = [SITE + "/"]
-    counts = {"movies": 0, "tvShows": 0}
+    for generated_dir in ("home", "movie", "tvshows", "genre"):
+        shutil.rmtree(root / generated_dir, ignore_errors=True)
+    image = next((image_url((item.get("tmdb") or {}).get("backdrop_path") or (item.get("tmdb") or {}).get("poster_path"), "w1280") for item in movies + shows if image_url((item.get("tmdb") or {}).get("backdrop_path") or (item.get("tmdb") or {}).get("poster_path"), "w1280")), "")
+    if image:
+        if re.search(r'<meta property="og:image"[^>]*>', template, re.I):
+            template = replace_once(template, r'<meta property="og:image"[^>]*>', f'<meta property="og:image" content="{esc(image)}">', "home Open Graph image")
+        else:
+            template = replace_once(template, r"</head>", f'<meta property="og:image" content="{esc(image)}"></head>', "home Open Graph image")
+        if re.search(r'<meta name="twitter:image"[^>]*>', template, re.I):
+            template = replace_once(template, r'<meta name="twitter:image"[^>]*>', f'<meta name="twitter:image" content="{esc(image)}">', "home Twitter image")
+        else:
+            template = replace_once(template, r"</head>", f'<meta name="twitter:image" content="{esc(image)}"></head>', "home Twitter image")
+        template = re.sub(r'<meta name="twitter:card"[^>]*>', '<meta name="twitter:card" content="summary_large_image">', template, count=1, flags=re.I)
+        (root / "index.html").write_text(template, encoding="utf-8")
+
+    urls = [SITE + "/", SITE + "/home/", SITE + "/movie/", SITE + "/tvshows/"]
+    movie_links, show_links = [], []
+    genres = {"movie": {}, "tv": {}}
+    counts = {"movies": 0, "tvShows": 0, "movieGenres": 0, "tvGenres": 0}
     for kind, records, route in (("movie", movies, "movie"), ("tv", shows, "tvshows")):
         for item in records:
-            identifier = safe_id(item["tmdb"].get("id"))
+            tmdb = item["tmdb"]
+            identifier = safe_id(tmdb.get("id"))
             if not identifier:
                 continue
             page, canonical = build_detail_page(template, item, kind)
             destination = root / route / identifier / "index.html"
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text(page, encoding="utf-8")
-            if canonical != f"{SITE}/{route}/{identifier}/":
-                raise ValueError(f"Unexpected canonical URL for {route}/{identifier}")
             urls.append(canonical)
-            counts["movies" if kind == "movie" else "tvShows"] += 1
+            title = str(tmdb.get("title" if kind == "movie" else "name") or item.get("title") or "").strip()
+            date = tmdb.get("release_date" if kind == "movie" else "first_air_date")
+            year = year_from(date, item.get("year"))
+            label = title + (f" ({year})" if year else "")
+            link = (label, canonical)
+            if kind == "movie":
+                movie_links.append(link)
+                names = [MOVIE_GENRES[g] for g in tmdb.get("genre_ids", []) if isinstance(g, int) and g in MOVIE_GENRES]
+                counts["movies"] += 1
+            else:
+                show_links.append(link)
+                names = [str(g).strip() for g in tmdb.get("genres", []) if str(g).strip()]
+                if not names:
+                    names = [TV_GENRES[g] for g in tmdb.get("genre_ids", []) if isinstance(g, int) and g in TV_GENRES]
+                counts["tvShows"] += 1
+            for name in set(names):
+                genres[kind].setdefault(name, []).append(link)
+
+    def save(path: str, title: str, description: str, links: list[tuple[str, str]]):
+        canonical = SITE + path
+        target = root / path.strip("/") / "index.html"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(listing_page(title, description, canonical, links), encoding="utf-8")
+        urls.append(canonical)
+
+    movie_genre_links = [(name + " Movies", SITE + "/genre/movie/" + slugify(name) + "/") for name in sorted(genres["movie"])]
+    tv_genre_links = [(name + " TV Shows", SITE + "/genre/tv/" + slugify(name) + "/") for name in sorted(genres["tv"])]
+    home_links = [("Movies", SITE + "/movie/"), ("TV Shows", SITE + "/tvshows/")] + movie_genre_links + tv_genre_links + movie_links[:100] + show_links[:100]
+    save("/home/", "Cinemate | Movies and TV Shows", "Browse movie and TV show collections, genres and title pages on Cinemate.", home_links)
+    save("/movie/", "Movies | Cinemate", "Browse movies available in the Cinemate collection.", movie_genre_links + movie_links)
+    save("/tvshows/", "TV Shows | Cinemate", "Browse TV shows available in the Cinemate collection.", tv_genre_links + show_links)
+    for kind, groups in genres.items():
+        for name, links in sorted(groups.items()):
+            slug = slugify(name)
+            path = f"/genre/{kind}/{slug}/"
+            label = "Movies" if kind == "movie" else "TV Shows"
+            save(path, f"{name} {label} | Cinemate", f"Browse {name} {label.lower()} in the Cinemate collection.", links)
+            counts["movieGenres" if kind == "movie" else "tvGenres"] += 1
 
     if not counts["movies"] and not counts["tvShows"]:
         raise ValueError("No detail pages were generated; refusing to publish an empty SEO sitemap.")
-    write_sitemap(root, urls)
-    sitemap = ET.parse(root / "sitemap.xml").getroot()
-    found_urls = [node.text for node in sitemap.findall(".//{*}loc")]
-    if len(found_urls) != len(set(found_urls)) or len(found_urls) != len(urls):
-        raise ValueError("Generated sitemap failed duplicate/count validation.")
-    for route, expected in (("movie", counts["movies"]), ("tvshows", counts["tvShows"])):
-        if expected:
-            sample = next((root / route).glob("*/index.html"), None)
-            if sample is None or "<title>" not in sample.read_text(encoding="utf-8"):
-                raise ValueError(f"Generated {route} page validation failed.")
-    return {"movies": counts["movies"], "tvShows": counts["tvShows"], "sitemapUrls": len(found_urls)}
+    total = write_sitemap(root, urls)
+    parsed = ET.parse(root / "sitemap.xml").getroot()
+    ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+    if parsed.tag.endswith("urlset"):
+        locations = [node.text for node in parsed.findall(f".//{ns}loc")]
+        if len(locations) != total or len(locations) > 45000:
+            raise ValueError("Generated sitemap failed URL count validation.")
+    else:
+        locations = [node.text for node in parsed.findall(f".//{ns}loc")]
+        if not locations:
+            raise ValueError("Generated sitemap index is empty.")
+        for child_url in locations:
+            child = ET.parse(root / child_url.rsplit("/", 1)[-1]).getroot()
+            if len(child.findall(f".//{ns}url")) > 45000:
+                raise ValueError("A child sitemap exceeds 45,000 URLs.")
+    for route in ("home", "movie", "tvshows"):
+        if not (root / route / "index.html").is_file():
+            raise ValueError(f"Missing generated section page: {route}")
+    return {**counts, "sitemapUrls": total}
 
 
 def self_test() -> None:
     template = """<!doctype html><html><head><title>Home</title><meta name="description" content="home"><link rel="canonical" href="https://cinemate.fun/"><meta property="og:type" content="website"><meta property="og:title" content="home"><meta property="og:description" content="home"><meta property="og:url" content="https://cinemate.fun/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="home"><meta name="twitter:description" content="home"></head><body><main></main><div class="details-modal" id="detailsModal" hidden aria-hidden="true"><section class="details-hero" id="detailsBackdrop"><p class="details-eyebrow" id="detailsEyebrow">CINEMATE</p><h2 id="detailsTitle">Loading</h2><div class="details-meta" id="detailsMeta"></div><p class="details-overview" id="detailsOverview">Loading</p></section><section class="details-lower" id="detailsLower"><p>Loading</p></section></div></body></html>"""
-    sample = {"title": "Test Movie", "year": 2020, "tmdb": {"id": 123, "title": "Test Movie", "release_date": "2020-01-02", "overview": "A test synopsis.", "poster_path": "/test.jpg", "vote_average": 7.5, "genre_ids": [28]}}
+    sample = {"title": "Test Movie", "year": 2020, "tmdb": {"id": 123, "title": "Test Movie", "release_date": "2020-01-02", "overview": "A test synopsis.", "poster_path": "/test.jpg", "vote_average": 7.5, "genre_ids": [28], "cast": ["Test Actor"], "original_language": "en"}}
     page, url = build_detail_page(template, sample, "movie")
     assert url == "https://cinemate.fun/movie/123/"
-    assert "<title>Test Movie (2020) | Cinemate</title>" in page
+    assert "<title>Test Movie (2020) | Movie | Cinemate</title>" in page
     assert 'name="description"' in page and "A test synopsis." in page
     assert 'rel="canonical" href="https://cinemate.fun/movie/123/"' in page
-    assert '"@type":"Movie"' in page and "Action" in page
+    assert '"@type":"Movie"' in page and "Action" in page and "Test Actor" in page and "Original language" in page
     assert 'id="detailsModal" aria-hidden="false"' in page and 'class="details-open"' in page
     tv = {"title": "Test Series", "year": 2021, "episodeCount": 8, "seasonNumbers": [1], "tmdb": {"id": 456, "name": "Test Series", "first_air_date": "2021-01-01", "genres": ["Drama"], "vote_average": 8.1}}
     tv_page, tv_url = build_detail_page(template, tv, "tv")
@@ -325,6 +461,11 @@ def self_test() -> None:
         write_sitemap(root, ["https://cinemate.fun/", "https://cinemate.fun/movie/123/"])
         parsed = ET.parse(root / "sitemap.xml").getroot()
         assert len(parsed.findall(".//{*}loc")) == 2
+        listing = listing_page("Action Movies | Cinemate", "Browse Action movies.", "https://cinemate.fun/genre/movie/action/", [("Test Movie", "https://cinemate.fun/movie/123/")])
+        assert 'href="https://cinemate.fun/movie/123/"' in listing and "<title>Action Movies | Cinemate</title>" in listing
+        write_sitemap(root, ["https://cinemate.fun/" + str(i) for i in range(45001)])
+        sitemap_index = ET.parse(root / "sitemap.xml").getroot()
+        assert sitemap_index.tag.endswith("sitemapindex") and len(sitemap_index.findall(".//{*}sitemap")) == 2
     print("SEO generator self-tests passed.")
 
 

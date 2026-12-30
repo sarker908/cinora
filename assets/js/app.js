@@ -339,7 +339,7 @@ function observeMovieCards(root=document) {
 function movieCardMarkup(movie) {
   const poster = posterUrl(movie), title = movieName(movie), year = movieYear(movie);
   const rating = movie.tmdb?.vote_average ? '★ ' + Number(movie.tmdb.vote_average).toFixed(1) : (movie.source_count || 0) + ' sources';
-  return `<article class="movie-card" data-movie-id="${escapeHtml(movie.id)}" tabindex="0" role="button" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">` : '<div class="poster-fallback">CINEMATE</div>'}<span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></article>`;
+  return `<a class="movie-card" href="${movie.tmdb?.id?"/movie/"+encodeURIComponent(movie.tmdb.id)+"/":"/movie/"}" data-movie-id="${escapeHtml(movie.id)}" tabindex="0" aria-label="View details for ${escapeHtml(title)}"><div class="poster-wrap">${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(title)} poster" loading="lazy">` : '<div class="poster-fallback">CINEMATE</div>'}<span class="card-type">MOVIE</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">${escapeHtml(title)}</h3><div class="card-sub"><span>${escapeHtml(year)}</span><span class="card-rating">${escapeHtml(rating)}</span></div></div></a>`;
 }
 const tvMetadataPromises=new Map();
 const TV_META_CACHE_PREFIX="cinora:tv-meta:v2:";
@@ -488,7 +488,7 @@ function observeTVPosters(root=document){
 }
 function tvCardMarkup(show) {
   const title=show.tmdb?.name||show.tmdb?.title||show.title||"Untitled series",year=(show.tmdb?.first_air_date||show.tmdb?.release_date||"").slice(0,4)||show.year||"",poster=tvPosterUrl(show);
-  return '<article class="movie-card" data-tv-id="'+escapeHtml(show.id)+'" tabindex="0" role="button" aria-label="View details for '+escapeHtml(title)+'"><div class="poster-wrap">'+(poster?'<img src="'+escapeHtml(poster)+'" alt="'+escapeHtml(title)+' poster" loading="lazy">':'<div class="poster-fallback">CINEMATE</div>')+'<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">'+escapeHtml(title)+'</h3><div class="card-sub"><span>'+escapeHtml(year)+'</span><span class="card-rating">'+(show.episodeCount||0)+' episodes</span></div></div></article>';
+  return '<a class="movie-card" href="'+(show.tmdb?.id?"/tvshows/"+encodeURIComponent(show.tmdb.id)+"/":"/tvshows/")+'" data-tv-id="'+escapeHtml(show.id)+'" tabindex="0" aria-label="View details for '+escapeHtml(title)+'"><div class="poster-wrap">'+(poster?'<img src="'+escapeHtml(poster)+'" alt="'+escapeHtml(title)+' poster" loading="lazy">':'<div class="poster-fallback">CINEMATE</div>')+'<span class="card-type">TV SERIES</span><div class="poster-overlay"><span class="quick-view">＋ More info</span></div></div><div class="card-info"><h3 class="card-title">'+escapeHtml(title)+'</h3><div class="card-sub"><span>'+escapeHtml(year)+'</span><span class="card-rating">'+(show.episodeCount||0)+' episodes</span></div></div></a>';
 }
 function tvReleaseDate(show){return show.tmdb?.first_air_date||show.tmdb?.release_date||(show.year&&String(show.year).match(/^\d{4}$/)?String(show.year)+"-01-01":"");}
 const FEATURED_TV_BY_PLATFORM={
@@ -858,8 +858,8 @@ document.addEventListener("click",event=>{
   const tvPlatformSeeAll=event.target.closest("[data-tv-platform-name]");if(tvPlatformSeeAll){openTVPlatformModal(tvPlatformSeeAll.dataset.tvPlatformName);return;}
   const tvSeeAll=event.target.closest("[data-tv-genre-name]");if(tvSeeAll){openTVGenreModal(tvSeeAll.dataset.tvGenreName);return;}
   const seeAll=event.target.closest("[data-genre-name]");if(seeAll){openGenreModal(seeAll.dataset.genreName);return;}
-  const tvCard=event.target.closest("[data-tv-id]"); if(tvCard){requestMediaOpen(()=>openTVDetails(tvCard.dataset.tvId));return;}
-  const card=event.target.closest("[data-movie-id]"); if(card){closeGenreModal();requestMediaOpen(()=>openDetails(card.dataset.movieId));}
+  const tvCard=event.target.closest("[data-tv-id]"); if(tvCard){event.preventDefault();requestMediaOpen(()=>openTVDetails(tvCard.dataset.tvId));return;}
+  const card=event.target.closest("[data-movie-id]"); if(card){event.preventDefault();closeGenreModal();requestMediaOpen(()=>openDetails(card.dataset.movieId));}
 });
 document.querySelector("#closeGenreModal")?.addEventListener("click",closeGenreModal);
 document.querySelector("#genreModal")?.addEventListener("click",event=>{if(event.target===event.currentTarget)closeGenreModal();});

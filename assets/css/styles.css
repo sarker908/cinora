@@ -511,3 +511,9 @@ body.sponsor-gate-open{overflow:hidden}
 
 /* Universal movie and TV search results */
 .search-result{display:flex;align-items:center;gap:10px;text-align:left}.search-result-type{flex:0 0 auto;padding:4px 6px;border:1px solid #754343;border-radius:2px;color:#d98a8a;font-size:8px;font-weight:700;letter-spacing:.8px}
+
+/* Crawlable card anchors retain the existing card appearance. */
+a.movie-card{display:block;color:inherit;text-decoration:none;}
+.seo-link-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 24px;list-style:none;padding:0;margin:28px 0;}
+.seo-link-list a{color:inherit;text-decoration:none;}
+.seo-link-list a:hover{text-decoration:underline;}
