@@ -281,9 +281,10 @@ jobs:
             overview_map.update(chunk)
           assert len(overview_map) == manifest.get("tvOverviewCount", 0), "TV overview chunks do not match manifest count"
           private_tv = json.loads(Path("data/ctgfun-publish-cache/ctgfun-tvshows.json").read_text(encoding="utf-8"))
-          private_overview_count = sum(bool((row.get("tmdb") or {}).get("overview")) for row in private_tv)
-          assert private_overview_count == len(overview_map), "Private next-publish TV cache did not retain all synopses"
-          assert not any("overview" in json.dumps(json.loads((root / manifest["tvHomeIndex"]).read_text(encoding="utf-8"))) for _ in [0]), "Synopsis leaked into compact TV home index"
+          private_overview_ids = {str(row["tmdb"]["id"]) for row in private_tv if isinstance(row.get("tmdb"), dict) and row["tmdb"].get("id") and row["tmdb"].get("overview")}
+          assert private_overview_ids == set(overview_map), "Private next-publish TV cache did not retain all synopses"
+          tv_home_json = json.dumps(json.loads((root / manifest["tvHomeIndex"]).read_text(encoding="utf-8")))
+          assert '"overview"' not in tv_home_json, "Synopsis leaked into compact TV home index"
           print(f"TV browser index: {(root / manifest['tvShows']).stat().st_size:,} bytes; separate synopses: {len(overview_files)} chunks / {len(overview_map):,} records / {sum(p.stat().st_size for p in overview_catalogue_files):,} bytes")
           PY
       - name: Upload first-seen history to R2
