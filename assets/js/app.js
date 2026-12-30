@@ -55,14 +55,16 @@ async function loadCTGMovies(){
     if(!response.ok)throw new Error("CTG Fun catalogue manifest could not be loaded ("+response.status+").");
     manifest=await response.json();
   }
-  if(manifest.schemaVersion!==2||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!manifest.tvShows||!manifest.showChunks)throw new Error("CTG Fun catalogue manifest has an unsupported format.");
+  const tvFiles=Array.isArray(manifest.tvShowChunks)&&manifest.tvShowChunks.length?manifest.tvShowChunks:(manifest.tvShows?[manifest.tvShows]:[]);
+  if(manifest.schemaVersion!==2||!manifest.chunks||!Array.isArray(manifest.chunks.movies)||!tvFiles.length||!manifest.showChunks)throw new Error("CTG Fun catalogue manifest has an unsupported format.");
   const version=encodeURIComponent(manifest.updatedAt||Date.now());
   const loadJSON=async(file,label)=>{const r=await fetch(DATA_BASE+"/"+encodeURIComponent(file)+"?v="+version);if(!r.ok)throw new Error("CTG Fun "+label+" failed ("+r.status+"): "+file);return r.json();};
-  const [movieParts,showRows]=await Promise.all([
+  const [movieParts,tvParts]=await Promise.all([
     Promise.all(manifest.chunks.movies.map(file=>loadJSON(file,"movie chunk"))),
-    loadJSON(manifest.tvShows,"TV show index")
+    Promise.all(tvFiles.map(file=>loadJSON(file,"TV show shard")))
   ]);
   const movieRows=movieParts.flat();
+  const showRows=tvParts.flat();
   if(!Array.isArray(movieRows)||!Array.isArray(showRows)||(!movieRows.length&&!showRows.length))throw new Error("CTG Fun catalogue is empty or invalid.");
   const movieMap=new Map();
   for(const item of movieRows){
